@@ -5,12 +5,26 @@ import { getDb } from "../../db/index.js";
 import { type User, users } from "../../db/schema/auth.js";
 import { getEnvConfig } from "../../lib/config.js";
 import { sendTemplatedEmail } from "../../lib/email.js";
+import {
+	assertAccountCanAuthenticate,
+	type AuthenticatedUser,
+} from "../../lib/passport.js";
 import { getRedisClient } from "../../lib/redis.js";
 import { AppError } from "../../utils/app-error.js";
-import { createAccessToken, createRefreshToken } from "../../utils/jwt.js";
+import {
+	createAccessToken,
+	createRefreshToken,
+	verifyRefreshToken,
+} from "../../utils/jwt.js";
 import { generateOtp, hashOtp, verifyOtpHash } from "../../utils/otp.js";
 import { hashPassword } from "../../utils/password.js";
-import { storeRefreshTokenSession } from "./auth.session.js";
+import {
+	revokeAllUserSessions,
+	revokeRefreshToken,
+	revokeTokenFamily,
+	rotateRefreshTokenSession,
+	storeRefreshTokenSession,
+} from "./auth.session.js";
 import type {
 	RegisterInput,
 	ResendOtpInput,
@@ -53,6 +67,12 @@ export interface SafeAuthUser {
 	updatedAt: User["updatedAt"];
 }
 
+export interface SafeUserProfile extends SafeAuthUser {
+	recruiterCompanyId: User["recruiterCompanyId"];
+	profile: User["profile"];
+	mentorProfile: User["mentorProfile"];
+}
+
 export interface RegisterResult {
 	email: string;
 	expiresInSeconds: number;
@@ -61,6 +81,17 @@ export interface RegisterResult {
 
 export interface VerifyEmailResult {
 	user: SafeAuthUser;
+	accessToken: string;
+	refreshToken: string;
+}
+
+export interface LoginResult {
+	user: AuthenticatedUser;
+	accessToken: string;
+	refreshToken: string;
+}
+
+export interface RefreshTokenResult {
 	accessToken: string;
 	refreshToken: string;
 }
@@ -459,8 +490,149 @@ export async function resendRegistrationOtp(
 	};
 }
 
+export async function createLoginSession(
+	user: AuthenticatedUser,
+): Promise<LoginResult> {
+	const familyId = crypto.randomUUID();
+	const accessToken = createAccessToken({
+		userId: user.id,
+		role: user.role,
+	});
+	const refreshToken = createRefreshToken({
+		userId: user.id,
+		role: user.role,
+		familyId,
+	});
+
+	await storeRefreshTokenSession({
+		userId: user.id,
+		familyId,
+		refreshToken,
+	});
+
+	return {
+		user,
+		accessToken,
+		refreshToken,
+	};
+}
+
+export async function refreshUserSession(
+	rawRefreshToken: string,
+): Promise<RefreshTokenResult> {
+	const verified = verifyRefreshToken(rawRefreshToken);
+	if (!verified.success) {
+		const isExpired = verified.error.toLowerCase().includes("expired");
+		throw new AppError(
+			401,
+			isExpired ? "REFRESH_TOKEN_EXPIRED" : "INVALID_REFRESH_TOKEN",
+			isExpired
+				? "Your refresh token has expired. Please log in again."
+				: "Invalid refresh token. Please log in again.",
+		);
+	}
+
+	const { sub: userId, familyId } = verified.data;
+	const db = getDb();
+
+	const rows = await db
+		.select()
+		.from(users)
+		.where(eq(users.id, userId))
+		.limit(1);
+
+	const user = rows[0];
+	if (!user) {
+		await revokeTokenFamily(userId, familyId);
+		throw new AppError(
+			401,
+			"SESSION_REVOKED",
+			"User account no longer exists. Please log in again.",
+		);
+	}
+
+	try {
+		assertAccountCanAuthenticate(user);
+	} catch (error) {
+		await revokeAllUserSessions(user.id);
+		throw error;
+	}
+
+	const newAccessToken = createAccessToken({
+		userId: user.id,
+		role: user.role,
+	});
+	const newRefreshToken = createRefreshToken({
+		userId: user.id,
+		role: user.role,
+		familyId,
+	});
+
+	await rotateRefreshTokenSession({
+		userId: user.id,
+		familyId,
+		oldRefreshToken: rawRefreshToken,
+		newRefreshToken,
+	});
+
+	return {
+		accessToken: newAccessToken,
+		refreshToken: newRefreshToken,
+	};
+}
+
+export async function getCurrentUser(userId: string): Promise<SafeUserProfile> {
+	const db = getDb();
+	const rows = await db
+		.select({
+			id: users.id,
+			fullName: users.fullName,
+			email: users.email,
+			phone: users.phone,
+			role: users.role,
+			status: users.status,
+			emailVerifiedAt: users.emailVerifiedAt,
+			phoneVerifiedAt: users.phoneVerifiedAt,
+			mustChangePassword: users.mustChangePassword,
+			recruiterCompanyId: users.recruiterCompanyId,
+			profile: users.profile,
+			mentorProfile: users.mentorProfile,
+			createdAt: users.createdAt,
+			updatedAt: users.updatedAt,
+		})
+		.from(users)
+		.where(eq(users.id, userId))
+		.limit(1);
+
+	const user = rows[0];
+	if (!user) {
+		throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+	}
+
+	return user;
+}
+
+export async function logoutCurrentSession(
+	userId: string,
+	refreshToken?: string,
+): Promise<void> {
+	if (!refreshToken) {
+		return;
+	}
+	await revokeRefreshToken(userId, refreshToken);
+}
+
+export async function logoutAllSessions(userId: string): Promise<void> {
+	await revokeAllUserSessions(userId);
+}
+
 export const authService = {
 	registerLearner,
 	verifyRegistrationEmail,
 	resendRegistrationOtp,
+	createLoginSession,
+	refreshUserSession,
+	getCurrentUser,
+	logoutCurrentSession,
+	logoutAllSessions,
 };

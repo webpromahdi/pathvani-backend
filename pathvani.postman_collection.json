@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection. Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email).",
+		"description": "Pathvani Backend REST API collection. Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, and Refresh Token).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -142,6 +142,178 @@
 							"path": ["auth", "resend-otp"]
 						},
 						"description": "Sends a fresh 6-digit verification OTP for a pending registration (subject to a 60-second cooldown)."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Login",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.accessToken) {",
+									"        pm.collectionVariables.set(\"accessToken\", json.data.accessToken);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"learner@example.com\",\n  \"password\": \"Password@123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/login",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "login"]
+						},
+						"description": "Logs in via Passport Local + Argon2id, sets `accessToken` and `refreshToken` httpOnly cookies, and stores `accessToken` in the collection variable."
+					},
+					"response": []
+				},
+				{
+					"name": "5. Refresh Token",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.accessToken) {",
+									"        pm.collectionVariables.set(\"accessToken\", json.data.accessToken);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/auth/refresh-token",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "refresh-token"]
+						},
+						"description": "Rotates the `refreshToken` httpOnly cookie and issues a fresh `accessToken`. Reusing an already-rotated refresh token revokes the entire session family."
+					},
+					"response": []
+				},
+				{
+					"name": "6. Get Current User (Me)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/auth/me",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "me"]
+						},
+						"description": "Protected via Passport JWT (`accessToken` cookie or `Authorization: Bearer {{accessToken}}`). Returns the authenticated user's profile."
+					},
+					"response": []
+				},
+				{
+					"name": "7. Logout (Current Device)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    pm.collectionVariables.set(\"accessToken\", \"\");",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/auth/logout",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "logout"]
+						},
+						"description": "Revokes the current device's refresh token session family in Redis and clears auth cookies."
+					},
+					"response": []
+				},
+				{
+					"name": "8. Logout All Devices",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    pm.collectionVariables.set(\"accessToken\", \"\");",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/auth/logout-all",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "logout-all"]
+						},
+						"description": "Revokes ALL active refresh token sessions across every device for the authenticated user and clears auth cookies."
 					},
 					"response": []
 				}

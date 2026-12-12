@@ -53,6 +53,17 @@ export const resendOtpSchema = z
 	})
 	.strict();
 
+export const loginSchema = z
+	.object({
+		email: emailField,
+		password: z
+			.string("Password is required")
+			.min(1, "Password is required")
+			.max(128, "Password is too long"),
+	})
+	.strict();
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 export type ResendOtpInput = z.infer<typeof resendOtpSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
