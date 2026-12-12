@@ -10,7 +10,8 @@ export interface SendTemplatedEmailInput {
 		| "registration-otp"
 		| "welcome-learner"
 		| "forgot-password"
-		| "password-changed";
+		| "password-changed"
+		| "account-invite";
 	data: Record<string, unknown>;
 }
 
