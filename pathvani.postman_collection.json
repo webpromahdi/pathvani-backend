@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection. Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, and Career Tracks / Skill Nodes / Role Knowledge Packs). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -18,6 +18,31 @@
 		},
 		{
 			"key": "accessToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "userId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "careerTrackId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "skillNodeId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "topicNodeId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "packId",
 			"value": "",
 			"type": "string"
 		}
@@ -492,6 +517,896 @@
 							"path": ["auth", "google"]
 						},
 						"description": "Open `http://localhost:5000/api/v1/auth/google` in a browser (not Postman) to complete the Google OAuth 2.0 redirect flow. Sets `accessToken` and `refreshToken` httpOnly cookies and redirects to `FRONTEND_URL/auth/google/callback?status=success`."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Audit Logs",
+			"item": [
+				{
+					"name": "1. List Audit Logs (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/audit-logs?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["audit-logs"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "category",
+									"value": "admin_action",
+									"disabled": true
+								},
+								{
+									"key": "actorUserId",
+									"value": "",
+									"disabled": true
+								},
+								{
+									"key": "targetType",
+									"value": "career_track",
+									"disabled": true
+								},
+								{
+									"key": "targetId",
+									"value": "",
+									"disabled": true
+								},
+								{
+									"key": "action",
+									"value": "configuration.version_published",
+									"disabled": true
+								},
+								{
+									"key": "from",
+									"value": "2026-01-01T00:00:00.000Z",
+									"disabled": true
+								},
+								{
+									"key": "to",
+									"value": "2026-12-31T23:59:59.000Z",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists append-only audit log entries ordered by newest first, with optional filters."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Configurations",
+			"item": [
+				{
+					"name": "1. Get Active Configurations",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/configurations/active",
+							"host": ["{{baseUrl}}"],
+							"path": ["configurations", "active"],
+							"query": [
+								{
+									"key": "configType",
+									"value": "unlock_thresholds",
+									"disabled": true
+								},
+								{
+									"key": "careerTrackId",
+									"value": "{{careerTrackId}}",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Authenticated (any role). Returns active effective configurations (track override with global fallback). Non-admins receive only public-safe config types (`scoring_weights`, `unlock_thresholds`, `subscription_plans`, `freshness_rules`, `pause_limits`, `practice_credits`)."
+					},
+					"response": []
+				},
+				{
+					"name": "2. List Configuration History (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/configurations?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["configurations"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "configType",
+									"value": "scoring_weights",
+									"disabled": true
+								},
+								{
+									"key": "careerTrackId",
+									"value": "{{careerTrackId}}",
+									"disabled": true
+								},
+								{
+									"key": "isActive",
+									"value": "true",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists paginated versioned configuration history across all config types."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Publish New Configuration Version (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"configType\": \"unlock_thresholds\",\n  \"careerTrackId\": null,\n  \"payload\": {\n    \"mockInterviewMinPreMentorScore\": 51,\n    \"mockInterviewRequireAllCheckpoints\": true,\n    \"passportMinQualifyingInterviews\": 3,\n    \"passportValidityMonths\": 12,\n    \"verifiedJobsInitialReadinessScore\": 95,\n    \"verifiedJobsContinuedReadinessScore\": 90,\n    \"verifiedJobsMinQualifyingInterviews\": 3,\n    \"mentorScoreValidityMonths\": 12,\n    \"mentorAssessmentLevels\": {\n      \"proficientMin\": 60,\n      \"jobReadyMin\": 80\n    }\n  }\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/configurations",
+							"host": ["{{baseUrl}}"],
+							"path": ["configurations"]
+						},
+						"description": "Platform Admin only. Atomically deactivates the prior active version, publishes `version + 1` as active, and writes an audit log entry. Supported `configType` values: `scoring_weights`, `unlock_thresholds`, `xp_caps`, `subscription_plans`, `ai_limits`, `freshness_rules`, `pause_limits`, `practice_credits`."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Users",
+			"item": [
+				{
+					"name": "1. Update My Profile",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"fullName\": \"Mahdi Al Hasan\",\n  \"phone\": \"+8801712345678\",\n  \"profile\": {\n    \"headline\": \"Final-year CS student targeting Backend Developer roles\",\n    \"education\": \"B.Sc. in Computer Science and Engineering\",\n    \"experienceSummary\": \"Built REST APIs with Node.js, Express, and PostgreSQL\",\n    \"existingSkills\": [\"TypeScript\", \"Node.js\", \"PostgreSQL\", \"Git\"],\n    \"previousTraining\": \"University Software Engineering Lab\",\n    \"githubUrl\": \"https://github.com/example\"\n  }\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/users/me",
+							"host": ["{{baseUrl}}"],
+							"path": ["users", "me"]
+						},
+						"description": "Authenticated (any role). Updates own `fullName`, `phone`, and `profile` JSON fields. Privileged fields like `role` and `status` are rejected."
+					},
+					"response": []
+				},
+				{
+					"name": "2. List Users (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (!pm.collectionVariables.get(\"userId\") && Array.isArray(json?.data) && json.data[0]?.id) {",
+									"        pm.collectionVariables.set(\"userId\", json.data[0].id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/users?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["users"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "role",
+									"value": "mentor",
+									"disabled": true
+								},
+								{
+									"key": "status",
+									"value": "active",
+									"disabled": true
+								},
+								{
+									"key": "search",
+									"value": "mahdi",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists users with pagination and optional `role`, `status`, and `search` filters."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Provision & Invite User (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.user?.id) {",
+									"        pm.collectionVariables.set(\"userId\", json.data.user.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"fullName\": \"Tariq Rahman\",\n  \"email\": \"mentor.tariq@example.com\",\n  \"phone\": \"+8801711002233\",\n  \"role\": \"mentor\",\n  \"mentorProfile\": {\n    \"credentialsSummary\": \"Senior Backend Engineer, 7+ years in Node.js & PostgreSQL\",\n    \"expertiseTrackIds\": []\n  }\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/users",
+							"host": ["{{baseUrl}}"],
+							"path": ["users"]
+						},
+						"description": "Platform Admin only. Provisions a `mentor`, `recruiter`, or `platform_admin` account in `pending_invite` status, emails a 7-day invite link (activated via `POST /api/v1/auth/accept-invite`), and writes an audit log entry. Stores `userId`."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Update User Status (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"status\": \"suspended\",\n  \"reason\": \"Temporary suspension pending verification review\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/users/{{userId}}/status",
+							"host": ["{{baseUrl}}"],
+							"path": ["users", "{{userId}}", "status"]
+						},
+						"description": "Platform Admin only. Transitions user status (`active`, `suspended`, `deleted`), revokes all active Redis sessions on suspend/delete, protects self and last active admin, and records an audit log entry."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Career Tracks",
+			"item": [
+				{
+					"name": "1. List Career Tracks",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (!pm.collectionVariables.get(\"careerTrackId\") && Array.isArray(json?.data) && json.data[0]?.id) {",
+									"        pm.collectionVariables.set(\"careerTrackId\", json.data[0].id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "category",
+									"value": "Software Engineering",
+									"disabled": true
+								},
+								{
+									"key": "search",
+									"value": "frontend",
+									"disabled": true
+								},
+								{
+									"key": "includeInactive",
+									"value": "true",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Public (optional auth). Returns paginated active Career Tracks with active pack summary and node counts (`skills`, `topics`, `concepts`, `requiredCheckpoints`). `includeInactive=true` is honored for `platform_admin` only."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Get Career Track Detail (Tree + Active Pack)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    const firstSkill = json?.data?.skillTree?.[0];",
+									"    if (firstSkill?.id && !pm.collectionVariables.get(\"skillNodeId\")) {",
+									"        pm.collectionVariables.set(\"skillNodeId\", firstSkill.id);",
+									"    }",
+									"    const firstTopic = firstSkill?.children?.[0];",
+									"    if (firstTopic?.id && !pm.collectionVariables.get(\"topicNodeId\")) {",
+									"        pm.collectionVariables.set(\"topicNodeId\", firstTopic.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks", "{{careerTrackId}}"]
+						},
+						"description": "Public (optional auth). Returns the Career Track, its active Role Knowledge Pack (including published 4-level Scoring Guide), and its full nested `Skill -> Topic -> Concept` tree."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Create Career Track (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.careerTrack?.id) {",
+									"        pm.collectionVariables.set(\"careerTrackId\", json.data.careerTrack.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Data Analyst\",\n  \"slug\": \"data-analyst\",\n  \"category\": \"Data and Analytics\",\n  \"description\": \"Prepare for Data Analyst interviews covering SQL, data cleaning, statistics, Excel, and data visualization.\",\n  \"compatibleTrackIds\": [],\n  \"isActive\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks"]
+						},
+						"description": "Platform Admin only. Creates a new Career Track, records an audit log entry, and stores `careerTrackId`."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Update Career Track (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"description\": \"Updated Career Track description covering SQL, statistics, data cleaning, dashboards, and business communication.\",\n  \"isActive\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks", "{{careerTrackId}}"]
+						},
+						"description": "Platform Admin only. Updates Career Track metadata, compatible track IDs, or active flag. (`activePackId` is managed exclusively via the pack activation endpoint.)"
+					},
+					"response": []
+				},
+				{
+					"name": "5. Create Skill Node (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    const node = json?.data?.skillNode;",
+									"    if (node?.id && node.nodeType === \"skill\") {",
+									"        pm.collectionVariables.set(\"skillNodeId\", node.id);",
+									"    } else if (node?.id && node.nodeType === \"topic\") {",
+									"        pm.collectionVariables.set(\"topicNodeId\", node.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nodeType\": \"skill\",\n  \"parentId\": null,\n  \"slug\": \"sql-and-databases\",\n  \"name\": \"SQL and Databases\",\n  \"description\": \"Writing analytical SQL queries, joins, window functions, and aggregations.\",\n  \"sortOrder\": 1,\n  \"isMustHave\": true,\n  \"isCheckpointRequired\": false,\n  \"weight\": 35\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/skill-nodes",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks", "{{careerTrackId}}", "skill-nodes"]
+						},
+						"description": "Platform Admin only. Creates a `skill` (`parentId: null`), `topic` (`parentId: \"{{skillNodeId}}\"`, `isCheckpointRequired` allowed), or `concept` (`parentId: \"{{topicNodeId}}\"`). Auto-saves `skillNodeId` / `topicNodeId`."
+					},
+					"response": []
+				},
+				{
+					"name": "6. Update Skill Node (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"SQL and Analytical Querying\",\n  \"weight\": 40,\n  \"isMustHave\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/skill-nodes/{{skillNodeId}}",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}",
+								"skill-nodes",
+								"{{skillNodeId}}"
+							]
+						},
+						"description": "Platform Admin only. Updates skill node fields (`name`, `slug`, `description`, `sortOrder`, `isMustHave`, `isCheckpointRequired` on topics only, `weight`)."
+					},
+					"response": []
+				},
+				{
+					"name": "7. Delete Unused Skill Node (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/skill-nodes/{{skillNodeId}}",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}",
+								"skill-nodes",
+								"{{skillNodeId}}"
+							]
+						},
+						"description": "Platform Admin only. Deletes an unused skill node (cascades unused children). Blocked with `409 SKILL_NODE_IN_USE` if referenced by `score_ledger`, `quest_missions`, or `role_knowledge_packs`."
+					},
+					"response": []
+				},
+				{
+					"name": "8. List Role Knowledge Packs (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (!pm.collectionVariables.get(\"packId\") && Array.isArray(json?.data) && json.data[0]?.id) {",
+									"        pm.collectionVariables.set(\"packId\", json.data[0].id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/packs?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks", "{{careerTrackId}}", "packs"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "status",
+									"value": "approved",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists all Role Knowledge Pack versions for a Career Track with `isActiveOnTrack` indicator."
+					},
+					"response": []
+				},
+				{
+					"name": "9. Create Role Knowledge Pack Draft (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.pack?.id) {",
+									"        pm.collectionVariables.set(\"packId\", json.data.pack.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"version\": \"1.0.0\",\n  \"ragIndexRef\": \"rkp:data-analyst:v1.0.0\",\n  \"scoringGuide\": {\n    \"levels\": [\n      {\n        \"level\": 1,\n        \"label\": \"Insufficient\",\n        \"normalizedScore\": 0,\n        \"description\": \"Major conceptual errors or unable to explain core fundamentals.\"\n      },\n      {\n        \"level\": 2,\n        \"label\": \"Developing\",\n        \"normalizedScore\": 33.33,\n        \"description\": \"Partial recall with gaps in practical reasoning.\"\n      },\n      {\n        \"level\": 3,\n        \"label\": \"Proficient\",\n        \"normalizedScore\": 66.67,\n        \"description\": \"Accurate explanation and sound practical reasoning.\"\n      },\n      {\n        \"level\": 4,\n        \"label\": \"Advanced\",\n        \"normalizedScore\": 100,\n        \"description\": \"Thorough technical reasoning covering edge cases and trade-offs.\"\n      }\n    ],\n    \"criteria\": [\n      {\n        \"key\": \"technical_accuracy\",\n        \"name\": \"Technical Accuracy\",\n        \"weight\": 0.4,\n        \"observableBehaviors\": [\"Writes accurate SQL and interprets metrics correctly\"]\n      },\n      {\n        \"key\": \"analytical_reasoning\",\n        \"name\": \"Analytical Reasoning\",\n        \"weight\": 0.35,\n        \"observableBehaviors\": [\"Explains data cleaning and statistical trade-offs clearly\"]\n      },\n      {\n        \"key\": \"communication_clarity\",\n        \"name\": \"Communication Clarity\",\n        \"weight\": 0.25,\n        \"observableBehaviors\": [\"Communicates findings concisely for stakeholders\"]\n      }\n    ],\n    \"feedbackRequirements\": [\n      \"Identify one concrete strength\",\n      \"Identify one improvement point\"\n    ]\n  },\n  \"skillWeights\": {},\n  \"mustHaveSkillIds\": [],\n  \"provenance\": [\n    {\n      \"sourceUrl\": \"https://www.postgresql.org/docs/current/\",\n      \"publisher\": \"PostgreSQL Documentation\",\n      \"sourceType\": \"official_documentation\",\n      \"verificationStatus\": \"verified\",\n      \"lastReviewedAt\": \"2026-01-15T00:00:00.000Z\"\n    }\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/packs",
+							"host": ["{{baseUrl}}"],
+							"path": ["career-tracks", "{{careerTrackId}}", "packs"]
+						},
+						"description": "Platform Admin only. Creates a new versioned Role Knowledge Pack in `draft` status and stores `packId`. Any UUIDs passed in `skillWeights` or `mustHaveSkillIds` must belong to root `skill` nodes of this Career Track."
+					},
+					"response": []
+				},
+				{
+					"name": "10. Update / Approve / Activate Pack (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"status\": \"approved\",\n  \"activate\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/packs/{{packId}}",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}",
+								"packs",
+								"{{packId}}"
+							]
+						},
+						"description": "Platform Admin only. Edits pack content (only while `draft` or `reviewed`), transitions lifecycle status (`draft -> reviewed -> approved -> archived`), and when `activate: true` on an `approved` pack, atomically sets `career_tracks.activePackId`."
 					},
 					"response": []
 				}
