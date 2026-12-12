@@ -3,9 +3,12 @@ import cors from "cors";
 import express, { type Express, type Request, type Response } from "express";
 import helmet from "helmet";
 import passport from "passport";
+import { configurePassport } from "./lib/passport.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
+
+configurePassport();
 
 const app: Express = express();
 

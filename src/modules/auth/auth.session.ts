@@ -1,5 +1,7 @@
+import { z } from "zod";
 import { getEnvConfig } from "../../lib/config.js";
 import { getRedisClient } from "../../lib/redis.js";
+import { AppError } from "../../utils/app-error.js";
 import { hashToken, parseDurationToMs } from "../../utils/jwt.js";
 
 const REDIS_PREFIX = "pathvani:auth";
@@ -11,12 +13,14 @@ const userSessionsKey = (userId: string) =>
 const familyTokensKey = (familyId: string) =>
 	`${REDIS_PREFIX}:family-tokens:${familyId}`;
 
-export interface StoredRefreshSession {
-	userId: string;
-	familyId: string;
-	used: boolean;
-	createdAt: string;
-}
+const storedRefreshSessionSchema = z.object({
+	userId: z.string().min(1),
+	familyId: z.string().min(1),
+	used: z.boolean(),
+	createdAt: z.string().min(1),
+});
+
+export type StoredRefreshSession = z.infer<typeof storedRefreshSessionSchema>;
 
 function getRefreshTtlSeconds(): number {
 	const config = getEnvConfig();
@@ -24,6 +28,18 @@ function getRefreshTtlSeconds(): number {
 		60,
 		Math.floor(parseDurationToMs(config.JWT_REFRESH_EXPIRES_IN) / 1000),
 	);
+}
+
+function parseStoredSession(raw: string | null): StoredRefreshSession | null {
+	if (!raw) {
+		return null;
+	}
+	try {
+		const parsed = storedRefreshSessionSchema.safeParse(JSON.parse(raw));
+		return parsed.success ? parsed.data : null;
+	} catch {
+		return null;
+	}
 }
 
 export async function storeRefreshTokenSession(input: {
@@ -53,6 +69,72 @@ export async function storeRefreshTokenSession(input: {
 	await multi.exec();
 }
 
+export async function rotateRefreshTokenSession(input: {
+	userId: string;
+	familyId: string;
+	oldRefreshToken: string;
+	newRefreshToken: string;
+}): Promise<void> {
+	const redis = await getRedisClient();
+	const oldTokenHash = hashToken(input.oldRefreshToken);
+	const oldKey = refreshTokenRecordKey(oldTokenHash);
+
+	const record = parseStoredSession(await redis.get(oldKey));
+	if (!record) {
+		throw new AppError(
+			401,
+			"SESSION_REVOKED",
+			"Your session has been revoked or expired. Please log in again.",
+		);
+	}
+
+	if (record.userId !== input.userId || record.familyId !== input.familyId) {
+		await revokeTokenFamily(record.userId, record.familyId);
+		throw new AppError(
+			401,
+			"SESSION_REVOKED",
+			"Your session is no longer valid. Please log in again.",
+		);
+	}
+
+	// OWASP Refresh Token Reuse Detection: an already-rotated token was replayed
+	if (record.used) {
+		await revokeTokenFamily(input.userId, input.familyId);
+		throw new AppError(
+			401,
+			"REFRESH_TOKEN_REUSE_DETECTED",
+			"Security alert: refresh token reuse detected. All sessions in this family have been revoked. Please log in again.",
+		);
+	}
+
+	const newTokenHash = hashToken(input.newRefreshToken);
+	const ttlSeconds = getRefreshTtlSeconds();
+
+	const usedRecord: StoredRefreshSession = {
+		...record,
+		used: true,
+	};
+
+	const nextRecord: StoredRefreshSession = {
+		userId: input.userId,
+		familyId: input.familyId,
+		used: false,
+		createdAt: new Date().toISOString(),
+	};
+
+	const multi = redis.multi();
+	// Keep the rotated token marked as used until its original expiry so replays are detected
+	multi.set(oldKey, JSON.stringify(usedRecord), { KEEPTTL: true });
+	multi.set(refreshTokenRecordKey(newTokenHash), JSON.stringify(nextRecord), {
+		EX: ttlSeconds,
+	});
+	multi.sAdd(userSessionsKey(input.userId), newTokenHash);
+	multi.expire(userSessionsKey(input.userId), ttlSeconds);
+	multi.sAdd(familyTokensKey(input.familyId), newTokenHash);
+	multi.expire(familyTokensKey(input.familyId), ttlSeconds);
+	await multi.exec();
+}
+
 export async function revokeRefreshToken(
 	userId: string,
 	refreshToken: string,
@@ -60,22 +142,20 @@ export async function revokeRefreshToken(
 	const redis = await getRedisClient();
 	const tokenHash = hashToken(refreshToken);
 
-	const raw = await redis.get(refreshTokenRecordKey(tokenHash));
+	const record = parseStoredSession(
+		await redis.get(refreshTokenRecordKey(tokenHash)),
+	);
+
+	// Revoke the token's rotation family on single-device logout so neither the
+	// current token nor any previously rotated token in that device's chain stays alive
+	if (record && record.userId === userId) {
+		await revokeTokenFamily(userId, record.familyId);
+		return;
+	}
+
 	const multi = redis.multi();
 	multi.del(refreshTokenRecordKey(tokenHash));
 	multi.sRem(userSessionsKey(userId), tokenHash);
-
-	if (raw) {
-		try {
-			const parsed = JSON.parse(raw) as Partial<StoredRefreshSession>;
-			if (parsed.familyId) {
-				multi.sRem(familyTokensKey(parsed.familyId), tokenHash);
-			}
-		} catch {
-			// Ignore malformed session payload during revocation
-		}
-	}
-
 	await multi.exec();
 }
 
@@ -108,16 +188,11 @@ export async function revokeAllUserSessions(userId: string): Promise<void> {
 
 	const familyIds = new Set<string>();
 	for (const tokenHash of hashes) {
-		const raw = await redis.get(refreshTokenRecordKey(tokenHash));
-		if (raw) {
-			try {
-				const parsed = JSON.parse(raw) as Partial<StoredRefreshSession>;
-				if (parsed.familyId) {
-					familyIds.add(parsed.familyId);
-				}
-			} catch {
-				// Ignore malformed session payload
-			}
+		const record = parseStoredSession(
+			await redis.get(refreshTokenRecordKey(tokenHash)),
+		);
+		if (record?.familyId) {
+			familyIds.add(record.familyId);
 		}
 	}
 

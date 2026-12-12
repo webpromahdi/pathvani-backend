@@ -30,7 +30,34 @@ export function setAuthCookies(
 	);
 }
 
+export const OAUTH_STATE_COOKIE_NAME = "pathvani_oauth_state";
+const OAUTH_STATE_MAX_AGE_MS = 5 * 60 * 1000;
+
 export function clearAuthCookies(res: Response): void {
 	res.clearCookie("accessToken", getAuthCookieOptions());
 	res.clearCookie("refreshToken", getAuthCookieOptions());
+}
+
+export function getOAuthStateCookieOptions(maxAgeMs?: number): CookieOptions {
+	const isProduction = getEnvConfig().NODE_ENV === "production";
+	return {
+		httpOnly: true,
+		secure: isProduction,
+		// OAuth redirect callbacks arrive via top-level navigation from Google, requiring Lax
+		sameSite: "lax",
+		path: "/api/v1/auth/google/callback",
+		...(maxAgeMs !== undefined ? { maxAge: maxAgeMs } : {}),
+	};
+}
+
+export function setOAuthStateCookie(res: Response, stateToken: string): void {
+	res.cookie(
+		OAUTH_STATE_COOKIE_NAME,
+		stateToken,
+		getOAuthStateCookieOptions(OAUTH_STATE_MAX_AGE_MS),
+	);
+}
+
+export function clearOAuthStateCookie(res: Response): void {
+	res.clearCookie(OAUTH_STATE_COOKIE_NAME, getOAuthStateCookieOptions());
 }

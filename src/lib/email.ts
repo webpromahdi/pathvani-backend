@@ -6,7 +6,11 @@ import { getEnvConfig } from "./config.js";
 export interface SendTemplatedEmailInput {
 	to: string;
 	subject: string;
-	template: "registration-otp" | "welcome-learner";
+	template:
+		| "registration-otp"
+		| "welcome-learner"
+		| "forgot-password"
+		| "password-changed";
 	data: Record<string, unknown>;
 }
 
