@@ -43,6 +43,11 @@ const envSchema = z.object({
 	GOOGLE_CLIENT_ID: optionalNonEmptyString,
 	GOOGLE_CLIENT_SECRET: optionalNonEmptyString,
 	GOOGLE_CLIENT_CALLBACK_URL: optionalNonEmptyString,
+
+	// Optional initial Platform Admin bootstrap values for foundation seed
+	SEED_ADMIN_EMAIL: optionalNonEmptyString,
+	SEED_ADMIN_PASSWORD: optionalNonEmptyString,
+	SEED_ADMIN_NAME: optionalNonEmptyString,
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
