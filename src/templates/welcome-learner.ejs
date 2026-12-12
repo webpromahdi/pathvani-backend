@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Welcome to Pathvani</title>
+  <style>
+    body {
+      font-family: 'Inter', Helvetica, Arial, sans-serif;
+      background-color: #f3f4f6;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrapper {
+      width: 100%;
+      background-color: #f3f4f6;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 600px;
+      margin: 0 auto;
+      background-color: #ffffff;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    }
+    .header {
+      background: linear-gradient(135deg, #2563eb, #1e40af);
+      padding: 36px 20px;
+      text-align: center;
+      color: #ffffff;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+    .content {
+      padding: 40px 30px;
+      color: #374151;
+      line-height: 1.6;
+    }
+    .content h2 {
+      color: #111827;
+      font-size: 22px;
+      font-weight: 600;
+      margin-top: 0;
+    }
+    .content p {
+      margin: 0 0 18px 0;
+      font-size: 16px;
+    }
+    .feature-box {
+      background-color: #eff6ff;
+      border-left: 4px solid #2563eb;
+      padding: 16px 20px;
+      margin-bottom: 24px;
+      border-radius: 0 8px 8px 0;
+    }
+    .button-container {
+      text-align: center;
+      margin: 28px 0;
+    }
+    .button {
+      display: inline-block;
+      background-color: #2563eb;
+      color: #ffffff;
+      text-decoration: none;
+      padding: 14px 28px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 16px;
+    }
+    .footer {
+      background-color: #f8fafc;
+      padding: 24px 30px;
+      text-align: center;
+      color: #64748b;
+      font-size: 13px;
+      border-top: 1px solid #e2e8f0;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <table class="container" cellpadding="0" cellspacing="0" border="0" width="100%">
+      <tr>
+        <td class="header">
+          <h1>Pathvani</h1>
+        </td>
+      </tr>
+      <tr>
+        <td class="content">
+          <h2>Welcome aboard, <%= fullName %>!</h2>
+          <p>Your email has been verified and your Pathvani Learner account is now active.</p>
+          <div class="feature-box">
+            <p style="margin: 0; color: #1e40af; font-weight: 600;">Start Your Career Readiness Journey</p>
+            <p style="margin: 8px 0 0 0; font-size: 14px; color: #1e3a8a;">Choose your Career Track, complete your Diagnostic Assessment, practice with Career Quest, and build toward your verified Readiness Passport.</p>
+          </div>
+          <div class="button-container">
+            <a href="<%= dashboardUrl %>" class="button" style="color: #ffffff;">Go to Dashboard</a>
+          </div>
+        </td>
+      </tr>
+      <tr>
+        <td class="footer">
+          <p style="margin: 0 0 8px 0;">&copy; 2026 Pathvani. All rights reserved.</p>
+          <p style="margin: 0; font-size: 12px;">You received this email because you registered for a Pathvani account.</p>
+        </td>
+      </tr>
+    </table>
+  </div>
+</body>
+</html>

@@ -1,0 +1,151 @@
+{
+	"info": {
+		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
+		"name": "Pathvani Backend API",
+		"description": "Pathvani Backend REST API collection. Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email).",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"variable": [
+		{
+			"key": "rootUrl",
+			"value": "http://localhost:5000",
+			"type": "string"
+		},
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:5000/api/v1",
+			"type": "string"
+		},
+		{
+			"key": "accessToken",
+			"value": "",
+			"type": "string"
+		}
+	],
+	"item": [
+		{
+			"name": "Health",
+			"item": [
+				{
+					"name": "Health Check",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{rootUrl}}/",
+							"host": ["{{rootUrl}}"],
+							"path": [""]
+						},
+						"description": "Checks that the Pathvani backend server is running."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Auth",
+			"item": [
+				{
+					"name": "1. Register Learner",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"fullName\": \"Test Learner\",\n  \"email\": \"learner@example.com\",\n  \"password\": \"Password@123\",\n  \"phone\": \"+8801712345678\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/register",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "register"]
+						},
+						"description": "Registers a new Learner and sends a 6-digit email verification OTP (valid for 5 minutes). `phone` is optional; `role` is not accepted (always `learner`)."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Verify Email OTP",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.accessToken) {",
+									"        pm.collectionVariables.set(\"accessToken\", json.data.accessToken);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"learner@example.com\",\n  \"otp\": \"123456\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/verify-email",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "verify-email"]
+						},
+						"description": "Verifies the 6-digit registration OTP, creates the verified Learner account, sets `accessToken` and `refreshToken` httpOnly cookies, and stores `accessToken` in the collection variable."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Resend Registration OTP",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"learner@example.com\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/resend-otp",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "resend-otp"]
+						},
+						"description": "Sends a fresh 6-digit verification OTP for a pending registration (subject to a 60-second cooldown)."
+					},
+					"response": []
+				}
+			]
+		}
+	]
+}
