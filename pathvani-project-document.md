@@ -18,13 +18,13 @@ Candidates follow a structured preparation journey based on their existing knowl
 
 A centralized Readiness Score out of 100 measures their preparation progress. Candidates must earn sufficient points through meaningful practice and peer interviews before unlocking professional mentor-led Mock Interviews. After completing the required professional assessments, candidates receive a verifiable Readiness Passport. Those who achieve the highest readiness threshold unlock an exclusive Verified Jobs platform.
 
-Pathvani operates as a multi-tenant platform where universities, bootcamps, training centers and other institutions can manage their learners through dedicated institutional environments.
+Pathvani follows a single-tenant architecture. Pathvani itself operates as a centralized online career preparation and training institution. Users register independently, access free services and purchase a 3-Month Pass for paid preparation and training. All learners, mentors, Batches and recruitment activities are managed centrally by Pathvani.
 
 ---
 
 # **2\. Problem Statement**
 
-The technology job-readiness problem involves three primary stakeholders.
+The technology job-readiness problem involves two primary stakeholders.
 
 ## **2.1 Job Seekers and Fresh Graduates**
 
@@ -39,18 +39,7 @@ The technology job-readiness problem involves three primary stakeholders.
 * Certificates and self-reported technical skills do not always provide recruiters with credible evidence of job readiness.  
 * Entry-level positions frequently require practical experience that fresh graduates struggle to obtain.
 
-## **2.2 Institutions**
-
-Universities, bootcamps and training centers face several challenges:
-
-* Insufficient career advisors and professional mentors compared with the number of learners.  
-* Difficulty providing personalized technical interview preparation at scale.  
-* Limited visibility into individual learner weaknesses and career readiness.  
-* Difficulty measuring whether their graduates are prepared for employment.  
-* Limited access to reliable placement and recruitment data.  
-* Lack of structured collaboration between learners and industry professionals.
-
-## **2.3 Recruiter Companies**
+## **2.2 Recruiter Companies**
 
 Recruiter Companies face increasing difficulty identifying genuinely capable candidates.
 
@@ -61,7 +50,7 @@ Recruiter Companies face increasing difficulty identifying genuinely capable can
 * Candidates from lesser-known institutions may be overlooked despite possessing relevant skills.  
 * Recruiters lack standardized, independently verifiable evidence of candidate preparedness.
 
-## **2.4 Overall Problem**
+## **2.3 Overall Problem**
 
 Career preparation is fragmented, interview practice is insufficient, skill verification is unreliable and the connection between preparation and employment remains weak.
 
@@ -69,9 +58,7 @@ Pathvani addresses these problems through a unified preparation, assessment, ver
 
 ---
 
-# 
-
-# **3\. Proposed Solution**
+**3\. Proposed Solution**
 
 Pathvani guides candidates through five interconnected stages:
 
@@ -89,7 +76,7 @@ Professional mentors provide higher-value expert assessments through structured 
 
 The Readiness Score connects every stage of the preparation journey and controls access to premium human assessment services and verified employment opportunities.
 
-Institutions receive analytical dashboards that allow them to monitor learner progress, identify struggling candidates and evaluate placement outcomes.
+Pathvani's administrative dashboards allow the Platform Admin to monitor learner and Batch progress, identify struggling candidates and evaluate career readiness.
 
 Recruiter Companies gain access to candidates with independently verifiable evidence of their assessed skills.
 
@@ -107,7 +94,6 @@ Pathvani primarily serves candidates pursuing careers within the technology job 
 * Career switchers with existing or developing technical knowledge.  
 * Job seekers preparing for technical interviews.  
 * Professionals preparing for a different technology role.  
-* Universities and professional training institutions.  
 * Technology Recruiter Companies.
 
 ## **4.2 Career Tracks**
@@ -127,7 +113,7 @@ A Career Track represents a specific professional role for which candidates prep
 | Hardware and Electronics | Embedded Systems Engineer, IoT Engineer |
 | Technology Management | IT Business Analyst, IT Project Coordinator |
 
-Each Career Track contains its own skills, fundamental concepts, interview question banks, practical challenges, assessment criteria and Scoring Guides.
+Each Career Track is associated with a dedicated Role Knowledge Pack containing its role-specific skills, fundamental concepts, curated interview question bank, practical challenges, assessment criteria and Scoring Guides.
 
 The initial implementation will contain a limited number of complete Career Tracks. Additional tracks can be introduced through the administrative content management system.
 
@@ -135,7 +121,7 @@ The initial implementation will contain a limited number of complete Career Trac
 
 # **5\. Business Model**
 
-Pathvani follows a hybrid B2C, B2B and B2B2C business model.
+Pathvani follows a B2C business model for candidates, supported by B2B recruitment services for Recruiter Companies.
 
 ## **5.1 Individual Learner Subscription**
 
@@ -143,7 +129,7 @@ Pathvani follows a hybrid B2C, B2B and B2B2C business model.
 
 The Free Plan allows candidates to:
 
-* Create an account.  
+* Create and verify an account using an email address or phone number.  
 * Select a target Career Track.  
 * Upload a CV or resume.  
 * Complete an initial technical skills assessment.  
@@ -162,18 +148,14 @@ Candidates make a one-time payment to access the complete preparation ecosystem 
 The 3-Month Pass includes:
 
 * Personalized weekly preparation plans.  
-* Career Quest.  
+* Career Quest, including unified Quest Missions, interactive technical challenges, Chapter Checkpoints and targeted review/retry.  
 * Technical interview question banks.  
 * AI-assisted practice and feedback.  
-* Career Arena.  
-* Boss Challenges.  
-* Retry Vault.  
 * AI Coach Chatbot.  
 * Batches.  
 * Peer-to-Peer Mock Interviews.  
-* Squads and Squad Cup.  
+* Admin-created six-member Squad Rooms for organizing one-on-one Peer Mock Interviews.  
 * CV Studio.  
-* Rejection Review.  
 * Professional mentor-led Mock Interviews, subject to readiness eligibility.  
 * Readiness Passport eligibility after completing the required assessments.
 
@@ -202,30 +184,7 @@ The standard preparation period is three months. A four-month preparation packag
 
 Access restrictions are enforced by the backend server, not merely by hiding features in the user interface.
 
-## 
-
-## 
-
-## **5.2 Institution Licensing**
-
-Universities, bootcamps and training centers can purchase annual institutional licenses.
-
-The institutional revenue model consists of:
-
-* An annual platform fee.  
-* A fee based on the number of active learner seats.  
-* Institution Admin accounts.  
-* Batch management.  
-* Career readiness analytics.  
-* Mentor allocation and interview scheduling.  
-* Institutional placement tracking.  
-* Job posting approval tools.
-
-Learners covered by an institution seat receive the preparation benefits without purchasing an individual 3-Month Pass.
-
-Institutions can create their own Career Tracks, skill requirements and Scoring Guides using Pathvani's standard templates.
-
-## **5.3 Recruiter Company Revenue**
+## **5.2 Recruiter Company Revenue**
 
 Verified Recruiter Companies can publish technology job opportunities through Pathvani.
 
@@ -243,7 +202,7 @@ Recruiter Companies cannot pay to bypass verification or job approval requiremen
 
 Candidates never pay to unlock Verified Jobs or submit job applications.
 
-## **5.4 Mentor Compensation**
+## **5.3 Mentor Compensation**
 
 Professional mentors receive compensation for completed Mock Interviews.
 
@@ -255,7 +214,7 @@ The mentor payment model includes:
 * Quality-based incentives where appropriate.  
 * Compensation adjustments based on verified service quality and reliability.
 
-## **5.5 Business Model Principle**
+## **5.4 Business Model Principle**
 
 Candidates pay for a structured preparation service, not guaranteed employment, purchased credentials or artificially increased Readiness Scores.
 
@@ -273,20 +232,19 @@ Responsibilities and capabilities include:
 
 * Completing diagnostic assessments.  
 * Following personalized weekly preparation plans.  
-* Practicing through Career Quest.  
-* Participating in competitive challenges.  
-* Joining Batches and Squads.  
+* Completing Quest Missions and reviewing weak concepts through Career Quest.  
+* Joining Batches and entering Admin-created six-member Squad Rooms for one-on-one Peer Mock Interviews.  
 * Conducting and attending Peer-to-Peer Mock Interviews.  
 * Monitoring Readiness Score and skill progression.  
 * Unlocking and booking professional Mock Interviews.  
 * Receiving and managing a Readiness Passport.  
 * Accessing Verified Jobs after qualification.  
 * Applying for suitable employment opportunities.  
-* Using AI Coach, CV Studio and Rejection Review.
+* Using AI Coach and CV Studio.
 
 ## **6.2 Mentor**
 
-A Mentor is a screened and verified industry professional.
+A Mentor is a screened and verified industry professional. Mentors do not self-register; the Platform Admin provisions mentor accounts and sends an email account-access link so mentors can log in and set or change their password later.
 
 Responsibilities include:
 
@@ -307,39 +265,20 @@ The Platform Admin manages the overall Pathvani ecosystem.
 Responsibilities include:
 
 * Managing users and permissions.  
-* Creating and managing Institutions.  
-* Creating Institution Admin accounts.  
+* Creating and managing Batches.  
 * Managing Career Tracks.  
 * Managing technical content and question banks.  
 * Configuring scoring rules and unlock thresholds.  
 * Reviewing AI-generated assessment content.  
 * Screening and calibrating mentors.  
 * Verifying Recruiter Companies.  
-* Approving job posts for independent learners.  
+* Approving job posts.  
 * Managing subscriptions and payments.  
 * Managing reports, disputes and moderation.  
 * Monitoring platform-wide analytics.  
 * Revoking fraudulent or invalid credentials.
 
-## **6.4 Institution Admin**
-
-The Institution Admin manages a specific Institution.
-
-Responsibilities include:
-
-* Managing institutional learners.  
-* Managing Batches and learner seats.  
-* Monitoring skill development and readiness.  
-* Monitoring professional Mock Interview utilization.  
-* Reviewing institutional performance.  
-* Approving or rejecting job posts intended for institutional learners.  
-* Monitoring applications and placement outcomes.
-
-Institution Admins cannot access another Institution's private learner data.
-
-## 
-
-## **6.5 Recruiter**
+## **6.4 Recruiter**
 
 A Recruiter is an authorized representative of a verified Recruiter Company.
 
@@ -347,14 +286,13 @@ Responsibilities include:
 
 * Creating job posts.  
 * Selecting relevant Career Tracks.  
-* Selecting target Institutions.  
 * Submitting job posts for approval.  
 * Reviewing applications.  
 * Verifying candidate credentials.  
 * Managing recruitment status.  
 * Reporting hiring outcomes.
 
-## **6.6 Passport Viewers**
+## **6.5 Passport Viewers**
 
 Anyone possessing an authorized Readiness Passport link or QR code can view and verify the shared credential.
 
@@ -382,32 +320,22 @@ Feedback from every eligible practice activity and interview contributes to the 
 
 # **8\. Core Platform Features**
 
-## **Feature 1: Institutions and Batches**
+## **Feature 1: Platform-Managed Batches**
 
-Pathvani operates as a multi-tenant platform.
-
-Each Institution receives a dedicated environment containing its own learners, Batches, administrative accounts, analytics and Career Tracks.
+Pathvani operates as a single-tenant platform. Pathvani itself is the training institution, and all learners, mentors, Batches, Career Tracks and recruitment activities are managed centrally by the Platform Admin.
 
 ### **Main Functionalities**
 
-* Institution registration and management.  
-* Institution Admin account management.  
-* Institutional seat allocation.  
-* Learner invitations.  
-* Batch creation.  
-* Career Track assignment.  
-* Batch-level readiness monitoring.  
-* Institution-specific scoring configurations.  
-* Institution-specific job approval.  
-* Institutional placement tracking.
+* Batch creation, capacity management and Squad Room creation by the Platform Admin.  
+* Career Track assignment for each Batch.  
+* Automatic learner placement into an eligible open Batch after successful 3-Month Pass payment (creating a new Batch if no compatible open Batch is available).  
+* Batch-level readiness monitoring.
 
-A Batch is a group of learners preparing for a particular Career Track or participating in the same institutional training program.
+A Batch is a platform-managed group of learners preparing for a particular Career Track or participating in the same Pathvani preparation cycle. The Platform Admin monitors Batch capacities and creates new Batches as existing Batches fill up.
 
-Independent learners with an active 3-Month Pass may join eligible platform-managed Batches.
+Learners with an active 3-Month Pass are automatically placed into an eligible open Batch for their selected Career Track.
 
-Institutions can customize scoring weights and requirements using Pathvani's default configurations. All configuration changes are versioned.
-
-Single sign-on and integration with institutional learning management systems may be introduced in later phases.
+Scoring weights and requirements are defined centrally through Pathvani's scoring configuration. All configuration changes are versioned.
 
 ---
 
@@ -491,20 +419,20 @@ The plan is based on:
 
 | Day | Preparation Activity |
 | ----- | ----- |
-| Monday | Review fundamental technical concepts |
-| Tuesday | Complete technical interview practice |
+| Monday | Complete a Career Quest mission covering a fundamental technical concept |
+| Tuesday | Complete an independent technical challenge through a Quest Mission |
 | Wednesday | Attend a Peer-to-Peer Mock Interview as a candidate |
-| Thursday | Revise weak concepts identified during the interview |
-| Friday | Participate in a Career Arena challenge |
+| Thursday | Review and retry weak concepts through recommended Quest Missions |
+| Friday | Complete a role-specific scenario or application mission in Career Quest |
 | Saturday | Conduct a Peer Mock Interview as an interviewer |
-| Sunday | Complete a Chapter Boss or targeted revision |
+| Sunday | Complete a Chapter Checkpoint or targeted Quest review |
 
 Once professional Mock Interviews are unlocked, eligible interviews are incorporated into the weekly preparation plan.
 
 ### **Adaptive Preparation Rules**
 
 * Candidates can select their preferred preparation pace.  
-* Rest days, examination periods and approved pauses are supported.  
+* Regular rest days, examination pauses and holiday pauses can be self-declared within configurable limits; extended or exceptional pauses require Platform Admin approval. Approved pauses suspend skill freshness decay and exclude paused days from Consistency calculations, but do not automatically extend the 3-Month Pass expiry date (subscription extensions are handled separately under an approved extension or service-failure policy).  
 * The AI Coach can adjust weekly workloads.  
 * Weak skills receive higher preparation priority.  
 * Candidates must demonstrate sufficient understanding before completing required progression milestones.  
@@ -521,17 +449,19 @@ The preparation schedule is flexible, but progression depends on demonstrated kn
 
 Career Quest is the primary individual learning and practice environment within Pathvani.
 
-It helps candidates revise fundamental technical concepts, practice role-specific interview questions, strengthen weak skills and develop problem-solving abilities through structured, AI-assisted and gamified preparation.
+It uses a Mission-Based Microlearning approach. Technical theory and gameplay are combined inside one continuous experience rather than being presented as separate learning and gaming sections.
 
-Career Quest is not intended to replace complete professional courses. It primarily helps candidates consolidate, retain, explain and apply knowledge required for their target technology careers.
+Each Quest Mission introduces a focused technical objective, provides a concise explanation or example, asks the learner to apply the concept through an interactive challenge and delivers immediate feedback with a clear way to review or retry.
 
-Its main purpose is to prepare candidates for technical interviews while making repeated practice more engaging.
+Career Quest helps candidates consolidate, retain, explain and apply the technical knowledge required for their target Career Track. It is not intended to replace complete professional courses. Its purpose is to make focused technical learning and interview preparation more engaging, understandable and repeatable.
+
+A learner does not need to leave a mission and enter a separate game area to apply what they have learned. Learning the concept, practicing it and receiving feedback are parts of the same Quest Mission.
 
 ### **4.2 Content Structure**
 
-Every Career Track contains a structured hierarchy of technical knowledge.
+Each Career Track's Role Knowledge Pack defines a structured hierarchy of technical knowledge.
 
-**Career Track → Skill → Topic → Concept → Interview Questions → Practice Challenges → Boss Assessment**
+**Career Track → Skill → Topic (Chapter) → Concept → Quest Mission → Interactive Challenges → Chapter Checkpoint**
 
 For example:
 
@@ -570,46 +500,78 @@ An Embedded Systems Engineer may practice microcontrollers, interrupts, communic
 
 Each Career Track focuses on relevant role-specific knowledge rather than attempting to include every topic within the entire technology industry.
 
-### **4.3 Core Career Quest Gameplay Loop**
+A Quest Mission should normally focus on one learning objective or a small group of closely related concepts. Mission size and difficulty are configured according to the technical subject and the learner's preparation level.
 
-Every preparation session follows a structured loop:
+### 4.3 Role Knowledge Pack as the AI Knowledge Source
 
-**Select a topic → Review or recall concepts → Complete a challenge → Receive immediate feedback → Earn XP and eligible skill scores → Identify weaknesses → Unlock subsequent challenges**
+Each Career Track has a dedicated, approved Role Knowledge Pack, as described in Section 10.2. Within Career Quest, this pack is the primary role-specific knowledge source that guides the AI in deciding what technical knowledge to teach and how to assess it. It is not simply a reading document; it is a curated and structured source for AI retrieval and learning-content generation.
 
-The learner continuously progresses through the Career Track while revisiting concepts that require improvement.
+The Role Knowledge Pack provides role-specific context such as:
 
-### **4.4 Career Quest Components**
+* The role's responsibilities, workplace tasks and expected competencies.  
+* Essential, commonly expected, optional and lower-priority skills, together with relevant technologies and tools.  
+* Skill dependencies, topic and concept hierarchies, and expected proficiency at different levels.  
+* Practical scenarios, project tasks and technical problem patterns relevant to the role.  
+* Curated interview questions, question patterns, approved reference answers, key concepts, misconceptions and follow-up questions.  
+* Approved Scoring Guides, assessment criteria, source references and content versions.
 
-Career Quest consists of four primary components:
+When generating a Quest Mission or assessment, the AI combines the selected Career Track's Role Knowledge Pack with the learner's current preparation context. The learner's assessment history and Skill Map indicate what that learner needs to improve; the Role Knowledge Pack defines what is relevant and expected for the selected role.
 
-1. Concept Practice.  
-2. Career Arena.  
-3. Boss Challenges.  
-4. Retry Vault.
+The generation process follows this sequence:
 
-The Skill Map, XP, Career Road, Daily Cases, achievements and story campaign support these components.
+1. Identify the selected Career Track, target skill, topic or concept, mission objective and appropriate difficulty.  
+2. Retrieve relevant Role Knowledge Pack content and linked approved references through the RAG pipeline, including applicable interview examples, reference answers and Scoring Guides.  
+3. Use the retrieved material and learner context to generate a role-relevant mission brief, concise concept explanation, original questions, coding or debugging tasks, practical scenarios, hints and equivalent retry questions.  
+4. Validate generated content for technical accuracy, role relevance, coverage of required concepts, difficulty and consistency with the approved Scoring Guide before it is used for assessment.
 
----
+Curated interview questions help the AI understand the concepts, question styles and depth commonly used to assess the selected role. They are reference material for identifying assessment patterns, not a requirement to reproduce source questions verbatim. The AI should generate original questions or appropriate variations that test the same approved learning objectives. Source permissions, attribution and content-review requirements remain applicable.
 
-### **4.5 Concept Practice**
+The Role Knowledge Pack guides the content of regular Quest Missions, Chapter Checkpoints, Daily Quests and targeted review activities. It also supplies the role-specific reference knowledge and evaluation criteria used when the AI assesses eligible learner responses. AI retrieval supports content grounding; it does not by itself guarantee correctness, so scoring-critical content must pass the defined validation and approval requirements.
 
-Concept Practice is the foundation of Career Quest.
+Each generated mission or assessment must retain its source Role Knowledge Pack identifier and version, together with the applicable content and Scoring Guide references, so that assessment decisions remain traceable. Updating a Role Knowledge Pack affects future content generation; historical learner attempts and assessment evidence remain associated with the versions used at the time.
 
-Candidates revise and practice technical interview questions organized by skill, topic and difficulty.
+### **4.4 Unified Quest Mission Model**
 
-#### **A. Concept Review**
+A Quest Mission is the reusable unit of learning and practice within Career Quest.
 
-Candidates receive concise explanations of important technical concepts.
+Missions may be recommended through the learner's Sprint, Skill Map, Targeted Review Queue or Daily Quest. Learners can also open available missions directly from their Career Track.
 
-Each concept may contain:
+Every mission uses the same underlying interaction model:
+
+**Select or Resume a Mission → Mission Brief → Discover the Concept → Complete a Challenge → Receive Feedback → Review or Retry if Needed → Save Progress and Continue**
+
+The mission begins with a short objective or role-relevant problem. The learner then discovers the technical concept through a concise explanation, example or demonstration before applying it through one or more interactive challenges.
+
+A mission may use a short opening recall prompt when appropriate, but the learner must have access to the explanation and examples needed to understand the concept. The system must not rely on unexplained difficulty as a substitute for instruction.
+
+Different technical subjects use different challenge formats, but they all run through the same Quest Mission engine. Career Quest does not require a separate interface or progression system for each game format.
+
+### 
+
+### **4.5 Quest Mission Stages**
+
+Each Quest Mission contains the following integrated stages.
+
+#### **A. Mission Brief**
+
+The learner receives a short objective, question or technical situation that explains what they are trying to understand or solve.
+
+The brief may use a concise workplace context, such as investigating a software defect, interpreting a network issue or selecting an appropriate data query. This context supports the learning objective and does not require a separate story campaign or branching narrative system.
+
+#### **B. Discover the Concept**
+
+The learner receives a focused explanation of the technical concept required for the mission.
+
+The explanation may contain:
 
 * Definition.  
 * Key principles.  
 * Important terminology.  
-* Examples.  
+* A concise visual or technical example.  
 * Common misconceptions.  
+* A short explanation of when or why the concept is used.  
 * Relevant interview questions.  
-* Recommended external learning resources.
+* Recommended external learning resources, where appropriate.
 
 For example:
 
@@ -617,32 +579,19 @@ For example:
 
 **Concept:** useEffect
 
-The candidate can review what useEffect does, why it is used, how dependencies work and when cleanup is required.
+The learner discovers what useEffect does, why it is used, how dependencies work and when cleanup is required. A short code example can demonstrate how the dependency array affects the effect.
 
-Concept Review supports knowledge revision without requiring the candidate to complete an entire professional course.
+The explanation should be concise enough to support a focused learning session while remaining technically accurate and complete for the mission's learning objective.
 
 Assisted revision does not independently establish Mastery.
 
-#### **B. Interview Drills**
+#### **C. Interactive Challenge**
 
-Candidates answer technical questions independently using their own words.
+The learner applies the concept through one or more technical challenges.
 
-Example questions include:
+Challenge formats are selected according to the Career Track, topic, difficulty and learning objective.
 
-* What is React?  
-* What is the Virtual DOM?  
-* What is the difference between props and state?  
-* What is Next.js?  
-* What is server-side rendering?  
-* What is the difference between authentication and authorization?  
-* What is the OSI model?  
-* What is the difference between a primary key and a foreign key?
-
-Question difficulty increases progressively.
-
-#### **C. Question Categories**
-
-| Question Type | Purpose |
+| Challenge Type | Purpose |
 | ----- | ----- |
 | Definition | Explain fundamental technical terminology |
 | Comparison | Differentiate related concepts |
@@ -654,15 +603,25 @@ Question difficulty increases progressively.
 | Follow-Up | Demonstrate deeper understanding |
 | Practical Challenge | Produce a role-specific solution or work sample |
 
-Question formats vary according to the selected Career Track.
+Learners may respond using an appropriate format, such as a written explanation, selected answer, code response, diagnosis or practical solution. Formats vary according to the selected Career Track.
 
-#### 
+Challenges should evaluate technical understanding and application rather than reward speed unless rapid recall is an explicit learning objective.
 
-#### 
+#### **D. Immediate Feedback**
 
-#### **D. AI Evaluation**
+After submitting a response, the learner receives feedback explaining the result and the reasoning behind it.
 
-AI evaluates written technical responses using the approved Scoring Guide.
+Feedback identifies what was understood correctly, what is missing or incorrect and what the learner should do next. A response is not treated as incorrect merely because it uses wording different from the reference answer when the underlying explanation is technically valid.
+
+#### **E. Progress and Next Step**
+
+The system saves the mission state, records eligible assessment evidence and recommends the next appropriate mission or review activity.
+
+Completing a mission records learning progress. Only assessments that satisfy the applicable independence, validation and scoring requirements may contribute to Mastery.
+
+### **4.6 AI Evaluation and Feedback**
+
+AI evaluates eligible technical responses using the approved Career Track Scoring Guide.
 
 Evaluation criteria may include:
 
@@ -675,197 +634,79 @@ Evaluation criteria may include:
 
 The AI accepts alternative technically correct explanations rather than requiring exact keyword matching.
 
-Each evaluated response provides:
+Each evaluated response may provide:
 
-* A skill assessment score.  
+* A skill assessment score, where the attempt is eligible for scoring.  
 * Correctly explained concepts.  
 * Missing or incorrect concepts.  
 * One identified strength.  
 * One improvement point.  
 * A concise reference explanation.  
-* Recommended revision or follow-up questions.
+* A recommended hint, example, review or follow-up challenge.
 
-Only eligible independent assessments contribute to Mastery.
+AI-generated feedback and assessment results must use approved technical content and Scoring Guides. Only eligible independent assessments contribute to Mastery. Reading an explanation, viewing a hint or receiving a worked example does not independently establish Mastery.
 
----
+### **4.7 Help, Review, Retry and Progress Preservation**
 
-### **4.6 Career Arena — Competitive Technical Practice**
+Every Quest Mission displays a persistent **Need Help?** action so the learner can request help, return to an earlier stage, review the relevant concept or retry a challenge.
 
-Career Arena introduces competitive gameplay into technical interview preparation.
+The learner can access the following recovery actions when needed:
 
-Candidates compete against other learners preparing for comparable Career Tracks and difficulty levels.
+* **Back to Discover:** Return to the concept explanation without losing completed mission steps or saved responses.  
+* **Hint:** Receive a small clue that helps the learner reconsider the problem without immediately revealing the complete answer.  
+* **Review:** Reopen the relevant concept explanation from the current mission.  
+* **Worked Example:** View a similar example with an explanation of the solution.  
+* **Simpler Practice:** Attempt a more accessible question that develops the prerequisite understanding.  
+* **Retry:** Attempt an equivalent question that tests the same underlying concept.  
+* **Save and Exit:** Leave the mission and resume later from the last saved state.
 
-The competition is designed to encourage technical improvement rather than reward meaningless activity.
+The learner may return to an earlier stage of the current mission without losing completed work. Previously completed missions, recorded achievements and legitimately earned XP are not removed because of an incorrect answer or a retry.
 
-#### **A. Knowledge Duel**
+The system preserves mission progress and attempt history. An incorrect response does not reset earlier missions or permanently lock the learner out of learning. The learner can revisit completed missions and review weak concepts at any time while access to the relevant preparation content remains available. Feedback must remain specific, constructive and non-shaming; it should explain the next useful action rather than label the learner as a failure.
 
-Two candidates compete in a structured technical challenge.
+Retry questions may use equivalent variations so that the learner demonstrates understanding rather than memorizes a previous answer. Repeated attempts remain subject to applicable AI usage limits, assessment validation and existing XP caps. Retrying must not create an XP farming opportunity or bypass mandatory assessment requirements.
 
-Before the battle begins, candidates select or receive:
+Assistance and independent assessment evidence must remain distinguishable. A learner may use hints and explanations to continue learning, but only an eligible independent attempt can establish or improve the applicable Mastery evidence.
 
-* Career Track.  
-* Technical topic.  
-* Difficulty.  
-* Challenge format.
+### **4.8 Chapter Checkpoints**
 
-Both candidates answer the same questions or equivalent questions with calibrated difficulty.
+A Chapter Checkpoint is the assessment milestone at the end of a required Career Quest Topic (Chapter).
 
-For example, a Next.js Fundamentals battle may contain:
+Chapter Checkpoints use the same Quest Mission engine and challenge formats as regular missions. They do not require a separate Boss Battle interface, health system or assessment engine.
 
-| Round | Question |
-| ----- | ----- |
-| Round 1 | What is Next.js? |
-| Round 2 | How does Next.js differ from React? |
-| Round 3 | Explain server-side rendering. |
-| Round 4 | Differentiate Server and Client Components. |
-| Round 5 | Recommend an appropriate rendering strategy for a given scenario. |
+A checkpoint evaluates the learner's understanding of the important concepts practiced in the chapter. It may include:
 
-Questions become progressively more challenging.
+* Fundamental technical questions.  
+* Conceptual explanations and comparisons.  
+* Code analysis or debugging.  
+* Application and reasoning questions.  
+* A role-specific practical or scenario-based challenge.
 
-Responses are evaluated using equivalent scoring criteria.
+A Chapter Checkpoint typically takes approximately 5–10 minutes, depending on the Career Track and assessment format.
 
-The candidate with the higher valid challenge score wins. Equal scores may result in a draw.
+Checkpoint rules include:
 
-Both participants receive individual technical feedback regardless of the outcome.
-
-#### **B. Career Arena Game Formats**
-
-| Game Format | Gameplay |
-| ----- | ----- |
-| Knowledge Duel | Compete through role-specific technical questions |
-| Rapid Fire | Answer short conceptual questions within a defined time |
-| Spot the Flaw | Identify mistakes in technical explanations or work samples |
-| Code Detective | Identify bugs or incorrect programming logic |
-| Predict the Output | Analyze the expected output of a program |
-| Explain Battle | Independently explain the same technical concept |
-| Case Battle | Solve a role-specific technical scenario |
-| Survival Challenge | Complete increasingly difficult challenges with a limited mistake allowance |
-| Ghost Battle | Compete against an authorized anonymized previous performance |
-
-Game formats are selected according to Career Track relevance.
-
-Speed is only rewarded in activities where rapid recall is appropriate. Technical accuracy and conceptual understanding remain the primary assessment criteria.
-
-#### **C. Matchmaking**
-
-Candidates are matched according to:
-
-* Career Track.  
-* Selected topic.  
-* Difficulty.  
-* Comparable competitive performance.  
-* Availability.
-
-Career Arena supports casual and ranked challenges.
-
-The initial implementation prioritizes asynchronous matches. Candidates may complete their challenges at different times, with results revealed after both independent submissions are completed.
-
-Live competitive matches may be introduced later.
-
-Ghost Battles provide a preparation option when another candidate is unavailable. Stored performances must be anonymized and used according to applicable consent and privacy rules.
-
-#### **D. Competitive Progression**
-
-Career Arena may contain competitive divisions such as:
-
-* Bronze.  
-* Silver.  
-* Gold.  
-* Platinum.  
-* Diamond.  
-* Master.
-
-Competitive performance influences Arena Rank and matchmaking.
-
-Arena Rank does not represent professional seniority or verified job readiness.
-
-Winning a competitive battle does not directly increase the Readiness Score.
-
-An independently assessed technical response may contribute to Mastery if it satisfies the platform's assessment eligibility and validation requirements.
-
----
-
-### **4.7 Boss Challenges**
-
-Boss Challenges represent important assessment milestones within Career Quest.
-
-Every required chapter ends with a Boss Challenge that evaluates the candidate's understanding of the concepts practiced during that chapter.
-
-For example:
-
-* JavaScript Fundamentals Boss.  
-* React Fundamentals Boss.  
-* Networking Fundamentals Boss.  
-* SQL Boss.  
-* Cybersecurity Fundamentals Boss.
-
-#### **A. Interview Boss**
-
-An AI interviewer conducts a simulated technical interview.
-
-The boss has a visual health bar representing progress through the assessment.
-
-A typical Interview Boss contains three phases.
-
-**Phase 1 — Fundamentals**
-
-The candidate answers basic technical interview questions.
-
-**Phase 2 — Conceptual Understanding**
-
-The candidate explains relationships, comparisons and underlying principles.
-
-**Phase 3 — Application and Reasoning**
-
-The candidate answers more challenging questions and defends their reasoning.
-
-The AI may ask follow-up questions based on previous answers.
-
-Correct and complete answers reduce the boss's remaining health.
-
-The candidate defeats the boss by satisfying the configured assessment requirements. The health bar visualizes performance rather than functioning as a separate scoring system.
-
-#### **B. Task Boss**
-
-A Task Boss requires the candidate to complete a practical challenge.
-
-Examples include:
-
-* Identify and explain a software defect.  
-* Write a database query.  
-* Analyze a network configuration.  
-* Identify a cybersecurity vulnerability.  
-* Evaluate a user interface.  
-* Design a basic embedded system solution.  
-* Interpret a technical dataset.
-
-#### **C. Boss Progression Rules**
-
-* Each Boss Challenge takes approximately 5–10 minutes.  
-* Required chapter bosses must be passed before unlocking the professional final boss.  
-* Boss assessments use approved Scoring Guides.  
-* Failed bosses can be attempted again.  
+* Assessments use approved Scoring Guides.  
+* Required chapter checkpoints must be passed before the learner unlocks the professional Mock Interview stage.  
+* Failed checkpoints can be attempted again.  
 * Attempt limits control excessive AI usage.  
 * Repeat attempts may use equivalent question variations.  
-* Boss results contribute to Mastery.  
-* Passing a Boss Challenge unlocks relevant progression milestones.
+* Checkpoint results contribute to Mastery when they satisfy the applicable assessment requirements.  
+* Passing a checkpoint unlocks the relevant progression milestone.
 
-Chapter bosses are AI-assisted preparation assessments.
+A failed checkpoint does not erase completed missions or previously earned progress. The learner can return to the relevant missions, use the available recovery actions and attempt the checkpoint again.
 
-The professional final boss remains a live Mock Interview conducted by a qualified human mentor.
+Professional mentor-led Mock Interviews remain separate human assessments under Feature 6\. They are not conducted by the Quest Mission engine.
 
----
+### **4.9 Targeted Review Queue**
 
-### **4.8 Retry Vault**
-
-The Retry Vault stores technical concepts and questions that the candidate has struggled with.
+Career Quest includes an integrated Targeted Review Queue for concepts that require additional practice. It replaces the need for a separate Retry Vault destination or independent revision interface.
 
 Weak concepts may be identified through:
 
 * Diagnostic assessments.  
-* Interview Drills.  
-* Career Arena challenges.  
-* Boss Challenges.  
+* Quest Mission challenges.  
+* Chapter Checkpoints.  
 * Peer Mock Interview feedback.  
 * Professional Mock Interview feedback.
 
@@ -875,43 +716,19 @@ For example:
 
 A candidate incorrectly explains the dependency array in React's useEffect Hook.
 
-The concept is added to the Retry Vault.
+The concept is added to the Targeted Review Queue. When review is due, Career Quest recommends a mission containing a concise explanation and a new question that tests the same underlying concept.
 
-The candidate receives:
+A review activity may contain:
 
-* A concise explanation.  
+* A link to the relevant concept explanation.  
+* A concise reminder of the key principle.  
 * A targeted practice question.  
 * A later follow-up assessment.  
-* A revised question that tests the same concept differently.
+* An equivalent question that tests the same concept differently.
 
-Repeated successful independent assessments reduce the frequency of revision.
+The Targeted Review Queue stores the concept reference and review schedule. It reuses the existing Quest Mission content and assessment engine rather than duplicating learning content or creating a separate game mode.
 
-The Retry Vault helps candidates maintain knowledge throughout their preparation period.
-
----
-
-### **4.9 Story Campaign**
-
-Each Career Track may contain a professional story campaign connecting technical preparation chapters with realistic workplace situations.
-
-For example, a candidate preparing for a QA Tester position may enter a simulated software company where different chapters involve:
-
-* Understanding testing fundamentals.  
-* Reviewing requirements.  
-* Identifying defects.  
-* Preparing bug reports.  
-* Communicating with developers.  
-* Evaluating release readiness.
-
-Fundamental concept practice remains the primary preparation activity.
-
-The story campaign provides context and opportunities to apply technical knowledge.
-
-Selected scenarios may include branching decisions, where the candidate's response influences subsequent events.
-
-Suitable independently assessed work samples may be included in the Readiness Passport with appropriate consent and labeling.
-
----
+Repeated successful independent assessments reduce the frequency of revision according to the configured review rules. Learners can also open recommended review activities before their scheduled due date.
 
 ### **4.10 Skill Map**
 
@@ -929,21 +746,19 @@ Skills may appear as:
 
 Weak skills identified during Diagnose appear as incomplete or covered in visual fog.
 
-Successful assessments unlock or strengthen branches.
+Successful eligible assessments from Quest Missions, Chapter Checkpoints and other approved assessment sources unlock or strengthen branches.
+
+The Skill Map recommends relevant Quest Missions and targeted review activities for skills requiring improvement. It reflects the existing Mastery component rather than creating a separate scoring system.
 
 If a skill has not been practiced for a significant period, the freshness indicator may gradually decrease according to the configured scoring rules.
 
 The Skill Map directly reflects the Mastery component of the Readiness Score.
 
----
+### **4.11 Daily Quest**
 
-### 
+Daily Quest is a short, role-specific Quest Mission requiring approximately five minutes.
 
-### **4.11 Daily Case**
-
-The Daily Case is a short technical challenge requiring approximately five minutes.
-
-Candidates within a Batch receive a common or equivalent role-specific challenge.
+Candidates within a Batch receive a common or equivalent technical challenge through the same Quest Mission experience.
 
 Examples include:
 
@@ -953,11 +768,9 @@ Examples include:
 * Solve a short technical problem.  
 * Recommend a solution to a workplace scenario.
 
-Candidates may share result cards without revealing answers.
+Daily Quest uses the existing mission, feedback and progress-preservation mechanisms. Candidates may share result cards without revealing answers.
 
-There is no mandatory backlog of missed Daily Cases.
-
----
+There is no mandatory backlog of missed Daily Quests.
 
 ### **4.12 XP, Levels and Career Road**
 
@@ -988,8 +801,6 @@ They must not imply that a learner has attained verified professional seniority.
 
 XP cannot purchase or directly increase Readiness Scores, professional Mock Interview eligibility or Verified Jobs access.
 
----
-
 ### **4.13 Streak**
 
 The Streak encourages consistent preparation.
@@ -1007,35 +818,19 @@ The Streak is a motivational visual indicator.
 
 The actual Consistency score is calculated separately using the learner's planned preparation schedule.
 
----
+### **4.14 Career Quest Scope Boundaries**
 
-### 
+The core Career Quest implementation is limited to the unified Quest Mission experience and its supporting learning-progress mechanisms.
 
-### 
+The following are not separate components of the simplified Career Quest:
 
-### **4.14 Batch League**
+* An independent Career Arena with multiplayer matchmaking, ranked matches or Ghost Battles.  
+* Multiple standalone competitive game modes.  
+* A separate Retry Vault interface or independent revision engine.  
+* A standalone Story Campaign with branching narrative systems.  
+* A separate Boss Battle engine or health-bar-based assessment system.
 
-Batches preparing for comparable Career Tracks can participate in weekly competitive leagues.
-
-Possible league divisions include Bronze, Silver and Gold.
-
-The Batch score is calculated from the eligible members' capped weekly XP and normalized according to the configured participation rules.
-
-A single highly active learner must not be able to carry an entire Batch.
-
-The league may contain:
-
-* Batch Board.  
-* Weekly team rankings.  
-* Rising Star recognition for individual improvement.  
-* Promotion and relegation between competitive divisions.  
-* Weekly achievements.
-
-Individual rankings are visible only within the applicable Batch and participation is optional.
-
-Cross-institution competitions require institutional agreement and expose only approved team-level information.
-
-Batch League rewards do not increase individual Readiness Scores.
+The learning value of these activities is delivered through the Quest Mission, challenge, feedback, Chapter Checkpoint and Targeted Review mechanisms wherever applicable. Any future competitive or narrative expansion requires separate product validation and scope approval. It must not create a second learning path or duplicate the unified Quest Mission engine.
 
 ---
 
@@ -1043,35 +838,23 @@ Batch League rewards do not increase individual Readiness Scores.
 
 ## 
 
-## **Feature 5: Peer-to-Peer Mock Interviews and Squads**
+## **Feature 5: Peer-to-Peer Mock Interviews and Squad Rooms**
 
 ### **5.1 Overview**
 
 Peer-to-Peer Mock Interviews allow candidates to practice technical interviews with other learners preparing for similar technology careers.
 
-This feature bridges the gap between individual technical practice and professional mentor-led interviews.
+This feature bridges the gap between individual technical practice and professional mentor-led interviews. Learners organize inside Admin-created six-member Squad Rooms within their Batch, and every Peer Mock Interview remains one-on-one. Squad Rooms exist only to organize interview participation; they do not conduct group activities or competitions.
 
 Candidates may understand technical concepts but struggle to explain those concepts during real conversations. Peer interviews provide frequent opportunities to improve technical communication, confidence, reasoning and the ability to respond to follow-up questions.
 
 Peer-to-Peer Mock Interviews contribute a maximum of 15 points toward the full Readiness Score.
 
-### **5.2 Squads**
+### **5.2 Squad Room Organization**
 
-Candidates are organized into small accountability groups called Squads.
+Squad Rooms are Admin-created rooms within a Batch (inspired by Discord rooms), each holding a maximum of six learners. Only the Platform Admin creates Squad Rooms according to the number of learners in the Batch. Learners freely choose which open Squad Room to join; when a room reaches six members, additional learners join another available open room.
 
-Each Squad contains approximately six to eight learners preparing for comparable Career Tracks and readiness levels.
-
-Squads provide:
-
-* Interview partner availability.  
-* Collaborative technical preparation.  
-* Accountability.  
-* Weekly check-ins.  
-* Mutual feedback.  
-* Shared challenges.  
-* Squad Cup participation.
-
-Squad membership does not restrict candidates from being matched with other eligible learners when necessary.
+Squad Rooms do not conduct group interviews or squad-based activities. Every Peer Mock Interview takes place between exactly two learners. A Squad Room is an organizational pool for coordinating individual interview participation; it has no shared challenges, group tasks, competitions, team scores or squad rewards.
 
 ### **5.3 Peer Interview Matchmaking**
 
@@ -1083,7 +866,7 @@ Candidates can request a Peer Mock Interview by selecting:
 * Available time.  
 * Preferred interview format.
 
-The system matches candidates according to compatible preparation goals, skill levels and availability.
+Learners join an available six-member Squad Room in their Batch, and the system coordinates one-on-one interviews between two eligible learners based on compatible preparation goals, skill levels and availability. If a suitable pairing is not available within a Squad Room, the system may match a learner with another eligible learner in the Batch; Squad membership never creates a group interview.
 
 Interview formats include:
 
@@ -1188,7 +971,7 @@ The Peer score is calculated using three components.
 
 | Component | Weight | Description |
 | ----- | ----- | ----- |
-| Participation | 40% | Completion of scheduled peer interviews and eligible Squad activities |
+| Participation | 40% | Completion of scheduled one-on-one Peer Mock Interviews |
 | Performance | 45% | Technical and communication performance as a candidate |
 | Contribution | 15% | Quality of feedback and participation as an interviewer |
 
@@ -1218,7 +1001,7 @@ Contribution is determined by candidate feedback, AI-assisted feedback-quality c
 * Timely cancellations do not reduce participation.  
 * Confirmed no-shows may result in the loss of practice credits.  
 * Technical failures are handled separately from intentional absences.  
-* Recording requires explicit consent.
+* Interviews are conducted live and are not recorded or saved.
 
 ### **5.10 Practice Credits**
 
@@ -1232,63 +1015,25 @@ Practice credits are separate from XP and Readiness points.
 
 They cannot be purchased to increase professional assessment scores.
 
-### 
-
-### 
-
-### **5.11 Targeted Rematches**
-
-Candidates can request another interview on a topic after completing targeted revision.
-
-For example:
-
-**First React Peer Mock → Identify weak concepts → Career Quest revision → Retry Vault assessment → Second React Peer Mock with another eligible interviewer**
-
-This creates a continuous improvement cycle connecting individual practice with human interaction.
-
-### **5.12 Squad Cup**
-
-Squads participate in weekly competitions designed to encourage collaborative improvement.
-
-The Squad Cup may consider:
-
-* Eligible member participation.  
-* Completed Peer Mock Interviews.  
-* Improvement in technical performance.  
-* Quality of feedback.  
-* Completion of shared challenges.  
-* Regular preparation.
-
-Scores are normalized according to eligible Squad membership and individual contribution limits.
-
-Rest days and approved pauses must not create unfair disadvantages.
-
-Squad rewards may include:
-
-* Team achievements.  
-* Badges.  
-* Recognition.  
-* Bonus challenges.  
-* Cosmetic rewards.
-
-Squad Cup points never directly increase individual Readiness Scores.
-
-### **5.13 Peer Achievements**
+### **5.11 Peer Achievements**
 
 Examples include:
 
 * First Peer Interview.  
 * Trusted Interviewer.  
-* Ten Peer Interviews Completed.  
+* Ten Peer Interviews completed.  
 * Interview Comeback.  
-* Helpful Feedback.  
-* Squad Champion.
+* Helpful Feedback.
 
 These achievements recognize preparation, reliability and contribution.
 
 They do not replace professional verification.
 
 ---
+
+## 
+
+## 
 
 ## **Feature 6: Weekly Professional Mock Interviews**
 
@@ -1307,8 +1052,8 @@ Professional Mock Interviews are represented as the final boss of the preparatio
 The final boss unlocks when:
 
 * The candidate's Pre-Mentor Score reaches at least 51 out of 60\.  
-* All required Chapter Bosses are passed.  
-* The candidate has an active 3-Month Pass or valid institution seat.
+* All required Chapter Checkpoints are passed.  
+* The candidate has an active 3-Month Pass.
 
 The default threshold of 51 out of 60 represents 85% of the available pre-mentor points.
 
@@ -1389,7 +1134,7 @@ Completed interview records remain available.
 * Professional Mock Interviews are not unlimited.  
 * Candidates cannot pay to bypass the unlock threshold.  
 * Technical failures qualify for an appropriate redo.  
-* Interviews are recorded only with explicit consent.  
+* Interviews are conducted live and no audio or video recordings are saved.  
 * Private speaking-delivery feedback is accessible only to the learner unless the learner authorizes sharing.  
 * The platform does not assess emotions, facial expressions or other unsupported personality characteristics.
 
@@ -1416,7 +1161,7 @@ The score controls access to professional Mock Interviews and Verified Jobs.
 
 The full product uses the 45–15–40 scoring configuration.
 
-Alternative configurations may be enabled for Institutions that do not support peer interviews.
+The alternative 60–0–40 configuration is used while Peer-to-Peer Mock Interviews are not available.
 
 All scoring configurations are versioned.
 
@@ -1443,10 +1188,10 @@ Mastery measures demonstrated technical knowledge and practical competence.
 Eligible evidence includes:
 
 * Diagnostic assessment results.  
-* Independent Interview Drill results.  
+* Eligible independent Quest Mission challenge results.  
 * Validated technical challenges.  
-* Chapter Boss assessments.  
-* Daily Cases.  
+* Chapter Checkpoint assessments.  
+* Eligible independent Daily Quest assessments.  
 * Practical work samples.  
 * Professional Mock Interview skill assessments.
 
@@ -1466,7 +1211,7 @@ The initial rule is a daily reduction of 1%, with a lower limit of 80% of the es
 
 A successful review assessment restores freshness according to the configured restoration rules.
 
-Declared pauses and subscription expiry pauses suspend freshness decay.
+Self-declared pauses (within configurable limits), Admin-approved extended pauses and subscription expiry pauses suspend freshness decay without automatically extending the 3-Month Pass expiry date.
 
 The exact decay and restoration implementation is versioned and requires pilot validation.
 
@@ -1489,9 +1234,9 @@ Recent preparation days receive greater weight.
 An active day requires:
 
 * At least ten focused minutes of eligible preparation; or  
-* Completion of a Daily Case and an additional eligible practice task.
+* Completion of a Daily Quest and an additional eligible practice task.
 
-Rest days, approved pauses and examination periods are excluded from the planned-day calculation.
+Self-declared rest days, examination pauses and holiday pauses (within configurable limits), as well as Platform Admin-approved extended pauses, are excluded from the planned-day calculation. Approved pauses do not automatically extend the 3-Month Pass expiry date; subscription extensions are handled separately under an approved extension or service-failure policy.
 
 If no eligible planned days exist during the observation period, the system applies the configured initialization or pause-preservation rule rather than dividing by zero.
 
@@ -1592,9 +1337,9 @@ Eligibility calculations use the underlying score before display rounding.
 
 | Feature | Unlock Requirement |
 | ----- | ----- |
-| Professional Mock Interviews | Pre-Mentor Score of at least 51/60, all required Chapter Bosses passed and active preparation access |
+| Professional Mock Interviews | Pre-Mentor Score of at least 51/60, all required Chapter Checkpoints passed and active preparation access |
 | Readiness Passport | At least three qualifying professional Mock Interviews and applicable human approval |
-| Verified Jobs — Initial Unlock | Readiness Score of at least 95/100, minimum three qualifying professional Mock Interviews, valid Mentor score and verified identity |
+| Verified Jobs — Initial Unlock | Readiness Score of at least 95/100, minimum three qualifying professional Mock Interviews, valid Mentor score and verified account (email or phone verified at registration) |
 | Verified Jobs — Continued Access | Readiness Score of at least 90/100 and continued satisfaction of applicable verification requirements |
 | Professional Mock Interview Reopening | Restore Pre-Mentor Score to at least 51/60 and satisfy the other booking requirements |
 | Verified Jobs Reopening | Restore Readiness Score to at least 90/100 after previously qualifying, with applicable verification requirements satisfied |
@@ -1620,12 +1365,11 @@ Pathvani maintains separate scoring systems.
 | Scoring System | Purpose |
 | ----- | ----- |
 | XP | Career Quest progression and rewards |
-| Arena Rank | Competitive matchmaking and rankings |
-| Squad Points | Collaborative competition |
+| Peer Score | Individual peer interview participation, performance and contribution |
 | Practice Credits | Peer interview reliability |
 | Readiness Score | Preparation measurement and professional eligibility |
 
-XP, competitive wins and Squad achievements cannot independently increase the Readiness Score.
+XP, competition results and achievements cannot independently increase the Readiness Score.
 
 Eligible technical assessment results may contribute to Mastery regardless of whether the candidate wins or loses a game.
 
@@ -1645,9 +1389,9 @@ Examples include:
 
 **Preparation Achievements**
 
-* First Chapter Boss defeated.  
-* Campaign completed.  
-* Thirty Daily Cases completed.  
+* First Chapter Checkpoint passed.  
+* Career Quest chapter completed.  
+* Thirty Daily Quests completed.  
 * Seven active preparation days.  
 * Thirty active preparation days.  
 * One hundred active preparation days.  
@@ -1657,8 +1401,7 @@ Examples include:
 
 * First Peer Interview.  
 * Ten Peer Interviews completed.  
-* Trusted Interviewer.  
-* Squad Cup Champion.
+* Trusted Interviewer.
 
 Achievements are permanent once legitimately earned.
 
@@ -1673,7 +1416,7 @@ Every scoring-relevant activity generates a Score Ledger entry.
 Examples include:
 
 * Independent technical assessment.  
-* Chapter Boss result.  
+* Chapter Checkpoint result.  
 * Active preparation day.  
 * Peer Scorecard.  
 * Professional Mentor Scorecard.  
@@ -1712,20 +1455,24 @@ Candidates can view:
 
 ### **7.17 Subscription Expiry and Score Preservation**
 
-When a pass or institution seat expires:
+When a 3-Month Pass expires:
 
 * New paid preparation activities become unavailable.  
 * New professional Mock Interview bookings become unavailable.  
 * Preparation-related score decay is suspended.  
 * Existing achievements and score history remain accessible.  
 * Valid Readiness Passports remain accessible.  
-* Verified Jobs remains available if all applicable eligibility conditions are satisfied.
+* Verified Jobs remain available if all applicable eligibility conditions are satisfied.
 
 Mentor scores remain valid for 12 months, subject to applicable correction, revocation and expiry rules.
 
 Expiry of professional verification is handled separately from subscription expiry.
 
 ---
+
+## 
+
+## 
 
 ## **Feature 8: Readiness Passport**
 
@@ -1741,7 +1488,7 @@ A Passport indicates that professional assessment has occurred. It does not auto
 
 The Readiness Passport may contain:
 
-* Candidate's verified identity.  
+* Candidate's verified account identity (email or phone verified at registration).  
 * Target Career Track.  
 * Skill-specific assessment results.  
 * Professional Mentor score.  
@@ -1753,13 +1500,12 @@ The Readiness Passport may contain:
 * Approved mentor assessment statements.  
 * Eligible work samples.  
 * Applicable verified achievements.  
-* Institution information, where relevant.  
 * Credential issuer information.  
 * Issue date.  
 * Expiry date.  
 * Digital verification information.
 
-An optional 60–90 second interview highlight may be included with explicit learner permission.
+Interview audio and video recordings are not saved or included in the Readiness Passport.
 
 AI-assessed work samples must be clearly distinguished from professionally verified assessment evidence.
 
@@ -1781,7 +1527,6 @@ The credential architecture is intended to follow applicable open digital creden
 Candidates control:
 
 * Which optional evidence is shared.  
-* Whether recordings or interview highlights are included.  
 * Shared verification links.  
 * Link cancellation.  
 * Optional sharing expiry dates.
@@ -1813,7 +1558,7 @@ Recruiters do not need an account simply to view or verify an authorized Passpor
 
 ---
 
-## **Feature 9: Career Support and Placement Tools**
+## **Feature 9: Career Support Tools**
 
 ### **9.1 AI Coach Chatbot**
 
@@ -1848,61 +1593,11 @@ Capabilities include:
 * ATS-compatible document export.  
 * Readiness Passport integration.
 
-The tool must not fabricate employment history, qualifications, projects or achievements.
+The tool must not fabricate employment history, qualifications, projects or achievements. Uploaded CV files may be stored temporarily (e.g., via Cloudinary) and are automatically deleted after a configured retention period.
 
-### **9.3 Rejection Review**
+## Feature 10: Verified Jobs
 
-Candidates can submit available feedback from unsuccessful job applications or interviews.
-
-Supported inputs may include:
-
-* Interview feedback.  
-* Rejection emails.  
-* Technical assessment results.  
-* Interview transcripts.  
-* Rejected take-home assignments.
-
-AI analyzes the available evidence and identifies possible improvement areas.
-
-Relevant weaknesses are converted into targeted Career Quest activities and preparation recommendations.
-
-Where appropriate, mentors may contribute further feedback.
-
-The system distinguishes documented reasons from possible explanations. It does not claim to know a recruiter's rejection reasons when sufficient evidence is unavailable.
-
-### **9.4 Events**
-
-Pathvani provides a centralized career events platform.
-
-Events may include:
-
-* Career seminars.  
-* Technical workshops.  
-* Industry sessions.  
-* Recruitment events.  
-* Professional development sessions.  
-* Hiring fairs.
-
-The Platform Admin manages event publication, registration and participation information.
-
-### **9.5 Placement Tracking**
-
-The system tracks candidate recruitment progress and employment outcomes.
-
-Placement data may be updated through:
-
-* Verified Jobs applications.  
-* Recruiter status updates.  
-* Confirmed hiring outcomes.  
-* Authorized institutional updates.
-
-Placement analytics support institutional career-readiness reporting.
-
----
-
-## **Feature 10: Verified Jobs**
-
-### **10.1 Overview**
+### 10.1 Overview
 
 Verified Jobs is an exclusive employment platform accessible to candidates who achieve the required Readiness Score and verification conditions.
 
@@ -1917,7 +1612,7 @@ Candidates must satisfy all applicable conditions:
 * Readiness Score of at least 95 out of 100\.  
 * Minimum three qualifying professional Mock Interviews.  
 * Valid Mentor score.  
-* Verified identity.
+* Verified account (email or phone verified during registration).
 
 An active subscription is not required.
 
@@ -1979,13 +1674,9 @@ Additional states include:
 * Rejected.  
 * Suspended.
 
-Recruiter Companies select the Institutions whose learners they intend to reach.
+The Platform Admin reviews and approves or rejects every job posting before publication.
 
-Each Institution Admin independently approves or rejects the relevant posting for their own Institution.
-
-The Platform Admin approves postings intended for independent learners.
-
-Approval for one Institution does not automatically grant visibility to another Institution.
+Only approved postings are published to candidates who satisfy the Verified Jobs eligibility conditions.
 
 ### **10.7 Job Matching**
 
@@ -2039,7 +1730,7 @@ Employment decisions remain with the recruiting organization.
 
 ---
 
-## **Feature 11: Administrative Dashboards**
+## **11\. Frontend Dashboards**
 
 ### **11.1 Learner Dashboard**
 
@@ -2052,18 +1743,15 @@ Main sections include:
 * Weekly Preparation Plan.  
 * Career Quest.  
 * Skill Map.  
-* Career Arena.  
-* Retry Vault.  
 * Peer Mock Interviews.  
-* My Squad.  
+* Squad Room and Current Assignment.  
 * Readiness Score.  
 * Professional Mock Interviews.  
 * Readiness Passport.  
 * Verified Jobs.  
 * AI Coach.  
-* CV Studio.  
-* Rejection Review.  
-* Events.  
+* CV Studio.
+
 * Achievements.  
 * Account and Subscription.
 
@@ -2085,30 +1773,12 @@ The Mentor Dashboard includes:
 * Payment information.  
 * Relevant disputes and corrections.
 
-### **11.3 Institution Admin Dashboard**
-
-The Institution Admin Dashboard includes:
-
-* Learner management.  
-* Batch management.  
-* Seat allocation.  
-* Career Track configuration.  
-* Skill-gap heatmaps.  
-* Readiness Score distributions.  
-* Career Quest progress.  
-* Peer interview participation.  
-* Professional Mock Interview utilization.  
-* Learners requiring additional support.  
-* Institutional job approval.  
-* Application and placement tracking.  
-* Performance reports.
-
-### **11.4 Platform Admin Dashboard**
+### **11.3 Platform Admin Dashboard**
 
 The Platform Admin Dashboard includes:
 
 * User and role management.  
-* Institution management.  
+* Learner and Batch management.  
 * Career Track management.  
 * Technical content management.  
 * Question-bank management.  
@@ -2118,15 +1788,15 @@ The Platform Admin Dashboard includes:
 * Mentor screening.  
 * Mentor calibration.  
 * Recruiter Company verification.  
-* Independent learner job approval.  
+* Job posting approval.  
 * Content moderation.  
 * Fraud monitoring.  
 * Score disputes.  
 * Credential revocation.  
-* Event management.  
-* Platform analytics.
+*   
+* Platform analytics, including Batch-level readiness, skill-gap heatmaps, Readiness Score distributions, Career Quest progress, peer interview participation, professional Mock Interview utilization and learners requiring additional support.
 
-### **11.5 Recruiter Dashboard**
+### **11.4 Recruiter Dashboard**
 
 The Recruiter Dashboard includes:
 
@@ -2146,21 +1816,22 @@ Recruiters access only candidates who have applied to their jobs and the informa
 
 ---
 
-## **Feature 12: Trust, Privacy and Compliance**
+## 
+
+## **12\. Trust, Privacy and Compliance**
 
 Pathvani must maintain reliable assessment, secure data management and transparent candidate verification.
 
 ### **12.1 Data Isolation**
 
-* Each Institution's private data remains separate.  
-* Institution Admins cannot access unrelated institutional learner data.  
+* Learners can access only their own private preparation and assessment data.  
 * Mentors access only assigned learners.  
 * Recruiters access only relevant job applications.  
 * Public users access only authorized credential information.
 
 ### **12.2 Consent**
 
-Explicit consent is required before recording interviews or sharing recordings.
+Interviews are live sessions only and are not recorded or stored. Uploaded CV files are subject to automatic retention expiry and deletion.
 
 Candidates must understand:
 
@@ -2228,7 +1899,7 @@ The platform must implement:
 
 * Secure authentication.  
 * Role-based authorization.  
-* Tenant isolation.  
+* User-level data isolation.  
 * Encryption in transit and appropriate encryption at rest.  
 * Secure file storage.  
 * Audit logs.  
@@ -2269,7 +1940,7 @@ Mentor applicants complete:
 * Reviewer evaluation.  
 * Scoring Guide training.
 
-Only approved mentors receive interview privileges.
+Only approved mentors receive interview privileges. Approved mentors do not self-register; the Platform Admin creates their accounts and emails an account-access link so they can log in and set or change their password.
 
 ## **9.3 Mentor Calibration**
 
@@ -2327,15 +1998,17 @@ Mentor supply must be planned according to actual learner eligibility and demand
 
 ---
 
+# 
+
 # **10\. Career Track and Content Management**
 
 ## **10.1 Content Architecture**
 
-Technical preparation content is stored in a reusable, database-driven architecture.
+Technical preparation content is organized into reusable, versioned Role Knowledge Packs associated with Career Tracks. PostgreSQL manages Career Track relationships, pack metadata and operational records, while approved pack content is indexed for AI retrieval. The physical storage and indexing model will be finalized during database design.
 
 The platform must not hardcode Career Track questions into the frontend.
 
-Each Career Track includes:
+Each Career Track's Role Knowledge Pack includes:
 
 * Career Track description.  
 * Required skills.  
@@ -2343,15 +2016,45 @@ Each Career Track includes:
 * Topics.  
 * Concepts.  
 * Difficulty levels.  
+* Quest Missions and mission stages.  
 * Interview questions.  
 * Reference answers.  
-* Technical explanations.  
-* Practical challenges.  
-* Boss assessments.  
+* Technical explanations and worked examples.  
+* Interactive challenge templates.  
+* Hint and equivalent-retry content.  
+* Chapter Checkpoint assessments.  
 * Scoring Guides.  
 * Recommended resources.
 
-## **10.2 Question Bank Structure**
+## 10.2 Role Knowledge Pack Architecture
+
+A Role Knowledge Pack is the canonical, role-specific knowledge resource associated with a Career Track. Each Career Track has one dedicated pack, maintained independently and versioned as the approved source of knowledge for that role. At any point, a Career Track uses one approved active pack version, while earlier versions are retained for assessment traceability and audit.
+
+The Role Knowledge Pack is a logical content unit, not a separate database schema or a collection of role-specific database tables. It separates detailed role knowledge from the platform's core operational records while keeping content structured, governed and retrievable by the AI system.
+
+Each Role Knowledge Pack includes:
+
+* Role overview, responsibilities and common workplace tasks.  
+* Required and optional skills, skill dependencies, proficiency expectations and difficulty levels.  
+* Technical skills, topics, concepts, explanations and worked examples.  
+* Practical scenarios, project tasks and role-specific challenge patterns.  
+* Curated interview questions organized by skill, topic, concept, question type, difficulty and, where relevant, expected experience level.  
+* Approved reference answers, required concepts, common misconceptions and follow-up questions.  
+* Evaluation criteria, Scoring Guides and assessment-generation constraints.  
+* Source references and provenance metadata, including source URL, publisher, source type, verification status and last-reviewed date.  
+* Pack version, publication status and change history.
+
+Interview questions may be discovered through Google Search and collected from official documentation, reputable engineering blogs, established technical publications and credible interview-preparation resources. Google indexing or search ranking does not itself verify technical accuracy. Every source must be reviewed for accuracy, relevance, currency, permitted use and attribution before approval. Proprietary question banks must not be copied wholesale; Pathvani should use content it is permitted to use, with appropriate attribution and original paraphrasing or independently generated variations where applicable.
+
+The same Role Knowledge Pack supports multiple Pathvani workflows, including diagnostic assessment design, Career Quest mission and challenge generation, Chapter Checkpoints, targeted review, AI coaching and role-specific interview guide generation. The pack provides reference knowledge; learner-specific attempts, responses, feedback, scores, progress and evidence remain operational records in the platform.
+
+For Retrieval-Augmented Generation, retrieval is scoped to the learner's selected Career Track and, where relevant, the skill, topic, concept, difficulty, experience level and assessment objective. The AI uses approved questions and reference material to identify the concepts and interview patterns being assessed, then generates relevant original or equivalent questions and assessments rather than repeatedly reproducing source questions verbatim. Generated outputs must follow structured schemas and the approved Scoring Guide.
+
+Shared concepts may be referenced by multiple Role Knowledge Packs instead of being duplicated, provided role-specific context and assessment criteria remain clear.
+
+This separation simplifies the relational database. PostgreSQL maintains Career Track relationships, Role Knowledge Pack metadata and references, active pack versions and approval status, together with the platform's operational data. Detailed pack content can be maintained as structured resources and indexed for retrieval rather than duplicated across role-specific relational tables. PostgreSQL must still retain assessment instances when required for reuse or audit, along with learner attempts, responses, feedback, scores, progress and evidence. The physical storage and indexing implementation will be finalized during database design.
+
+## **10.3 Question Bank Structure**
 
 Each question may include:
 
@@ -2361,10 +2064,16 @@ Each question may include:
 | Skill | Technical skill being assessed |
 | Topic | Specific subject area |
 | Concept | Knowledge component |
+| Quest Mission | Mission containing the question or challenge |
+| Mission Stage | Brief, Discover, Challenge or Feedback/Recovery |
 | Difficulty | Beginner, Intermediate or Advanced |
 | Question Type | Definition, comparison, reasoning, debugging or scenario |
-| Question | Candidate-facing question |
+| Question | Candidate-facing question or challenge prompt |
 | Reference Answer | Approved technical explanation |
+| Concept Explanation | Concise learning content shown in the Discover stage |
+| Worked Example | Example that demonstrates the relevant technical principle |
+| Hint | Clue that supports the learner without immediately revealing the answer |
+| Retry Variant | Equivalent question that tests the same underlying concept |
 | Required Concepts | Important elements expected in a correct answer |
 | Common Misconceptions | Typical errors |
 | Follow-Up Questions | Related deeper questions |
@@ -2373,9 +2082,9 @@ Each question may include:
 | Content Version | Current question version |
 | Technical Version | Applicable technology or framework version, where relevant |
 | Review Status | Draft, Reviewed, Approved or Archived |
-| Source References | Approved supporting technical resources |
+| Source References | Approved supporting resources, including source URL, publisher, source type, verification status and last-reviewed date |
 
-## **10.3 AI Content Assistance**
+## **10.4 AI Content Assistance**
 
 AI may assist with:
 
@@ -2388,9 +2097,9 @@ AI may assist with:
 
 Questions used in ranked competitions or scoring-critical assessments require appropriate content review and validation.
 
-AI-generated content must be evaluated for technical accuracy, ambiguity, difficulty and relevance.
+AI-generated content must be grounded in approved Role Knowledge Pack material and evaluated for technical accuracy, ambiguity, duplication, difficulty and role relevance before publication or scoring-critical use.
 
-## **10.4 Content Versioning**
+## **10.5 Content Versioning**
 
 Technology concepts and tools evolve.
 
@@ -2422,7 +2131,7 @@ Content versions must allow the system to:
 | AI Architecture | AI Gateway and Retrieval-Augmented Generation |
 | Background Jobs | BullMQ or node-cron |
 | Authentication | Secure authentication and session management |
-| Authorization | Role-based and tenant-aware access control |
+| Authorization | Role-based and ownership-based access control |
 | Payment Integration | Supported bKash, Nagad and card payment gateway |
 | File Storage | Secure object storage |
 | Video Interviews | Meeting service integration or WebRTC |
@@ -2438,7 +2147,6 @@ The frontend contains dedicated interfaces for:
 * Authentication.  
 * Learner Dashboard.  
 * Mentor Dashboard.  
-* Institution Admin Dashboard.  
 * Platform Admin Dashboard.  
 * Recruiter Dashboard.  
 * Public Passport verification.
@@ -2451,13 +2159,12 @@ The backend contains modular services for:
 
 * Authentication.  
 * Authorization.  
-* Institution management.  
+* Batch management.  
 * Career Track management.  
 * Subscription management.  
 * Diagnostic assessments.  
 * Weekly preparation plans.  
-* Career Quest.  
-* Competitive matchmaking.  
+* Quest Mission management and assessment.  
 * Peer interviews.  
 * Mentor interviews.  
 * Score calculation.  
@@ -2482,32 +2189,30 @@ The AI Gateway manages AI-related requests and controls:
 * Cost management.  
 * Error handling.
 
-Retrieval-Augmented Generation supplies relevant approved Career Track content and Scoring Guides to the AI system.
+Retrieval-Augmented Generation supplies relevant approved content from the selected Career Track's Role Knowledge Pack and Scoring Guides to the AI system. Retrieval is scoped by role and, where relevant, skill, topic, concept, difficulty and assessment objective.
 
 AI-generated assessment output must conform to structured schemas.
 
 Scoring-critical results must pass server-side validation before eligible Score Ledger entries are created.
 
-## **11.5 Competitive Architecture**
+## **11.5 Quest Mission Architecture**
 
-The initial Career Arena implementation supports asynchronous challenges.
+The unified Quest Mission engine manages the complete learning and practice loop. It reuses approved content from the selected Career Track's Role Knowledge Pack, Scoring Guides and the existing scoring and XP services.
 
 The backend manages:
 
-* Challenge creation.  
-* Matchmaking.  
-* Question selection.  
-* Challenge versions.  
-* Independent answer submission.  
-* Submission deadlines.  
-* Result evaluation.  
-* Competitive ranking.  
-* XP rewards.  
-* Match history.
+* Quest Mission definitions and content versions.  
+* Mission stages, including briefs, concept explanations and challenges.  
+* Challenge selection according to Career Track, skill, topic and difficulty.  
+* Mission attempts and saved progress.  
+* Hint, worked-example, review and equivalent-retry content.  
+* AI-assisted response evaluation and structured feedback.  
+* Chapter Checkpoint attempts and progression requirements.  
+* Targeted Review Queue items and review schedules.  
+* Validation of assessment eligibility before creating scoring records.  
+* XP events through the existing reward rules and limits.
 
-Live competitive modes may later use WebSocket-based communication.
-
-Server-controlled timestamps and scoring are required where timing affects competition.
+Mission state and assessment results are validated server-side. An incorrect answer or interrupted session must not erase previously saved mission progress. The same engine supports regular Quest Missions, Chapter Checkpoints and Daily Quests without separate game-mode engines.
 
 ## **11.6 Interview Architecture**
 
@@ -2527,6 +2232,8 @@ The interview management system supports:
 
 A full custom video conferencing platform is not mandatory for the initial implementation.
 
+## 
+
 ## **11.7 Background Processing**
 
 Scheduled background jobs manage:
@@ -2540,8 +2247,8 @@ Scheduled background jobs manage:
 * Passport validity.  
 * Unlock condition checks.  
 * Interview reminders.  
-* Retry Vault schedules.  
-* Weekly competition calculations.  
+* Targeted Review Queue schedules.  
+* Automatic cleanup of expired CV files.  
 * Achievement issuance.
 
 ---
@@ -2551,25 +2258,24 @@ Scheduled background jobs manage:
 | Module | Main Entities |
 | ----- | ----- |
 | Identity | Users, Roles, User Profiles, Permissions |
-| Institutions | Institutions, Institution Admins, Institution Seats, Batches, Batch Members |
-| Career Content | Career Tracks, Skills, Topics, Concepts, Questions, Content Versions, Scoring Guides |
+| Batches | Platform-managed Batches, Batch Members |
+| Career Content | Career Tracks, Skills, Topics, Concepts, Role Knowledge Pack metadata and references, Pack Versions, Scoring Guides, persisted assessment items where required |
 | Subscriptions | Passes, Subscription Plans, Payments, Transactions |
 | Diagnose | Diagnostic Assessments, Assessment Attempts, Skill-Gap Reports |
 | Preparation | Weekly Plans, Preparation Tasks, Planned Days, Active Days |
-| Career Quest | Practice Attempts, Daily Cases, Boss Challenges, Boss Attempts, Skill Progress |
-| Gaming | XP Events, Career Arena Matches, Match Submissions, Arena Rankings, Achievements |
-| Revision | Retry Vault Entries, Revision Schedules |
-| Peer Interviews | Squads, Squad Members, Peer Mock Bookings, Peer Scorecards, Practice Credits |
-| Competition | Squad Cups, Batch Leagues, Team Scores |
+| Career Quest | Quest Missions, Mission Attempts, Mission Progress, Chapter Checkpoint Attempts, Skill Progress |
+| Gaming | XP Events, Achievements |
+| Revision | Targeted Review Items, Review Schedules |
+| Peer Interviews | Squad Rooms, Squad Members, Peer Mock Bookings, Peer Scorecards, Practice Credits |
 | Mentors | Mentors, Mentor Credentials, Calibration Records, Availability Slots |
 | Professional Interviews | Mentor Bookings, Mock Interviews, Scorecards, Scorecard Corrections |
 | Scoring | Score Ledger, Score Configurations, Skill Scores, Daily Scores, Eligibility Gates |
 | Credentials | Readiness Passports, Credential Evidence, Sharing Links, Revocations |
 | Recruitment | Recruiter Companies, Recruiters, Jobs, Job Approvals, Job Applications |
-| Career Tools | CV Documents, Rejection Reviews, Events, Event Registrations |
+| Career Tools | CV Documents |
 | Administration | Notifications, Reports, Disputes, Audit Logs, Moderation Records |
 
-The relational schema must define appropriate relationships, uniqueness constraints, tenant boundaries, access permissions and audit requirements.
+The relational schema must define appropriate relationships, uniqueness constraints, user-level data ownership boundaries, access permissions and audit requirements.
 
 ---
 
@@ -2578,16 +2284,15 @@ The relational schema must define appropriate relationships, uniqueness constrai
 ## **Phase 1 \- Core Preparation and Professional Verification**
 
 * Authentication and role-based access.  
-* Institution and Batch management.  
+* Batch management.  
 * Career Track management.  
 * Question-bank management.  
 * Free diagnostic assessment.  
 * AI skill-gap analysis.  
 * Subscription access management.  
 * Personalized weekly plans.  
-* Career Quest Concept Practice.  
-* AI Interview Drills.  
-* Chapter Boss Challenges.  
+* Unified mission-based Career Quest, including embedded concept explanations, interactive challenges, AI feedback, hints, review and retry.  
+* Chapter Checkpoint assessments using the Quest Mission engine.  
 * Skill Map.  
 * XP and Career Road.  
 * Readiness Score.  
@@ -2608,36 +2313,22 @@ Before the Peer Mock module is enabled, this release can use the 60–0–40 sco
 * Role-swap interviews.  
 * AI Interview Assistant.  
 * Peer Scorecards.  
-* Squads.  
+* Dynamic six-member Squad formation for one-on-one peer interview organization.  
 * Practice credits.  
-* Squad Cup.  
-* Career Arena.  
-* Asynchronous Knowledge Duels.  
-* Retry Vault.  
-* Additional technical game formats.  
-* Batch League.  
-* Competitive rankings.  
 * Full 45–15–40 scoring configuration.  
 * Recruiter Company verification.  
 * Verified Jobs.  
 * Job approval workflow.  
 * Job applications.  
-* Placement tracking.  
-* Rejection Review.  
-* Events.
-
-A minimal functional Peer Mock Interview workflow and Verified Jobs workflow should be included in the Software Lab demonstration to illustrate the complete end-to-end product concept.
+* A minimal functional Peer Mock Interview workflow and Verified Jobs workflow should be included in the Software Lab demonstration to illustrate the complete end-to-end product concept.
 
 ## **Phase 3 — Advanced Technology Career Ecosystem**
 
-* Live competitive battles.  
-* Team Raids.  
+* Optional future competitive learning extensions, subject to separate validation and scope approval.  
 * Advanced professional work simulations.  
 * Collaborative technical projects.  
-* Seasonal competitions.  
-* Advanced adaptive challenges.  
+* Advanced adaptive Quest Missions.  
 * Expanded Career Tracks.  
-* Institutional learning management system integration.  
 * Single sign-on.  
 * Advanced recruitment analytics.  
 * Verified candidate lists.  
@@ -2648,6 +2339,10 @@ In advanced work simulations, candidates may use approved AI tools in a controll
 Assessment may consider how candidates plan tasks, evaluate AI-generated information, validate solutions and explain technical trade-offs.
 
 ---
+
+# 
+
+# 
 
 # **14\. Software Lab Implementation Scope**
 
@@ -2663,22 +2358,21 @@ The functional prototype should demonstrate:
 4. AI-generated skill-gap report.  
 5. Free and paid access states.  
 6. Personalized weekly preparation plan.  
-7. Fundamental technical interview practice.  
-8. AI-assisted technical feedback.  
-9. Career Quest progression.  
-10. Chapter Boss Challenges.  
-11. Basic competitive technical challenges.  
-12. Peer-to-Peer Mock Interview booking.  
-13. Interviewer guidance and role swapping.  
-14. Peer Scorecard submission.  
-15. Readiness Score calculation.  
-16. Professional Mock Interview unlock.  
-17. Mentor Scorecard submission.  
-18. Readiness Passport generation and verification.  
-19. Recruiter Company verification.  
-20. Verified Jobs approval and access control.  
-21. Job application submission.  
-22. Administrative monitoring.
+7. Unified Quest Missions with embedded technical explanations and interactive challenges.  
+8. AI-assisted mission feedback, hints, worked examples, review, retry and saved progress.  
+9. Career Quest progression and Skill Map integration.  
+10. Chapter Checkpoint assessment using the Quest Mission engine.  
+11. Peer-to-Peer Mock Interview booking.  
+12. Interviewer guidance and role swapping.  
+13. Peer Scorecard submission.  
+14. Readiness Score calculation.  
+15. Professional Mock Interview unlock.  
+16. Mentor Scorecard submission.  
+17. Readiness Passport generation and verification.  
+18. Recruiter Company verification.  
+19. Verified Jobs approval and access control.  
+20. Job application submission.  
+21. Administrative monitoring.
 
 ## **14.2 Initial Content Scope**
 
@@ -2711,7 +2405,6 @@ The following product assumptions require validation before commercial launch.
 
 * Affordable 3-Month Pass pricing for Bangladeshi candidates.  
 * Demand for a possible four-month preparation period.  
-* Institutional willingness to purchase annual licenses.  
 * Mentor compensation rates.  
 * AI operating costs.  
 * Recruiter Company willingness to pay for recruitment services.  
@@ -2735,12 +2428,12 @@ The scoring system must be evaluated before Recruiter Companies use its results 
 
 ## **15.3 Engagement Assumptions**
 
-* Effectiveness of competitive technical challenges.  
+* Effectiveness of mission-based technical learning and interactive challenges.  
+* Usefulness of embedded hints, review and retry support for learners who get stuck.  
 * Candidate willingness to participate in peer interviews.  
 * Retention improvement through Career Quest.  
-* Effectiveness of the Retry Vault.  
-* Fairness of competitive matchmaking.  
-* Squad participation and reliability.  
+*   
+* Effectiveness and reliability of dynamic six-member Squad formation for one-on-one peer interview access.  
 * Impact of XP and achievements on meaningful preparation.
 
 ## **15.4 Key Performance Indicators**
@@ -2759,8 +2452,7 @@ The scoring system must be evaluated before Recruiter Companies use its results 
 | Credentials | Valid Readiness Passports issued |
 | Employment | Candidates unlocking Verified Jobs |
 | Recruitment | Approved job posts and applications |
-| Placement | Interview invitations, offers and confirmed hires |
-| Institutional Value | Learner readiness improvement by Batch |
+| Batch Outcomes | Learner readiness improvement by Batch |
 | Assessment Quality | AI, peer and mentor assessment agreement |
 | Financial Sustainability | Revenue, AI costs, mentor costs and cost per active learner |
 
@@ -2772,32 +2464,25 @@ The following terminology is used consistently throughout the platform, interfac
 
 | Term | Meaning |
 | ----- | ----- |
-| Pathvani | The complete technology career preparation and employment platform |
-| Institution | University, bootcamp or training center using Pathvani |
-| Institution Seat | Licensed learner access provided by an Institution |
-| Batch | Group of learners within an Institution or platform-managed preparation group |
+| Pathvani | The centralized, single-tenant technology career preparation, training and employment platform |
+| Batch | Platform-managed group of learners preparing for the same Career Track or Pathvani preparation cycle |
 | Career Track | Target professional role with defined skills and assessment requirements |
 | Sprint | Personalized weekly preparation plan |
-| Career Quest | Gamified individual learning and technical practice environment |
-| Concept Practice | Fundamental technical concept revision and interview practice |
-| Interview Drill | Independent technical interview question practice |
-| Career Arena | Competitive technical practice environment |
-| Chapter Boss | AI-assisted assessment milestone |
+| Career Quest | Unified mission-based technical learning and practice environment |
+| Quest Mission | Focused learning activity combining a mission brief, concept explanation, interactive challenge, feedback and recovery |
+| Discover Stage | Embedded technical explanation and examples within a Quest Mission |
+| Chapter Checkpoint | AI-assisted chapter-end assessment using the Quest Mission engine |
+| Targeted Review Queue | Integrated schedule of weak concepts recommended for targeted review and retry |
 | Final Boss | Professional mentor-led Mock Interview |
-| Retry Vault | Targeted revision system for weak concepts |
 | Skill Map | Visual representation of technical Mastery |
 | Career Road | XP-based progression and reward system |
-| Daily Case | Short daily technical challenge |
+| Daily Quest | Short daily technical mission using the Quest Mission engine |
 | XP | Gaming experience points |
-| Arena Rank | Competitive performance division |
 | Streak | Visual preparation consistency indicator |
-| Squad | Small peer preparation and accountability group |
+| Squad | Admin-created room within a Batch holding up to six learners (Discord-style) who freely join open rooms to organize one-on-one Peer Mock Interviews |
 | Peer Mock Interview | Structured interview between learners |
 | AI Interview Assistant | AI-supported guidance for peer interviewers |
 | Practice Credits | Peer interview reliability mechanism |
-| Squad Cup | Competition between Squads |
-| Batch League | Competition between Batches |
-| Batch Board | Batch-level competitive leaderboard |
 | Scoring Guide | Published assessment criteria and scoring levels |
 | Scorecard | Structured interview assessment result |
 | Scorecard Correction | Auditable correction of a submitted Scorecard |
@@ -2817,17 +2502,14 @@ The following terminology is used consistently throughout the platform, interfac
 | Recruiter | Authorized representative of a Recruiter Company |
 | Verified Jobs | Exclusive approved employment platform |
 | Platform Admin | Administrator responsible for the overall Pathvani ecosystem |
-| Institution Admin | Administrator responsible for a specific Institution |
 | AI Coach | Personalized career preparation assistant |
 | CV Studio | Professional CV and cover-letter preparation tool |
-| Rejection Review | Evidence-based analysis of unsuccessful applications |
-| Events | Career seminars, workshops and recruitment events |
 
 ---
 
 # **17\. Expected Outcomes**
 
-Pathvani aims to deliver measurable benefits to candidates, Institutions and Recruiter Companies.
+Pathvani aims to deliver measurable benefits to candidates and Recruiter Companies.
 
 ## **For Candidates**
 
@@ -2840,16 +2522,6 @@ Pathvani aims to deliver measurable benefits to candidates, Institutions and Rec
 * Transparent individual skill progression.  
 * Verifiable evidence of professional assessments.  
 * Access to authentic employment opportunities after qualification.
-
-## **For Institutions**
-
-* Scalable career preparation services.  
-* Reduced dependence on manual one-to-one preparation.  
-* Visibility into individual and Batch readiness.  
-* Improved learner support and intervention.  
-* Structured mentor allocation.  
-* Reliable placement tracking.  
-* Measurable preparation outcomes.
 
 ## **For Recruiter Companies**
 
@@ -2872,7 +2544,7 @@ Candidates who achieve the required Pre-Mentor Score unlock professional mentor-
 
 Candidates who achieve the highest readiness threshold and satisfy the verification conditions gain access to authentic technology employment opportunities through Verified Jobs.
 
-The business model supports individual candidates through a one-time preparation pass, Institutions through annual licensing and Recruiter Companies through potential recruitment services.
+The business model supports individual candidates through a one-time preparation pass and Recruiter Companies through potential recruitment services.
 
 Gamification provides engagement. AI provides scalable personalized preparation. Peer interviews provide collaborative human practice. Professional mentors provide independent assessment. The Readiness Score connects preparation with eligibility, and the Verified Jobs platform connects demonstrated readiness with employment opportunities.
 

@@ -1,0 +1,110 @@
+import { sql } from "drizzle-orm";
+import {
+	index,
+	jsonb,
+	pgEnum,
+	pgTable,
+	text,
+	timestamp,
+	uuid,
+	varchar,
+} from "drizzle-orm/pg-core";
+import { immutableTimestamps, timestamps } from "../../lib/db-columns.js";
+import { users } from "../auth/auth.schema.js";
+
+export const reviewRequestTypeEnum = pgEnum("review_request_type", [
+	"job_approval",
+	"recruiter_verification",
+	"mentor_screening",
+	"score_dispute",
+	"extended_pause",
+	"subscription_extension",
+	"job_report",
+	"user_report",
+]);
+
+export const reviewRequestStatusEnum = pgEnum("review_request_status", [
+	"open",
+	"in_review",
+	"approved",
+	"changes_requested",
+	"rejected",
+	"resolved",
+]);
+
+export const auditLogCategoryEnum = pgEnum("audit_log_category", [
+	"admin_action",
+	"security",
+	"score_correction",
+	"credential_revocation",
+	"ai_gateway",
+	"notification",
+	"practice_credit",
+	"pass_extension",
+]);
+
+export const reviewRequests = pgTable(
+	"review_requests",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		requestType: reviewRequestTypeEnum("request_type").notNull(),
+		targetType: varchar("target_type", { length: 64 }).notNull(),
+		targetId: uuid("target_id").notNull(),
+		submittedByUserId: uuid("submitted_by_user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "restrict" }),
+		status: reviewRequestStatusEnum("status").default("open").notNull(),
+		reason: text("reason").notNull(),
+		payload: jsonb("payload")
+			.$type<Record<string, unknown>>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
+		assignedAdminId: uuid("assigned_admin_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
+		resolutionNote: text("resolution_note"),
+		resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+		...timestamps,
+	},
+	(table) => [
+		index("review_requests_status_type_idx").on(
+			table.status,
+			table.requestType,
+		),
+		index("review_requests_target_idx").on(table.targetType, table.targetId),
+		index("review_requests_submitter_idx").on(table.submittedByUserId),
+	],
+);
+
+// Append-only operational log: never store secrets, JWTs, or raw PII in metadata.
+export const auditLogs = pgTable(
+	"audit_logs",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		category: auditLogCategoryEnum("category").notNull(),
+		actorUserId: uuid("actor_user_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
+		targetType: varchar("target_type", { length: 64 }).notNull(),
+		targetId: uuid("target_id"),
+		action: varchar("action", { length: 120 }).notNull(),
+		metadata: jsonb("metadata")
+			.$type<Record<string, unknown>>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
+		...immutableTimestamps,
+	},
+	(table) => [
+		index("audit_logs_category_created_idx").on(
+			table.category,
+			table.createdAt,
+		),
+		index("audit_logs_target_idx").on(table.targetType, table.targetId),
+		index("audit_logs_actor_idx").on(table.actorUserId),
+	],
+);
+
+export type ReviewRequest = typeof reviewRequests.$inferSelect;
+export type NewReviewRequest = typeof reviewRequests.$inferInsert;
+export type AuditLog = typeof auditLogs.$inferSelect;
+export type NewAuditLog = typeof auditLogs.$inferInsert;

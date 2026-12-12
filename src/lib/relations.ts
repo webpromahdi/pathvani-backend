@@ -1,0 +1,491 @@
+import { relations } from "drizzle-orm";
+import { users } from "../module/auth/auth.schema.js";
+import { batches } from "../module/batch/batch.schema.js";
+import {
+	careerTracks,
+	roleKnowledgePacks,
+	skillNodes,
+} from "../module/career-track/career-track.schema.js";
+import { enrollments } from "../module/enrollment/enrollment.schema.js";
+import {
+	auditLogs,
+	reviewRequests,
+} from "../module/governance/governance.schema.js";
+import {
+	mockInterviews,
+	scorecards,
+	squads,
+} from "../module/interview/interview.schema.js";
+import { readinessPassports } from "../module/passport/passport.schema.js";
+import { payments } from "../module/payment/payment.schema.js";
+import {
+	missionAttempts,
+	questMissions,
+} from "../module/quest-mission/quest-mission.schema.js";
+import {
+	jobApplications,
+	jobPosts,
+	recruiterCompanies,
+} from "../module/recruitment/recruitment.schema.js";
+import {
+	configurations,
+	scoreLedger,
+} from "../module/scoring/scoring.schema.js";
+import { sprintDays } from "../module/sprint/sprint.schema.js";
+
+export const usersRelations = relations(users, ({ one, many }) => ({
+	recruiterCompany: one(recruiterCompanies, {
+		fields: [users.recruiterCompanyId],
+		references: [recruiterCompanies.id],
+	}),
+	enrollments: many(enrollments),
+	missionAttempts: many(missionAttempts),
+	sprintDays: many(sprintDays),
+	scoreLedgerEntries: many(scoreLedger),
+	candidateInterviews: many(mockInterviews, {
+		relationName: "candidate_interviews",
+	}),
+	interviewerInterviews: many(mockInterviews, {
+		relationName: "interviewer_interviews",
+	}),
+	evaluatedScorecards: many(scorecards, {
+		relationName: "evaluator_scorecards",
+	}),
+	receivedScorecards: many(scorecards, {
+		relationName: "candidate_scorecards",
+	}),
+	readinessPassports: many(readinessPassports, {
+		relationName: "learner_passports",
+	}),
+	payments: many(payments),
+	jobApplications: many(jobApplications),
+	submittedReviewRequests: many(reviewRequests, {
+		relationName: "submitted_reviews",
+	}),
+	assignedReviewRequests: many(reviewRequests, {
+		relationName: "assigned_reviews",
+	}),
+	auditLogs: many(auditLogs),
+}));
+
+export const careerTracksRelations = relations(
+	careerTracks,
+	({ one, many }) => ({
+		activePack: one(roleKnowledgePacks, {
+			fields: [careerTracks.activePackId],
+			references: [roleKnowledgePacks.id],
+			relationName: "active_track_pack",
+		}),
+		packs: many(roleKnowledgePacks, { relationName: "track_packs" }),
+		skillNodes: many(skillNodes),
+		batches: many(batches),
+		enrollments: many(enrollments),
+		questMissions: many(questMissions),
+		configurations: many(configurations),
+		jobPosts: many(jobPosts),
+	}),
+);
+
+export const roleKnowledgePacksRelations = relations(
+	roleKnowledgePacks,
+	({ one, many }) => ({
+		careerTrack: one(careerTracks, {
+			fields: [roleKnowledgePacks.careerTrackId],
+			references: [careerTracks.id],
+			relationName: "track_packs",
+		}),
+		approver: one(users, {
+			fields: [roleKnowledgePacks.approvedBy],
+			references: [users.id],
+		}),
+		questMissions: many(questMissions),
+		missionAttempts: many(missionAttempts),
+		scorecards: many(scorecards),
+	}),
+);
+
+export const skillNodesRelations = relations(skillNodes, ({ one, many }) => ({
+	careerTrack: one(careerTracks, {
+		fields: [skillNodes.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	parent: one(skillNodes, {
+		fields: [skillNodes.parentId],
+		references: [skillNodes.id],
+		relationName: "skill_node_hierarchy",
+	}),
+	children: many(skillNodes, { relationName: "skill_node_hierarchy" }),
+	questMissions: many(questMissions),
+}));
+
+export const batchesRelations = relations(batches, ({ one, many }) => ({
+	careerTrack: one(careerTracks, {
+		fields: [batches.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	creator: one(users, {
+		fields: [batches.createdBy],
+		references: [users.id],
+	}),
+	enrollments: many(enrollments),
+	squads: many(squads),
+	dailyQuests: many(questMissions),
+	mockInterviews: many(mockInterviews),
+}));
+
+export const enrollmentsRelations = relations(enrollments, ({ one, many }) => ({
+	user: one(users, {
+		fields: [enrollments.userId],
+		references: [users.id],
+	}),
+	careerTrack: one(careerTracks, {
+		fields: [enrollments.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	batch: one(batches, {
+		fields: [enrollments.batchId],
+		references: [batches.id],
+	}),
+	squad: one(squads, {
+		fields: [enrollments.squadId],
+		references: [squads.id],
+	}),
+	missionAttempts: many(missionAttempts),
+	sprintDays: many(sprintDays),
+	scoreLedgerEntries: many(scoreLedger),
+	mockInterviews: many(mockInterviews),
+	readinessPassports: many(readinessPassports),
+	payments: many(payments),
+	jobApplications: many(jobApplications),
+}));
+
+export const questMissionsRelations = relations(
+	questMissions,
+	({ one, many }) => ({
+		careerTrack: one(careerTracks, {
+			fields: [questMissions.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [questMissions.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+		skillNode: one(skillNodes, {
+			fields: [questMissions.skillNodeId],
+			references: [skillNodes.id],
+		}),
+		batch: one(batches, {
+			fields: [questMissions.batchId],
+			references: [batches.id],
+		}),
+		attempts: many(missionAttempts),
+	}),
+);
+
+export const missionAttemptsRelations = relations(
+	missionAttempts,
+	({ one }) => ({
+		enrollment: one(enrollments, {
+			fields: [missionAttempts.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [missionAttempts.userId],
+			references: [users.id],
+		}),
+		mission: one(questMissions, {
+			fields: [missionAttempts.missionId],
+			references: [questMissions.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [missionAttempts.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+	}),
+);
+
+export const sprintDaysRelations = relations(sprintDays, ({ one }) => ({
+	enrollment: one(enrollments, {
+		fields: [sprintDays.enrollmentId],
+		references: [enrollments.id],
+	}),
+	user: one(users, {
+		fields: [sprintDays.userId],
+		references: [users.id],
+	}),
+	pauseReviewRequest: one(reviewRequests, {
+		fields: [sprintDays.pauseReviewRequestId],
+		references: [reviewRequests.id],
+	}),
+	scoreConfig: one(configurations, {
+		fields: [sprintDays.scoreConfigId],
+		references: [configurations.id],
+	}),
+}));
+
+export const configurationsRelations = relations(
+	configurations,
+	({ one, many }) => ({
+		careerTrack: one(careerTracks, {
+			fields: [configurations.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		creator: one(users, {
+			fields: [configurations.createdBy],
+			references: [users.id],
+		}),
+		ledgerEntries: many(scoreLedger),
+	}),
+);
+
+export const scoreLedgerRelations = relations(scoreLedger, ({ one }) => ({
+	enrollment: one(enrollments, {
+		fields: [scoreLedger.enrollmentId],
+		references: [enrollments.id],
+	}),
+	user: one(users, {
+		fields: [scoreLedger.userId],
+		references: [users.id],
+	}),
+	careerTrack: one(careerTracks, {
+		fields: [scoreLedger.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	config: one(configurations, {
+		fields: [scoreLedger.configId],
+		references: [configurations.id],
+	}),
+	pack: one(roleKnowledgePacks, {
+		fields: [scoreLedger.packId],
+		references: [roleKnowledgePacks.id],
+	}),
+	skillNode: one(skillNodes, {
+		fields: [scoreLedger.skillNodeId],
+		references: [skillNodes.id],
+	}),
+	missionAttempt: one(missionAttempts, {
+		fields: [scoreLedger.missionAttemptId],
+		references: [missionAttempts.id],
+	}),
+	scorecard: one(scorecards, {
+		fields: [scoreLedger.scorecardId],
+		references: [scorecards.id],
+	}),
+	sprintDay: one(sprintDays, {
+		fields: [scoreLedger.sprintDayId],
+		references: [sprintDays.id],
+	}),
+	correctedEntry: one(scoreLedger, {
+		fields: [scoreLedger.correctsEntryId],
+		references: [scoreLedger.id],
+		relationName: "ledger_correction",
+	}),
+}));
+
+export const squadsRelations = relations(squads, ({ one, many }) => ({
+	batch: one(batches, {
+		fields: [squads.batchId],
+		references: [batches.id],
+	}),
+	creator: one(users, {
+		fields: [squads.createdBy],
+		references: [users.id],
+	}),
+	members: many(enrollments),
+	mockInterviews: many(mockInterviews),
+}));
+
+export const mockInterviewsRelations = relations(
+	mockInterviews,
+	({ one, many }) => ({
+		careerTrack: one(careerTracks, {
+			fields: [mockInterviews.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		batch: one(batches, {
+			fields: [mockInterviews.batchId],
+			references: [batches.id],
+		}),
+		squad: one(squads, {
+			fields: [mockInterviews.squadId],
+			references: [squads.id],
+		}),
+		candidate: one(users, {
+			fields: [mockInterviews.candidateUserId],
+			references: [users.id],
+			relationName: "candidate_interviews",
+		}),
+		candidateEnrollment: one(enrollments, {
+			fields: [mockInterviews.candidateEnrollmentId],
+			references: [enrollments.id],
+		}),
+		interviewer: one(users, {
+			fields: [mockInterviews.interviewerUserId],
+			references: [users.id],
+			relationName: "interviewer_interviews",
+		}),
+		redoOf: one(mockInterviews, {
+			fields: [mockInterviews.redoOfInterviewId],
+			references: [mockInterviews.id],
+			relationName: "interview_redo",
+		}),
+		scorecards: many(scorecards),
+	}),
+);
+
+export const scorecardsRelations = relations(scorecards, ({ one }) => ({
+	interview: one(mockInterviews, {
+		fields: [scorecards.interviewId],
+		references: [mockInterviews.id],
+	}),
+	evaluator: one(users, {
+		fields: [scorecards.evaluatorUserId],
+		references: [users.id],
+		relationName: "evaluator_scorecards",
+	}),
+	candidate: one(users, {
+		fields: [scorecards.candidateUserId],
+		references: [users.id],
+		relationName: "candidate_scorecards",
+	}),
+	careerTrack: one(careerTracks, {
+		fields: [scorecards.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	pack: one(roleKnowledgePacks, {
+		fields: [scorecards.packId],
+		references: [roleKnowledgePacks.id],
+	}),
+	supersededScorecard: one(scorecards, {
+		fields: [scorecards.supersedesId],
+		references: [scorecards.id],
+		relationName: "scorecard_correction",
+	}),
+}));
+
+export const readinessPassportsRelations = relations(
+	readinessPassports,
+	({ one, many }) => ({
+		enrollment: one(enrollments, {
+			fields: [readinessPassports.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [readinessPassports.userId],
+			references: [users.id],
+			relationName: "learner_passports",
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [readinessPassports.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		approver: one(users, {
+			fields: [readinessPassports.approvedBy],
+			references: [users.id],
+			relationName: "approved_passports",
+		}),
+		revoker: one(users, {
+			fields: [readinessPassports.revokedBy],
+			references: [users.id],
+			relationName: "revoked_passports",
+		}),
+		supersededPassport: one(readinessPassports, {
+			fields: [readinessPassports.supersedesId],
+			references: [readinessPassports.id],
+			relationName: "passport_renewal",
+		}),
+		jobApplications: many(jobApplications),
+	}),
+);
+
+export const paymentsRelations = relations(payments, ({ one }) => ({
+	user: one(users, {
+		fields: [payments.userId],
+		references: [users.id],
+	}),
+	enrollment: one(enrollments, {
+		fields: [payments.enrollmentId],
+		references: [enrollments.id],
+	}),
+	recruiterCompany: one(recruiterCompanies, {
+		fields: [payments.recruiterCompanyId],
+		references: [recruiterCompanies.id],
+	}),
+}));
+
+export const recruiterCompaniesRelations = relations(
+	recruiterCompanies,
+	({ one, many }) => ({
+		verifier: one(users, {
+			fields: [recruiterCompanies.verifiedBy],
+			references: [users.id],
+		}),
+		recruiters: many(users),
+		jobPosts: many(jobPosts),
+		payments: many(payments),
+	}),
+);
+
+export const jobPostsRelations = relations(jobPosts, ({ one, many }) => ({
+	recruiterCompany: one(recruiterCompanies, {
+		fields: [jobPosts.recruiterCompanyId],
+		references: [recruiterCompanies.id],
+	}),
+	creator: one(users, {
+		fields: [jobPosts.createdByUserId],
+		references: [users.id],
+		relationName: "created_job_posts",
+	}),
+	reviewer: one(users, {
+		fields: [jobPosts.reviewedBy],
+		references: [users.id],
+		relationName: "reviewed_job_posts",
+	}),
+	careerTrack: one(careerTracks, {
+		fields: [jobPosts.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	applications: many(jobApplications),
+}));
+
+export const jobApplicationsRelations = relations(
+	jobApplications,
+	({ one }) => ({
+		jobPost: one(jobPosts, {
+			fields: [jobApplications.jobPostId],
+			references: [jobPosts.id],
+		}),
+		user: one(users, {
+			fields: [jobApplications.userId],
+			references: [users.id],
+		}),
+		enrollment: one(enrollments, {
+			fields: [jobApplications.enrollmentId],
+			references: [enrollments.id],
+		}),
+		passport: one(readinessPassports, {
+			fields: [jobApplications.passportId],
+			references: [readinessPassports.id],
+		}),
+	}),
+);
+
+export const reviewRequestsRelations = relations(reviewRequests, ({ one }) => ({
+	submitter: one(users, {
+		fields: [reviewRequests.submittedByUserId],
+		references: [users.id],
+		relationName: "submitted_reviews",
+	}),
+	assignedAdmin: one(users, {
+		fields: [reviewRequests.assignedAdminId],
+		references: [users.id],
+		relationName: "assigned_reviews",
+	}),
+}));
+
+export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
+	actor: one(users, {
+		fields: [auditLogs.actorUserId],
+		references: [users.id],
+	}),
+}));
