@@ -6,9 +6,15 @@ import type {
 	CareerTrackIdParams,
 	CareerTrackTrackIdParams,
 	CreateCareerTrackInput,
+	CreatePackInput,
 	CreateSkillNodeInput,
 	ListCareerTracksQuery,
+	ListPacksQuery,
+	PackParams,
+	SkillNodeParams,
 	UpdateCareerTrackInput,
+	UpdatePackInput,
+	UpdateSkillNodeInput,
 } from "./career-track.validation.js";
 
 async function listCareerTracks(req: Request, res: Response): Promise<void> {
@@ -91,10 +97,103 @@ async function createSkillNode(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function updateSkillNode(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const { trackId, nodeId } = req.params as SkillNodeParams;
+	const skillNode = await careerTrackService.updateSkillNode(
+		req.user.id,
+		trackId,
+		nodeId,
+		req.body as UpdateSkillNodeInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Skill node updated successfully.",
+		data: { skillNode },
+	});
+}
+
+async function deleteSkillNode(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const { trackId, nodeId } = req.params as SkillNodeParams;
+	await careerTrackService.deleteSkillNode(req.user.id, trackId, nodeId);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Skill node deleted successfully.",
+	});
+}
+
+async function listPacks(req: Request, res: Response): Promise<void> {
+	const { trackId } = req.params as CareerTrackTrackIdParams;
+	const query = res.locals.validatedQuery as ListPacksQuery;
+	const result = await careerTrackService.listPacks(trackId, query);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Role Knowledge Packs fetched successfully.",
+		data: result.items,
+		meta: result.meta,
+	});
+}
+
+async function createPack(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const { trackId } = req.params as CareerTrackTrackIdParams;
+	const pack = await careerTrackService.createPack(
+		req.user.id,
+		trackId,
+		req.body as CreatePackInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 201,
+		message: "Role Knowledge Pack created successfully.",
+		data: { pack },
+	});
+}
+
+async function updatePack(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const { trackId, packId } = req.params as PackParams;
+	const result = await careerTrackService.updatePack(
+		req.user.id,
+		trackId,
+		packId,
+		req.body as UpdatePackInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: result.isActiveOnTrack
+			? "Role Knowledge Pack updated and active on Career Track."
+			: "Role Knowledge Pack updated successfully.",
+		data: result,
+	});
+}
+
 export const careerTrackController = {
 	listCareerTracks,
 	getCareerTrackById,
 	createCareerTrack,
 	updateCareerTrack,
 	createSkillNode,
+	updateSkillNode,
+	deleteSkillNode,
+	listPacks,
+	createPack,
+	updatePack,
 };

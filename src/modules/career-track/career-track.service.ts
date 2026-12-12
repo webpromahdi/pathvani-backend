@@ -18,14 +18,20 @@ import {
 	type SkillNode,
 	skillNodes,
 } from "../../db/schema/career-track.js";
+import { questMissions } from "../../db/schema/quest-mission.js";
+import { scoreLedger } from "../../db/schema/scoring.js";
 import { AppError } from "../../utils/app-error.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
-import { recordAuditLog } from "../audit-log/audit-log.service.js";
+import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
 import type {
 	CreateCareerTrackInput,
+	CreatePackInput,
 	CreateSkillNodeInput,
 	ListCareerTracksQuery,
+	ListPacksQuery,
 	UpdateCareerTrackInput,
+	UpdatePackInput,
+	UpdateSkillNodeInput,
 } from "./career-track.validation.js";
 
 export interface SkillNodeTreeItem extends SkillNode {
@@ -67,6 +73,35 @@ export interface CareerTrackDetailResult {
 	activePack: ActivePackDetail | null;
 	skillTree: SkillNodeTreeItem[];
 }
+
+export interface RoleKnowledgePackListItem extends RoleKnowledgePack {
+	isActiveOnTrack: boolean;
+}
+
+export interface ListPacksResult {
+	items: RoleKnowledgePackListItem[];
+	meta: PaginationMeta;
+}
+
+export interface UpdatePackResult {
+	pack: RoleKnowledgePack;
+	isActiveOnTrack: boolean;
+}
+
+export interface ActiveTrackWithPack {
+	careerTrack: CareerTrack;
+	activePack: RoleKnowledgePack;
+}
+
+const ALLOWED_PACK_STATUS_TRANSITIONS: Record<
+	RoleKnowledgePack["status"],
+	readonly RoleKnowledgePack["status"][]
+> = {
+	draft: ["reviewed", "approved", "archived"],
+	reviewed: ["draft", "approved", "archived"],
+	approved: ["archived"],
+	archived: [],
+};
 
 interface PgUniqueError {
 	code?: string;
@@ -615,12 +650,694 @@ export async function createSkillNode(
 	}
 }
 
+async function assertSkillIdsBelongToTrack(
+	dbOrTx: DbOrTx,
+	trackId: string,
+	skillWeights?: Record<string, number>,
+	mustHaveSkillIds?: string[],
+): Promise<void> {
+	const referencedIds = new Set<string>();
+	if (skillWeights) {
+		for (const skillId of Object.keys(skillWeights)) {
+			referencedIds.add(skillId);
+		}
+	}
+	if (mustHaveSkillIds) {
+		for (const skillId of mustHaveSkillIds) {
+			referencedIds.add(skillId);
+		}
+	}
+
+	const idsToCheck = Array.from(referencedIds);
+	if (idsToCheck.length === 0) {
+		return;
+	}
+
+	const found = await dbOrTx
+		.select({ id: skillNodes.id })
+		.from(skillNodes)
+		.where(
+			and(
+				eq(skillNodes.careerTrackId, trackId),
+				eq(skillNodes.nodeType, "skill"),
+				inArray(skillNodes.id, idsToCheck),
+			),
+		);
+
+	if (found.length !== idsToCheck.length) {
+		throw new AppError(
+			400,
+			"INVALID_SKILL_REFERENCE",
+			"All skillWeights keys and mustHaveSkillIds must reference existing root 'skill' nodes in this Career Track.",
+		);
+	}
+}
+
+export async function getActiveTrackWithPack(
+	careerTrackId: string,
+): Promise<ActiveTrackWithPack> {
+	const db = getDb();
+	const trackRows = await db
+		.select()
+		.from(careerTracks)
+		.where(
+			and(eq(careerTracks.id, careerTrackId), eq(careerTracks.isActive, true)),
+		)
+		.limit(1);
+
+	const careerTrack = trackRows[0];
+	if (!careerTrack) {
+		throw new AppError(
+			404,
+			"CAREER_TRACK_NOT_FOUND",
+			"Active Career Track not found.",
+		);
+	}
+
+	if (!careerTrack.activePackId) {
+		throw new AppError(
+			409,
+			"CAREER_TRACK_NO_ACTIVE_PACK",
+			"This Career Track does not yet have an active approved Role Knowledge Pack.",
+		);
+	}
+
+	const packRows = await db
+		.select()
+		.from(roleKnowledgePacks)
+		.where(
+			and(
+				eq(roleKnowledgePacks.id, careerTrack.activePackId),
+				eq(roleKnowledgePacks.status, "approved"),
+			),
+		)
+		.limit(1);
+
+	const activePack = packRows[0];
+	if (!activePack) {
+		throw new AppError(
+			409,
+			"CAREER_TRACK_NO_ACTIVE_PACK",
+			"This Career Track does not yet have an active approved Role Knowledge Pack.",
+		);
+	}
+
+	return { careerTrack, activePack };
+}
+
+export async function getRequiredCheckpointTopics(
+	careerTrackId: string,
+): Promise<SkillNode[]> {
+	const db = getDb();
+	return db
+		.select()
+		.from(skillNodes)
+		.where(
+			and(
+				eq(skillNodes.careerTrackId, careerTrackId),
+				eq(skillNodes.nodeType, "topic"),
+				eq(skillNodes.isCheckpointRequired, true),
+			),
+		)
+		.orderBy(asc(skillNodes.sortOrder), asc(skillNodes.name));
+}
+
+export async function updateSkillNode(
+	actorUserId: string,
+	trackId: string,
+	nodeId: string,
+	input: UpdateSkillNodeInput,
+): Promise<SkillNode> {
+	const db = getDb();
+
+	try {
+		return await db.transaction(async (tx) => {
+			const existingRows = await tx
+				.select()
+				.from(skillNodes)
+				.where(
+					and(eq(skillNodes.id, nodeId), eq(skillNodes.careerTrackId, trackId)),
+				)
+				.limit(1);
+
+			const existing = existingRows[0];
+			if (!existing) {
+				throw new AppError(
+					404,
+					"SKILL_NODE_NOT_FOUND",
+					"Skill node not found in this Career Track.",
+				);
+			}
+
+			if (
+				input.isCheckpointRequired === true &&
+				existing.nodeType !== "topic"
+			) {
+				throw new AppError(
+					400,
+					"CHECKPOINT_ONLY_ON_TOPIC",
+					"Only topic (chapter) nodes can require a Chapter Checkpoint.",
+				);
+			}
+
+			const updateValues: Partial<typeof skillNodes.$inferInsert> = {};
+			if (input.slug !== undefined) {
+				updateValues.slug = input.slug;
+			}
+			if (input.name !== undefined) {
+				updateValues.name = input.name;
+			}
+			if (input.description !== undefined) {
+				updateValues.description = input.description;
+			}
+			if (input.sortOrder !== undefined) {
+				updateValues.sortOrder = input.sortOrder;
+			}
+			if (input.isMustHave !== undefined) {
+				updateValues.isMustHave = input.isMustHave;
+			}
+			if (input.isCheckpointRequired !== undefined) {
+				updateValues.isCheckpointRequired = input.isCheckpointRequired;
+			}
+			if (input.weight !== undefined) {
+				updateValues.weight = input.weight.toFixed(2);
+			}
+
+			const updatedRows = await tx
+				.update(skillNodes)
+				.set(updateValues)
+				.where(
+					and(eq(skillNodes.id, nodeId), eq(skillNodes.careerTrackId, trackId)),
+				)
+				.returning();
+
+			const updated = updatedRows[0];
+			if (!updated) {
+				throw new AppError(
+					500,
+					"SKILL_NODE_UPDATE_FAILED",
+					"Failed to update skill node.",
+				);
+			}
+
+			await recordAuditLog(
+				{
+					category: "admin_action",
+					actorUserId,
+					targetType: "skill_node",
+					targetId: updated.id,
+					action: "skill_node.updated",
+					metadata: {
+						careerTrackId: trackId,
+						updatedFields: Object.keys(updateValues),
+					},
+				},
+				tx,
+			);
+
+			return updated;
+		});
+	} catch (error) {
+		const unique = getUniqueConstraintError(error);
+		if (
+			unique.isUnique &&
+			unique.constraint === "skill_nodes_track_parent_slug_unique"
+		) {
+			throw new AppError(
+				409,
+				"SKILL_NODE_SLUG_EXISTS",
+				"A sibling skill node with this slug already exists.",
+			);
+		}
+		throw error;
+	}
+}
+
+export async function deleteSkillNode(
+	actorUserId: string,
+	trackId: string,
+	nodeId: string,
+): Promise<void> {
+	const db = getDb();
+
+	await db.transaction(async (tx) => {
+		const trackNodes = await tx
+			.select({
+				id: skillNodes.id,
+				parentId: skillNodes.parentId,
+				nodeType: skillNodes.nodeType,
+				slug: skillNodes.slug,
+			})
+			.from(skillNodes)
+			.where(eq(skillNodes.careerTrackId, trackId));
+
+		const target = trackNodes.find((node) => node.id === nodeId);
+		if (!target) {
+			throw new AppError(
+				404,
+				"SKILL_NODE_NOT_FOUND",
+				"Skill node not found in this Career Track.",
+			);
+		}
+
+		// Collect the target node and all of its descendants
+		const childrenByParent = new Map<string, string[]>();
+		for (const node of trackNodes) {
+			if (!node.parentId) {
+				continue;
+			}
+			const list = childrenByParent.get(node.parentId) ?? [];
+			list.push(node.id);
+			childrenByParent.set(node.parentId, list);
+		}
+
+		const subtreeIds: string[] = [];
+		const queue: string[] = [target.id];
+		while (queue.length > 0) {
+			const current = queue.shift();
+			if (!current) {
+				continue;
+			}
+			subtreeIds.push(current);
+			const kids = childrenByParent.get(current);
+			if (kids) {
+				queue.push(...kids);
+			}
+		}
+
+		const subtreeIdSet = new Set(subtreeIds);
+
+		const [ledgerRef, missionRef, packRows] = await Promise.all([
+			tx
+				.select({ id: scoreLedger.id })
+				.from(scoreLedger)
+				.where(inArray(scoreLedger.skillNodeId, subtreeIds))
+				.limit(1),
+			tx
+				.select({ id: questMissions.id })
+				.from(questMissions)
+				.where(inArray(questMissions.skillNodeId, subtreeIds))
+				.limit(1),
+			tx
+				.select({
+					id: roleKnowledgePacks.id,
+					skillWeights: roleKnowledgePacks.skillWeights,
+					mustHaveSkillIds: roleKnowledgePacks.mustHaveSkillIds,
+				})
+				.from(roleKnowledgePacks)
+				.where(eq(roleKnowledgePacks.careerTrackId, trackId)),
+		]);
+
+		const referencedByPack = packRows.some(
+			(pack) =>
+				pack.mustHaveSkillIds.some((id) => subtreeIdSet.has(id)) ||
+				Object.keys(pack.skillWeights).some((id) => subtreeIdSet.has(id)),
+		);
+
+		if (ledgerRef[0] || missionRef[0] || referencedByPack) {
+			throw new AppError(
+				409,
+				"SKILL_NODE_IN_USE",
+				"Cannot delete this skill node because it (or a child node) is referenced by assessments, missions, or Role Knowledge Packs.",
+			);
+		}
+
+		await tx
+			.delete(skillNodes)
+			.where(
+				and(
+					eq(skillNodes.id, target.id),
+					eq(skillNodes.careerTrackId, trackId),
+				),
+			);
+
+		await recordAuditLog(
+			{
+				category: "admin_action",
+				actorUserId,
+				targetType: "skill_node",
+				targetId: target.id,
+				action: "skill_node.deleted",
+				metadata: {
+					careerTrackId: trackId,
+					nodeType: target.nodeType,
+					slug: target.slug,
+					deletedSubtreeCount: subtreeIds.length,
+				},
+			},
+			tx,
+		);
+	});
+}
+
+export async function listPacks(
+	trackId: string,
+	query: ListPacksQuery,
+): Promise<ListPacksResult> {
+	const db = getDb();
+
+	const trackRows = await db
+		.select({ id: careerTracks.id, activePackId: careerTracks.activePackId })
+		.from(careerTracks)
+		.where(eq(careerTracks.id, trackId))
+		.limit(1);
+
+	const track = trackRows[0];
+	if (!track) {
+		throw new AppError(
+			404,
+			"CAREER_TRACK_NOT_FOUND",
+			"Career track not found.",
+		);
+	}
+
+	const conditions: SQL[] = [eq(roleKnowledgePacks.careerTrackId, trackId)];
+	if (query.status) {
+		conditions.push(eq(roleKnowledgePacks.status, query.status));
+	}
+
+	const whereClause = and(...conditions);
+	const offset = (query.page - 1) * query.limit;
+
+	const [countRows, rows] = await Promise.all([
+		db.select({ total: count() }).from(roleKnowledgePacks).where(whereClause),
+		db
+			.select()
+			.from(roleKnowledgePacks)
+			.where(whereClause)
+			.orderBy(desc(roleKnowledgePacks.createdAt))
+			.limit(query.limit)
+			.offset(offset),
+	]);
+
+	const total = countRows[0]?.total ?? 0;
+	const items: RoleKnowledgePackListItem[] = rows.map((pack) => ({
+		...pack,
+		isActiveOnTrack: track.activePackId === pack.id,
+	}));
+
+	return {
+		items,
+		meta: {
+			page: query.page,
+			limit: query.limit,
+			total,
+		},
+	};
+}
+
+export async function createPack(
+	actorUserId: string,
+	trackId: string,
+	input: CreatePackInput,
+): Promise<RoleKnowledgePack> {
+	const db = getDb();
+	const uniqueMustHaveIds = Array.from(new Set(input.mustHaveSkillIds));
+
+	try {
+		return await db.transaction(async (tx) => {
+			const trackRows = await tx
+				.select({ id: careerTracks.id })
+				.from(careerTracks)
+				.where(eq(careerTracks.id, trackId))
+				.limit(1);
+
+			if (!trackRows[0]) {
+				throw new AppError(
+					404,
+					"CAREER_TRACK_NOT_FOUND",
+					"Career track not found.",
+				);
+			}
+
+			await assertSkillIdsBelongToTrack(
+				tx,
+				trackId,
+				input.skillWeights,
+				uniqueMustHaveIds,
+			);
+
+			const inserted = await tx
+				.insert(roleKnowledgePacks)
+				.values({
+					careerTrackId: trackId,
+					version: input.version,
+					status: "draft",
+					ragIndexRef: input.ragIndexRef ?? null,
+					scoringGuide: input.scoringGuide,
+					skillWeights: input.skillWeights,
+					mustHaveSkillIds: uniqueMustHaveIds,
+					provenance: input.provenance,
+				})
+				.returning();
+
+			const created = inserted[0];
+			if (!created) {
+				throw new AppError(
+					500,
+					"PACK_CREATE_FAILED",
+					"Failed to create Role Knowledge Pack.",
+				);
+			}
+
+			await recordAuditLog(
+				{
+					category: "admin_action",
+					actorUserId,
+					targetType: "role_knowledge_pack",
+					targetId: created.id,
+					action: "role_knowledge_pack.created",
+					metadata: {
+						careerTrackId: trackId,
+						version: created.version,
+						status: created.status,
+					},
+				},
+				tx,
+			);
+
+			return created;
+		});
+	} catch (error) {
+		const unique = getUniqueConstraintError(error);
+		if (
+			unique.isUnique &&
+			unique.constraint === "role_knowledge_packs_track_version_unique"
+		) {
+			throw new AppError(
+				409,
+				"PACK_VERSION_EXISTS",
+				`Role Knowledge Pack version "${input.version}" already exists for this Career Track.`,
+			);
+		}
+		throw error;
+	}
+}
+
+export async function updatePack(
+	actorUserId: string,
+	trackId: string,
+	packId: string,
+	input: UpdatePackInput,
+): Promise<UpdatePackResult> {
+	const db = getDb();
+
+	return db.transaction(async (tx) => {
+		const [trackRows, packRows] = await Promise.all([
+			tx
+				.select({
+					id: careerTracks.id,
+					activePackId: careerTracks.activePackId,
+				})
+				.from(careerTracks)
+				.where(eq(careerTracks.id, trackId))
+				.limit(1),
+			tx
+				.select()
+				.from(roleKnowledgePacks)
+				.where(
+					and(
+						eq(roleKnowledgePacks.id, packId),
+						eq(roleKnowledgePacks.careerTrackId, trackId),
+					),
+				)
+				.limit(1),
+		]);
+
+		const track = trackRows[0];
+		if (!track) {
+			throw new AppError(
+				404,
+				"CAREER_TRACK_NOT_FOUND",
+				"Career track not found.",
+			);
+		}
+
+		const existing = packRows[0];
+		if (!existing) {
+			throw new AppError(
+				404,
+				"PACK_NOT_FOUND",
+				"Role Knowledge Pack not found for this Career Track.",
+			);
+		}
+
+		const hasContentUpdate =
+			input.ragIndexRef !== undefined ||
+			input.scoringGuide !== undefined ||
+			input.skillWeights !== undefined ||
+			input.mustHaveSkillIds !== undefined ||
+			input.provenance !== undefined;
+
+		if (
+			hasContentUpdate &&
+			(existing.status === "approved" || existing.status === "archived")
+		) {
+			throw new AppError(
+				409,
+				"PACK_IMMUTABLE",
+				"Approved or archived Role Knowledge Packs cannot be modified. Create a new version instead.",
+			);
+		}
+
+		const nextStatus = input.status ?? existing.status;
+
+		if (nextStatus !== existing.status) {
+			const allowed = ALLOWED_PACK_STATUS_TRANSITIONS[existing.status];
+			if (!allowed.includes(nextStatus)) {
+				throw new AppError(
+					400,
+					"INVALID_PACK_STATUS_TRANSITION",
+					`Cannot transition Role Knowledge Pack from "${existing.status}" to "${nextStatus}".`,
+				);
+			}
+		}
+
+		if (nextStatus === "archived" && track.activePackId === existing.id) {
+			throw new AppError(
+				409,
+				"CANNOT_ARCHIVE_ACTIVE_PACK",
+				"Cannot archive the currently active Role Knowledge Pack. Activate another approved version first.",
+			);
+		}
+
+		if (input.activate === true && nextStatus !== "approved") {
+			throw new AppError(
+				400,
+				"PACK_MUST_BE_APPROVED_TO_ACTIVATE",
+				"A Role Knowledge Pack must be in 'approved' status before it can be activated.",
+			);
+		}
+
+		const uniqueMustHaveIds =
+			input.mustHaveSkillIds !== undefined
+				? Array.from(new Set(input.mustHaveSkillIds))
+				: undefined;
+
+		if (input.skillWeights !== undefined || uniqueMustHaveIds !== undefined) {
+			await assertSkillIdsBelongToTrack(
+				tx,
+				trackId,
+				input.skillWeights,
+				uniqueMustHaveIds,
+			);
+		}
+
+		const updateValues: Partial<typeof roleKnowledgePacks.$inferInsert> = {};
+		if (input.ragIndexRef !== undefined) {
+			updateValues.ragIndexRef = input.ragIndexRef;
+		}
+		if (input.scoringGuide !== undefined) {
+			updateValues.scoringGuide = input.scoringGuide;
+		}
+		if (input.skillWeights !== undefined) {
+			updateValues.skillWeights = input.skillWeights;
+		}
+		if (uniqueMustHaveIds !== undefined) {
+			updateValues.mustHaveSkillIds = uniqueMustHaveIds;
+		}
+		if (input.provenance !== undefined) {
+			updateValues.provenance = input.provenance;
+		}
+		if (nextStatus !== existing.status) {
+			updateValues.status = nextStatus;
+		}
+		if (nextStatus === "approved") {
+			if (!existing.approvedBy) {
+				updateValues.approvedBy = actorUserId;
+			}
+			if (!existing.publishedAt) {
+				updateValues.publishedAt = new Date();
+			}
+		}
+
+		let updatedPack = existing;
+		if (Object.keys(updateValues).length > 0) {
+			const updatedRows = await tx
+				.update(roleKnowledgePacks)
+				.set(updateValues)
+				.where(eq(roleKnowledgePacks.id, existing.id))
+				.returning();
+
+			const updated = updatedRows[0];
+			if (!updated) {
+				throw new AppError(
+					500,
+					"PACK_UPDATE_FAILED",
+					"Failed to update Role Knowledge Pack.",
+				);
+			}
+			updatedPack = updated;
+		}
+
+		const activated = input.activate === true;
+		if (activated) {
+			await tx
+				.update(careerTracks)
+				.set({ activePackId: updatedPack.id })
+				.where(eq(careerTracks.id, trackId));
+		}
+
+		await recordAuditLog(
+			{
+				category: "admin_action",
+				actorUserId,
+				targetType: "role_knowledge_pack",
+				targetId: updatedPack.id,
+				action: activated
+					? "role_knowledge_pack.activated"
+					: "role_knowledge_pack.updated",
+				metadata: {
+					careerTrackId: trackId,
+					version: updatedPack.version,
+					previousStatus: existing.status,
+					newStatus: updatedPack.status,
+					activated,
+				},
+			},
+			tx,
+		);
+
+		return {
+			pack: updatedPack,
+			isActiveOnTrack: activated || track.activePackId === updatedPack.id,
+		};
+	});
+}
+
 export const careerTrackService = {
 	buildSkillTree,
 	getTrackSkillTree,
+	getActiveTrackWithPack,
+	getRequiredCheckpointTopics,
 	listCareerTracks,
 	getCareerTrackById,
 	createCareerTrack,
 	updateCareerTrack,
 	createSkillNode,
+	updateSkillNode,
+	deleteSkillNode,
+	listPacks,
+	createPack,
+	updatePack,
 };
