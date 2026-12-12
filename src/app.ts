@@ -8,6 +8,7 @@ import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { auditLogRoutes } from "./modules/audit-log/audit-log.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
+import { careerTrackRoutes } from "./modules/career-track/career-track.routes.js";
 import { configurationRoutes } from "./modules/configuration/configuration.routes.js";
 import { userRoutes } from "./modules/user/user.routes.js";
 
@@ -75,6 +76,7 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/audit-logs", auditLogRoutes);
 app.use("/api/v1/configurations", configurationRoutes);
 app.use("/api/v1/users", userRoutes);
+app.use("/api/v1/career-tracks", careerTrackRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
