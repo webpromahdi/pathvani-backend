@@ -3,12 +3,41 @@ import { z } from "zod";
 
 dotenv.config();
 
+const optionalNonEmptyString = z
+	.string()
+	.optional()
+	.transform((value) => {
+		const trimmed = value?.trim();
+		return trimmed && trimmed.length > 0 ? trimmed : undefined;
+	});
+
 const envSchema = z.object({
 	NODE_ENV: z
 		.enum(["development", "test", "production"])
 		.default("development"),
 	PORT: z.coerce.number().int().positive().default(5000),
 	DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+	FRONTEND_URL: z.url().default("http://localhost:3000"),
+
+	// JWT configuration
+	JWT_ACCESS_SECRET: z.string().min(1, "JWT_ACCESS_SECRET is required"),
+	JWT_REFRESH_SECRET: z.string().min(1, "JWT_REFRESH_SECRET is required"),
+	JWT_ACCESS_EXPIRES_IN: z.string().min(1).default("15m"),
+	JWT_REFRESH_EXPIRES_IN: z.string().min(1).default("7d"),
+
+	// Optional dedicated HMAC secret for OTP hashing (falls back to JWT_ACCESS_SECRET)
+	OTP_SECRET: optionalNonEmptyString,
+
+	// Redis configuration (same env keys as LifeDispatch)
+	REDIS_HOST: z.string().min(1, "REDIS_HOST is required"),
+	REDIS_PORT: z.coerce.number().int().positive().default(6379),
+	REDIS_USER: optionalNonEmptyString,
+	REDIS_PASSWORD: optionalNonEmptyString,
+
+	// SMTP / Email configuration (same env keys as LifeDispatch)
+	SMTP_USERNAME: z.string().min(1, "SMTP_USERNAME is required"),
+	SMTP_PASSWORD: z.string().min(1, "SMTP_PASSWORD is required"),
+	EMAIL_SENDER: z.string().min(1, "EMAIL_SENDER is required"),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

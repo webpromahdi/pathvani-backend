@@ -2,14 +2,61 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express, type Request, type Response } from "express";
 import helmet from "helmet";
+import passport from "passport";
+import { errorHandler } from "./middleware/error-handler.js";
+import { notFoundHandler } from "./middleware/not-found.js";
+import { authRoutes } from "./modules/auth/auth.routes.js";
 
 const app: Express = express();
 
+// Trust first proxy (Vercel / reverse proxies) so req.ip and secure cookies work accurately
+app.set("trust proxy", 1);
+
 app.use(helmet());
-app.use(cors());
+
+const allowedOrigins = [
+	"http://localhost:3000",
+	"http://localhost:5173",
+	"http://127.0.0.1:3000",
+	"http://127.0.0.1:5173",
+];
+
+const configuredFrontendUrl = process.env.FRONTEND_URL?.trim().replace(
+	/\/$/,
+	"",
+);
+if (configuredFrontendUrl && !allowedOrigins.includes(configuredFrontendUrl)) {
+	allowedOrigins.push(configuredFrontendUrl);
+}
+
+app.use(
+	cors({
+		origin: (origin, callback) => {
+			// Allow non-browser clients (Postman, curl, mobile apps)
+			if (!origin) {
+				return callback(null, true);
+			}
+			if (allowedOrigins.includes(origin)) {
+				return callback(null, true);
+			}
+			return callback(null, false);
+		},
+		credentials: true,
+		methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+		allowedHeaders: [
+			"Content-Type",
+			"Authorization",
+			"X-Requested-With",
+			"Accept",
+			"Origin",
+		],
+	}),
+);
+
 app.use(cookieParser());
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
+app.use(passport.initialize());
 
 app.get("/", (_req: Request, res: Response) => {
 	res.status(200).json({
@@ -17,5 +64,10 @@ app.get("/", (_req: Request, res: Response) => {
 		message: "Pathvani backend is running",
 	});
 });
+
+app.use("/api/v1/auth", authRoutes);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 export default app;
