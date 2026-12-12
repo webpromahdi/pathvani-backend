@@ -107,3 +107,20 @@ export function requireAuthWithOptions(
 export function requireAuth(...roles: UserRole[]): RequestHandler {
 	return requireAuthWithOptions({ roles });
 }
+
+export function optionalAuth(): RequestHandler {
+	return (req: Request, res: Response, next: NextFunction): void => {
+		const authenticate = passport.authenticate(
+			"jwt",
+			{ session: false },
+			(err: unknown, user: AuthenticatedUser | false | undefined) => {
+				if (!err && user && !user.mustChangePassword) {
+					req.user = user;
+				}
+				next();
+			},
+		) as RequestHandler;
+
+		authenticate(req, res, next);
+	};
+}
