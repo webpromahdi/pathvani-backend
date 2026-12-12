@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection. Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, and Refresh Token).",
+		"description": "Pathvani Backend REST API collection. Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -57,7 +57,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"fullName\": \"Test Learner\",\n  \"email\": \"learner@example.com\",\n  \"password\": \"Password@123\",\n  \"phone\": \"+8801712345678\"\n}",
+							"raw": "{\n  \"fullName\": \"Mahdi Al Hasan\",\n  \"email\": \"mahdi.ah.web@gmail.com\",\n  \"password\": \"Password@123\",\n  \"phone\": \"+8801712345678\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -101,7 +101,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"learner@example.com\",\n  \"otp\": \"123456\"\n}",
+							"raw": "{\n  \"email\": \"mahdi.ah.web@gmail.com\",\n  \"otp\": \"123456\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -129,7 +129,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"learner@example.com\"\n}",
+							"raw": "{\n  \"email\": \"mahdi.ah.web@gmail.com\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -173,7 +173,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"learner@example.com\",\n  \"password\": \"Password@123\"\n}",
+							"raw": "{\n  \"email\": \"mahdi.ah.web@gmail.com\",\n  \"password\": \"Password@123\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -314,6 +314,184 @@
 							"path": ["auth", "logout-all"]
 						},
 						"description": "Revokes ALL active refresh token sessions across every device for the authenticated user and clears auth cookies."
+					},
+					"response": []
+				},
+				{
+					"name": "9. Forgot Password",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"mahdi.ah.web@gmail.com\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/forgot-password",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "forgot-password"]
+						},
+						"description": "Sends a 6-digit password reset OTP (5 min TTL, 60s cooldown) to eligible accounts. Returns a generic 200 OK to prevent email enumeration."
+					},
+					"response": []
+				},
+				{
+					"name": "10. Reset Password",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    pm.collectionVariables.set(\"accessToken\", \"\");",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"mahdi.ah.web@gmail.com\",\n  \"otp\": \"123456\",\n  \"newPassword\": \"NewPassword@123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/reset-password",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "reset-password"]
+						},
+						"description": "Verifies the 6-digit reset OTP, updates the password with Argon2id, revokes all active sessions, and sends a confirmation email."
+					},
+					"response": []
+				},
+				{
+					"name": "11. Change Password",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    pm.collectionVariables.set(\"accessToken\", \"\");",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"currentPassword\": \"NewPassword@123\",\n  \"newPassword\": \"UpdatedPass@123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/change-password",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "change-password"]
+						},
+						"description": "Protected. Requires `currentPassword` for normal accounts; optional for accounts with `mustChangePassword: true` (admin-provisioned Mentors). Revokes all active sessions."
+					},
+					"response": []
+				},
+				{
+					"name": "12. Accept Invite (Mentor / Recruiter)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.accessToken) {",
+									"        pm.collectionVariables.set(\"accessToken\", json.data.accessToken);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"mentor@example.com\",\n  \"inviteToken\": \"paste-raw-invite-token-here\",\n  \"password\": \"MentorPass@123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/accept-invite",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "accept-invite"]
+						},
+						"description": "Activates a Platform Admin–invited account (`status: pending_invite`), validates the hashed invite token + expiry, sets the password with Argon2id, and issues auth cookies."
+					},
+					"response": []
+				},
+				{
+					"name": "13. Google OAuth (Open in Browser)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/auth/google",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "google"]
+						},
+						"description": "Open `http://localhost:5000/api/v1/auth/google` in a browser (not Postman) to complete the Google OAuth 2.0 redirect flow. Sets `accessToken` and `refreshToken` httpOnly cookies and redirects to `FRONTEND_URL/auth/google/callback?status=success`."
 					},
 					"response": []
 				}

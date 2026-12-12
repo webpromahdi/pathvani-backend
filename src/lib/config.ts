@@ -38,6 +38,11 @@ const envSchema = z.object({
 	SMTP_USERNAME: z.string().min(1, "SMTP_USERNAME is required"),
 	SMTP_PASSWORD: z.string().min(1, "SMTP_PASSWORD is required"),
 	EMAIL_SENDER: z.string().min(1, "EMAIL_SENDER is required"),
+
+	// Google OAuth 2.0 (optional until enabled; same env keys as LifeDispatch)
+	GOOGLE_CLIENT_ID: optionalNonEmptyString,
+	GOOGLE_CLIENT_SECRET: optionalNonEmptyString,
+	GOOGLE_CLIENT_CALLBACK_URL: optionalNonEmptyString,
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

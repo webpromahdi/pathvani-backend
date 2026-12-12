@@ -154,3 +154,44 @@ export function verifyRefreshToken(
 		return { success: false, error: message };
 	}
 }
+
+export function createOAuthStateToken(): string {
+	const config = getEnvConfig();
+	return jwt.sign(
+		{
+			nonce: crypto.randomBytes(24).toString("hex"),
+			type: "oauth_state",
+		},
+		config.JWT_ACCESS_SECRET,
+		{
+			algorithm: "HS256",
+			expiresIn: 5 * 60,
+		},
+	);
+}
+
+export function verifyOAuthStateToken(token: string): boolean {
+	const config = getEnvConfig();
+	try {
+		const decoded = jwt.verify(token, config.JWT_ACCESS_SECRET, {
+			algorithms: ["HS256"],
+		});
+		return (
+			typeof decoded === "object" &&
+			decoded !== null &&
+			decoded.type === "oauth_state" &&
+			typeof decoded.nonce === "string"
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function timingSafeStringEqual(a: string, b: string): boolean {
+	const aBuf = Buffer.from(a, "utf8");
+	const bBuf = Buffer.from(b, "utf8");
+	if (aBuf.length !== bBuf.length) {
+		return false;
+	}
+	return crypto.timingSafeEqual(aBuf, bBuf);
+}

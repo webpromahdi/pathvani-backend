@@ -15,6 +15,11 @@ const passwordField = z
 	.regex(/[0-9]/, "Password must contain at least 1 number")
 	.regex(/[^A-Za-z0-9]/, "Password must contain at least 1 special character");
 
+const otpField = z
+	.string("OTP is required")
+	.trim()
+	.regex(/^\d{6}$/, "OTP must be a 6-digit numeric code");
+
 const phoneField = z
 	.string()
 	.trim()
@@ -40,10 +45,7 @@ export const registerSchema = z
 export const verifyEmailSchema = z
 	.object({
 		email: emailField,
-		otp: z
-			.string("OTP is required")
-			.trim()
-			.regex(/^\d{6}$/, "OTP must be a 6-digit numeric code"),
+		otp: otpField,
 	})
 	.strict();
 
@@ -63,7 +65,48 @@ export const loginSchema = z
 	})
 	.strict();
 
+export const forgotPasswordSchema = z
+	.object({
+		email: emailField,
+	})
+	.strict();
+
+export const resetPasswordSchema = z
+	.object({
+		email: emailField,
+		otp: otpField,
+		newPassword: passwordField,
+	})
+	.strict();
+
+export const changePasswordSchema = z
+	.object({
+		currentPassword: z
+			.string()
+			.min(1, "Current password cannot be empty")
+			.max(128, "Current password is too long")
+			.optional(),
+		newPassword: passwordField,
+	})
+	.strict();
+
+export const acceptInviteSchema = z
+	.object({
+		email: emailField,
+		inviteToken: z
+			.string("Invite token is required")
+			.trim()
+			.min(16, "Invalid invite token")
+			.max(256, "Invalid invite token"),
+		password: passwordField,
+	})
+	.strict();
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 export type ResendOtpInput = z.infer<typeof resendOtpSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;

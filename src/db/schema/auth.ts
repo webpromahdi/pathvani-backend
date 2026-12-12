@@ -31,6 +31,11 @@ export const userStatusEnum = pgEnum("user_status", [
 	"deleted",
 ]);
 
+export const authProviderEnum = pgEnum("auth_provider", [
+	"credential",
+	"google",
+]);
+
 export const userProfileJsonSchema = z.object({
 	headline: z.string().max(200).optional(),
 	education: z.string().max(500).optional(),
@@ -72,6 +77,10 @@ export const users = pgTable(
 		email: varchar("email", { length: 255 }),
 		phone: varchar("phone", { length: 32 }),
 		passwordHash: text("password_hash"),
+		authProvider: authProviderEnum("auth_provider")
+			.default("credential")
+			.notNull(),
+		googleId: varchar("google_id", { length: 255 }),
 		fullName: varchar("full_name", { length: 160 }).notNull(),
 		role: userRoleEnum("role").default("learner").notNull(),
 		status: userStatusEnum("status").default("active").notNull(),
@@ -105,6 +114,7 @@ export const users = pgTable(
 		),
 		uniqueIndex("users_email_unique").on(table.email),
 		uniqueIndex("users_phone_unique").on(table.phone),
+		uniqueIndex("users_google_id_unique").on(table.googleId),
 		index("users_role_status_idx").on(table.role, table.status),
 		index("users_recruiter_company_idx").on(table.recruiterCompanyId),
 	],

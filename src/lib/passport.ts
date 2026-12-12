@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import type { Request } from "express";
 import passport from "passport";
+import {
+	Strategy as GoogleStrategy,
+	type Profile,
+	type VerifyCallback,
+} from "passport-google-oauth20";
 import {
 	ExtractJwt,
 	Strategy as JwtStrategy,
@@ -10,13 +15,13 @@ import {
 import { Strategy as LocalStrategy } from "passport-local";
 import { getDb } from "../db/index.js";
 import { type User, users } from "../db/schema/auth.js";
-import { getEnvConfig } from "./config.js";
 import { AppError } from "../utils/app-error.js";
 import {
 	hashPassword,
 	needsPasswordRehash,
 	verifyPassword,
 } from "../utils/password.js";
+import { getEnvConfig } from "./config.js";
 
 declare global {
 	namespace Express {
@@ -25,6 +30,7 @@ declare global {
 			fullName: string;
 			email: string | null;
 			phone: string | null;
+			authProvider: "credential" | "google";
 			role: "learner" | "mentor" | "platform_admin" | "recruiter";
 			status: "pending_invite" | "active" | "suspended" | "deleted";
 			emailVerifiedAt: Date | null;
@@ -41,6 +47,7 @@ export type AuthenticatedUser = Express.User;
 
 let dummyHashPromise: Promise<string> | null = null;
 let strategiesRegistered = false;
+let googleStrategyRegistered = false;
 
 function getDummyPasswordHash(): Promise<string> {
 	if (!dummyHashPromise) {
@@ -55,6 +62,7 @@ export function toAuthenticatedUser(user: User): AuthenticatedUser {
 		fullName: user.fullName,
 		email: user.email,
 		phone: user.phone,
+		authProvider: user.authProvider,
 		role: user.role,
 		status: user.status,
 		emailVerifiedAt: user.emailVerifiedAt,
@@ -98,6 +106,133 @@ function extractAccessToken(req: Request): string | null {
 		return cookieToken.trim();
 	}
 	return ExtractJwt.fromAuthHeaderAsBearerToken()(req);
+}
+
+export function ensureGoogleStrategyRegistered(): boolean {
+	if (googleStrategyRegistered) {
+		return true;
+	}
+
+	let config: ReturnType<typeof getEnvConfig>;
+	try {
+		config = getEnvConfig();
+	} catch {
+		return false;
+	}
+
+	if (
+		!config.GOOGLE_CLIENT_ID ||
+		!config.GOOGLE_CLIENT_SECRET ||
+		!config.GOOGLE_CLIENT_CALLBACK_URL
+	) {
+		return false;
+	}
+
+	passport.use(
+		new GoogleStrategy(
+			{
+				clientID: config.GOOGLE_CLIENT_ID,
+				clientSecret: config.GOOGLE_CLIENT_SECRET,
+				callbackURL: config.GOOGLE_CLIENT_CALLBACK_URL,
+			},
+			async (
+				_accessToken: string,
+				_refreshToken: string,
+				profile: Profile,
+				done: VerifyCallback,
+			) => {
+				try {
+					const primaryEmail =
+						profile.emails?.find((entry) => entry.verified)?.value ??
+						profile.emails?.[0]?.value;
+
+					if (!primaryEmail) {
+						done(
+							new AppError(
+								400,
+								"GOOGLE_EMAIL_MISSING",
+								"No email address was returned by Google.",
+							),
+						);
+						return;
+					}
+
+					const email = primaryEmail.trim().toLowerCase();
+					const db = getDb();
+
+					const existingRows = await db
+						.select()
+						.from(users)
+						.where(or(eq(users.googleId, profile.id), eq(users.email, email)))
+						.limit(1);
+
+					let user = existingRows[0];
+
+					if (user) {
+						assertAccountCanAuthenticate(user);
+
+						if (!user.googleId || !user.emailVerifiedAt) {
+							const updatedRows = await db
+								.update(users)
+								.set({
+									googleId: user.googleId ?? profile.id,
+									emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+								})
+								.where(eq(users.id, user.id))
+								.returning();
+
+							if (updatedRows[0]) {
+								user = updatedRows[0];
+							}
+						}
+
+						done(null, toAuthenticatedUser(user));
+						return;
+					}
+
+					const fallbackName = email.split("@")[0] ?? "Pathvani Learner";
+					const fullName = (profile.displayName?.trim() || fallbackName).slice(
+						0,
+						160,
+					);
+
+					const insertedRows = await db
+						.insert(users)
+						.values({
+							fullName,
+							email,
+							authProvider: "google",
+							googleId: profile.id,
+							// Google self-onboarding is strictly Learner-only (Doc §6)
+							role: "learner",
+							status: "active",
+							emailVerifiedAt: new Date(),
+							mustChangePassword: false,
+						})
+						.returning();
+
+					const created = insertedRows[0];
+					if (!created) {
+						done(
+							new AppError(
+								500,
+								"USER_CREATION_FAILED",
+								"Failed to create account with Google.",
+							),
+						);
+						return;
+					}
+
+					done(null, toAuthenticatedUser(created));
+				} catch (error) {
+					done(error);
+				}
+			},
+		),
+	);
+
+	googleStrategyRegistered = true;
+	return true;
 }
 
 export function configurePassport(): void {
@@ -227,4 +362,6 @@ export function configurePassport(): void {
 			}
 		}),
 	);
+
+	ensureGoogleStrategyRegistered();
 }
