@@ -12,11 +12,11 @@ import {
 	uuid,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
-import { enrollments } from "../enrollment/enrollment.schema.js";
-import { reviewRequests } from "../governance/governance.schema.js";
-import { configurations } from "../scoring/scoring.schema.js";
+import { timestamps } from "../columns.js";
+import { users } from "./auth.js";
+import { enrollments } from "./enrollment.js";
+import { reviewRequests } from "./governance.js";
+import { configurations } from "./scoring.js";
 
 export const sprintDayTypeEnum = pgEnum("sprint_day_type", [
 	"planned",

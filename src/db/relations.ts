@@ -1,37 +1,24 @@
 import { relations } from "drizzle-orm";
-import { users } from "../module/auth/auth.schema.js";
-import { batches } from "../module/batch/batch.schema.js";
+import { users } from "./schema/auth.js";
+import { batches } from "./schema/batch.js";
 import {
 	careerTracks,
 	roleKnowledgePacks,
 	skillNodes,
-} from "../module/career-track/career-track.schema.js";
-import { enrollments } from "../module/enrollment/enrollment.schema.js";
-import {
-	auditLogs,
-	reviewRequests,
-} from "../module/governance/governance.schema.js";
-import {
-	mockInterviews,
-	scorecards,
-	squads,
-} from "../module/interview/interview.schema.js";
-import { readinessPassports } from "../module/passport/passport.schema.js";
-import { payments } from "../module/payment/payment.schema.js";
-import {
-	missionAttempts,
-	questMissions,
-} from "../module/quest-mission/quest-mission.schema.js";
+} from "./schema/career-track.js";
+import { enrollments } from "./schema/enrollment.js";
+import { auditLogs, reviewRequests } from "./schema/governance.js";
+import { mockInterviews, scorecards, squads } from "./schema/interview.js";
+import { readinessPassports } from "./schema/passport.js";
+import { payments } from "./schema/payment.js";
+import { missionAttempts, questMissions } from "./schema/quest-mission.js";
 import {
 	jobApplications,
 	jobPosts,
 	recruiterCompanies,
-} from "../module/recruitment/recruitment.schema.js";
-import {
-	configurations,
-	scoreLedger,
-} from "../module/scoring/scoring.schema.js";
-import { sprintDays } from "../module/sprint/sprint.schema.js";
+} from "./schema/recruitment.js";
+import { configurations, scoreLedger } from "./schema/scoring.js";
+import { sprintDays } from "./schema/sprint.js";
 
 export const usersRelations = relations(users, ({ one, many }) => ({
 	recruiterCompany: one(recruiterCompanies, {

@@ -15,17 +15,17 @@ import {
 	uuid,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { immutableTimestamps, timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
+import { immutableTimestamps, timestamps } from "../columns.js";
+import { users } from "./auth.js";
 import {
 	careerTracks,
 	roleKnowledgePacks,
 	skillNodes,
-} from "../career-track/career-track.schema.js";
-import { enrollments } from "../enrollment/enrollment.schema.js";
-import { scorecards } from "../interview/interview.schema.js";
-import { missionAttempts } from "../quest-mission/quest-mission.schema.js";
-import { sprintDays } from "../sprint/sprint.schema.js";
+} from "./career-track.js";
+import { enrollments } from "./enrollment.js";
+import { scorecards } from "./interview.js";
+import { missionAttempts } from "./quest-mission.js";
+import { sprintDays } from "./sprint.js";
 
 export const configTypeEnum = pgEnum("config_type", [
 	"scoring_weights",

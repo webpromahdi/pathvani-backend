@@ -11,10 +11,10 @@ import {
 	uuid,
 	varchar,
 } from "drizzle-orm/pg-core";
-import { timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
-import { enrollments } from "../enrollment/enrollment.schema.js";
-import { recruiterCompanies } from "../recruitment/recruitment.schema.js";
+import { timestamps } from "../columns.js";
+import { users } from "./auth.js";
+import { enrollments } from "./enrollment.js";
+import { recruiterCompanies } from "./recruitment.js";
 
 export const paymentTypeEnum = pgEnum("payment_type", [
 	"pass_purchase",

@@ -10,9 +10,9 @@ import {
 	uuid,
 	varchar,
 } from "drizzle-orm/pg-core";
-import { timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
-import { careerTracks } from "../career-track/career-track.schema.js";
+import { timestamps } from "../columns.js";
+import { users } from "./auth.js";
+import { careerTracks } from "./career-track.js";
 
 export const batchStatusEnum = pgEnum("batch_status", [
 	"open",

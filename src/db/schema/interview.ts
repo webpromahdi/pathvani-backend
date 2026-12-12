@@ -16,14 +16,11 @@ import {
 	varchar,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { immutableTimestamps, timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
-import { batches } from "../batch/batch.schema.js";
-import {
-	careerTracks,
-	roleKnowledgePacks,
-} from "../career-track/career-track.schema.js";
-import { enrollments } from "../enrollment/enrollment.schema.js";
+import { immutableTimestamps, timestamps } from "../columns.js";
+import { users } from "./auth.js";
+import { batches } from "./batch.js";
+import { careerTracks, roleKnowledgePacks } from "./career-track.js";
+import { enrollments } from "./enrollment.js";
 
 export const squadStatusEnum = pgEnum("squad_status", [
 	"open",

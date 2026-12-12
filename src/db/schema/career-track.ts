@@ -16,8 +16,8 @@ import {
 	varchar,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
+import { timestamps } from "../columns.js";
+import { users } from "./auth.js";
 
 export const packStatusEnum = pgEnum("pack_status", [
 	"draft",

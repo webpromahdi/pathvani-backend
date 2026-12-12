@@ -7,8 +7,8 @@ Backend for Pathvani, a single-tenant tech-career readiness platform where Pathv
 - Node.js + Express 5 (REST), TypeScript 7 (`strict`, `noUncheckedIndexedAccess`), ESM (`"type": "module"`).
 - PostgreSQL via `pg` + **Drizzle ORM** (`drizzle-kit` for migrations). Validation: **Zod 4**.
 - Auth: `passport` (local + JWT), `jsonwebtoken`, `argon2` for password hashing. Security: `helmet`, `cors`, `express-rate-limit`.
-- Source lives in `src/` (`app.ts` builds the app, `server.ts` boots it). Folders: `module/` (feature modules), `middleware/`, `lib/`, `utils/`, `templates/`.
-- Group code by feature module under `src/module/<feature>/` (e.g. `auth`, `batch`, `enrollment`, `career-track`, `quest-mission`, `scoring`), not by file type.
+- Source lives in `src/` (`app.ts` builds the app, `server.ts` boots it). Folders: `db/` (Drizzle schemas, relations, client, seeds), `module/` (feature modules), `middleware/`, `lib/`, `utils/`, `templates/`.
+- Group application code by feature module under `src/module/<feature>/` (e.g. `auth`, `batch`, `enrollment`, `career-track`, `quest-mission`, `scoring`), not by file type. Keep Drizzle table definitions and DB wiring under `src/db/`.
 - **ESM + NodeNext**: relative imports MUST include the `.js` extension (`import x from "./foo.js"`), even for `.ts` files. `isolatedModules` is on: use `import type` for types.
 - `tsc` emits to `dist/` (`rootDir: "."`), so the entry is `dist/src/server.js`. Never commit `dist/`.
 
@@ -115,7 +115,7 @@ res.status(422).json({
 
 ### Layering and naming
 - Route → controller (HTTP only) → service (business rules) → Drizzle queries. Controllers never touch the DB directly.
-- Files: `kebab-case` with role suffix: `quest-mission.controller.ts`, `quest-mission.service.ts`, `quest-mission.routes.ts`, `quest-mission.schema.ts` (Zod and Drizzle).
+- Files: `kebab-case` with role suffix in `src/module/<feature>/`: `quest-mission.controller.ts`, `quest-mission.service.ts`, `quest-mission.routes.ts`, `quest-mission.validation.ts` (Zod HTTP schemas). Drizzle table definitions live in `src/db/schema/<domain>.ts` (re-exported via `src/db/schema/index.ts`).
 - Identifiers: `camelCase` variables and functions, `PascalCase` types and Zod-inferred types (`CreateMissionInput`), `UPPER_SNAKE_CASE` constants.
 - DB: `snake_case`, plural table names (`quest_missions`), TS columns in `camelCase` mapped to `snake_case`. Each table has `id`, `created_at`, `updated_at`. Ownership-scoped tables carry `user_id`, `enrollment_id`, or `recruiter_company_id` as appropriate.
 - REST routes: `/api/v1/<plural-kebab-resource>`, such as `/api/v1/career-tracks/:id/quest-missions`. Use nouns, not verbs.

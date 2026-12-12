@@ -14,8 +14,8 @@ import {
 	varchar,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { timestamps } from "../../lib/db-columns.js";
-import { recruiterCompanies } from "../recruitment/recruitment.schema.js";
+import { timestamps } from "../columns.js";
+import { recruiterCompanies } from "./recruitment.js";
 
 export const userRoleEnum = pgEnum("user_role", [
 	"learner",

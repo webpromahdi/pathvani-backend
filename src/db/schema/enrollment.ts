@@ -13,11 +13,11 @@ import {
 	uuid,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
-import { batches } from "../batch/batch.schema.js";
-import { careerTracks } from "../career-track/career-track.schema.js";
-import { squads } from "../interview/interview.schema.js";
+import { timestamps } from "../columns.js";
+import { users } from "./auth.js";
+import { batches } from "./batch.js";
+import { careerTracks } from "./career-track.js";
+import { squads } from "./interview.js";
 
 export const accessTierEnum = pgEnum("access_tier", ["free", "paid_pass"]);
 

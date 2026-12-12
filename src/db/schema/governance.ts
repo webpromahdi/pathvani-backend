@@ -9,8 +9,8 @@ import {
 	uuid,
 	varchar,
 } from "drizzle-orm/pg-core";
-import { immutableTimestamps, timestamps } from "../../lib/db-columns.js";
-import { users } from "../auth/auth.schema.js";
+import { immutableTimestamps, timestamps } from "../columns.js";
+import { users } from "./auth.js";
 
 export const reviewRequestTypeEnum = pgEnum("review_request_type", [
 	"job_approval",
