@@ -11,6 +11,14 @@ const optionalNonEmptyString = z
 		return trimmed && trimmed.length > 0 ? trimmed : undefined;
 	});
 
+const booleanFlag = (defaultValue: boolean) =>
+	z
+		.enum(["true", "false"])
+		.optional()
+		.transform((value) =>
+			value === undefined ? defaultValue : value === "true",
+		);
+
 const envSchema = z.object({
 	NODE_ENV: z
 		.enum(["development", "test", "production"])
@@ -48,6 +56,39 @@ const envSchema = z.object({
 	SEED_ADMIN_EMAIL: optionalNonEmptyString,
 	SEED_ADMIN_PASSWORD: optionalNonEmptyString,
 	SEED_ADMIN_NAME: optionalNonEmptyString,
+
+	// Temporary CV File Storage (Stage 4: Cloudinary REST or local sandbox stub)
+	STORAGE_PROVIDER: z.enum(["sandbox", "cloudinary"]).default("sandbox"),
+	CLOUDINARY_CLOUD_NAME: optionalNonEmptyString,
+	CLOUDINARY_API_KEY: optionalNonEmptyString,
+	CLOUDINARY_API_SECRET: optionalNonEmptyString,
+	CLOUDINARY_CV_FOLDER: z.string().trim().min(1).default("pathvani/cvs"),
+
+	// AI Gateway — LangChain multi-provider configuration + model tier routing
+	AI_PROVIDER: z
+		.enum(["auto", "sandbox", "google-genai", "openai"])
+		.default("auto"),
+	AI_CUSTOM_PROVIDER: optionalNonEmptyString,
+	GOOGLE_API_KEY: optionalNonEmptyString,
+	OPENAI_API_KEY: optionalNonEmptyString,
+	AI_MODEL_FAST: optionalNonEmptyString,
+	AI_MODEL_STANDARD: optionalNonEmptyString,
+	AI_MODEL_REASONING: optionalNonEmptyString,
+	AI_TEMPERATURE: z.coerce.number().min(0).max(1).default(0.2),
+	AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
+	AI_RESPONSE_CACHE_TTL_SECONDS: z.coerce
+		.number()
+		.int()
+		.min(0)
+		.max(86400)
+		.default(3600),
+
+	// Opt-in LangSmith observability (strictly disabled unless configured; PII redacted by default)
+	LANGSMITH_TRACING: booleanFlag(false),
+	LANGSMITH_API_KEY: optionalNonEmptyString,
+	LANGSMITH_PROJECT: z.string().trim().min(1).default("pathvani-backend"),
+	LANGSMITH_ENDPOINT: optionalNonEmptyString,
+	LANGSMITH_REDACT_PII: booleanFlag(true),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
