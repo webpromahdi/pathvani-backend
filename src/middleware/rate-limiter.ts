@@ -1,5 +1,5 @@
 import type { Request, RequestHandler } from "express";
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 
 export interface RateLimiterOptions {
 	windowMs?: number;
@@ -18,7 +18,7 @@ export function createRateLimiter({
 		standardHeaders: true,
 		legacyHeaders: false,
 		validate: { xForwardedForHeader: false },
-		keyGenerator: (req: Request): string => req.ip ?? "unknown",
+		keyGenerator: (req: Request): string => ipKeyGenerator(req.ip ?? "unknown"),
 		handler: (_req, res) => {
 			res.status(429).json({
 				success: false,
