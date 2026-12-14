@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, and AI Gateway). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, and Scoring Engine & Score Ledger). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -1979,6 +1979,177 @@
 							"path": ["ai-gateway", "rag-preview"]
 						},
 						"description": "Platform Admin only. Tests DB-only scoped Role Knowledge Pack retrieval for an active Career Track and inspects the token-budgeted context block sent to the LLM."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Scoring Engine & Score Ledger",
+			"item": [
+				{
+					"name": "1. Get Enrollment Readiness Score Breakdown (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/readiness?historyLimit=30",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"scoring",
+								"enrollments",
+								"{{enrollmentId}}",
+								"readiness"
+							],
+							"query": [
+								{
+									"key": "historyLimit",
+									"value": "30"
+								}
+							]
+						},
+						"description": "Learner (own enrollment only) or Platform Admin. Returns the full live Readiness Score breakdown (Mastery, Skill Freshness, 28-day Consistency, Peer Score, Mentor Score, Pre-Mentor Score, Total Readiness Score, active config versions, Eligibility Gates using unrounded scores, pass state, XP/Practice Credits separation, and Daily Score snapshots)."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Get Paginated Score Ledger History (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/ledger?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"scoring",
+								"enrollments",
+								"{{enrollmentId}}",
+								"ledger"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "eventType",
+									"value": "quest_mission",
+									"disabled": true
+								},
+								{
+									"key": "skillNodeId",
+									"value": "{{skillNodeId}}",
+									"disabled": true
+								},
+								{
+									"key": "from",
+									"value": "2026-01-01T00:00:00.000Z",
+									"disabled": true
+								},
+								{
+									"key": "to",
+									"value": "2026-12-31T23:59:59.999Z",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Learner (own enrollment only) or Platform Admin. Returns paginated, immutable append-only Score Ledger entries with configuration versions, Role Knowledge Pack versions, skill metadata, superseding status, and calculation evidence."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Get Progress, Skill Map & Achievements (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/progress",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"scoring",
+								"enrollments",
+								"{{enrollmentId}}",
+								"progress"
+							]
+						},
+						"description": "Learner (own enrollment only) or Platform Admin. Returns the hierarchical Skill Map (Skill → Topic/Chapter → Concept) with Mastery, Freshness decay status, Chapter Checkpoint completion, strengths/weaknesses, Level 1 must-have flags, Targeted Review Queue items, permanent Achievements catalog, and current eligibility separated from permanent badges."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Recalculate Enrollment Scoring (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"recordFreshnessDecayEvents\": true,\n  \"saveDailySnapshot\": true,\n  \"reason\": \"Manual administrative scoring recalculation\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/recalculate",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"scoring",
+								"enrollments",
+								"{{enrollmentId}}",
+								"recalculate"
+							]
+						},
+						"description": "Platform Admin only. Rebuilds and persists derived Readiness Score caches, Eligibility Gates, Skill Map, and permanent Achievements on the enrollment from the append-only Score Ledger, optionally recording daily `freshness_decay` ledger entries and saving today's `daily_score_snapshot`, and logs an `admin_action` audit entry."
 					},
 					"response": []
 				}
