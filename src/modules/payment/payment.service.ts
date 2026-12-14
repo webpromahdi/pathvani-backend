@@ -13,6 +13,7 @@ import {
 	type SQL,
 } from "drizzle-orm";
 import { z } from "zod";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
 import { batches } from "../../db/schema/batch.js";
@@ -22,7 +23,6 @@ import { reviewRequests } from "../../db/schema/governance.js";
 import { mockInterviews } from "../../db/schema/interview.js";
 import { readinessPassports } from "../../db/schema/passport.js";
 import { type Payment, payments } from "../../db/schema/payment.js";
-import { getEnvConfig } from "../../lib/config.js";
 import {
 	hasActivePaidPass,
 	isPassExpired,

@@ -3,6 +3,7 @@ import cors from "cors";
 import express, { type Express, type Request, type Response } from "express";
 import helmet from "helmet";
 import passport from "passport";
+import { getEnvConfig } from "./config/index.js";
 import { configurePassport } from "./lib/passport.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
@@ -35,10 +36,12 @@ const allowedOrigins = [
 	"http://127.0.0.1:5173",
 ];
 
-const configuredFrontendUrl = process.env.FRONTEND_URL?.trim().replace(
-	/\/$/,
-	"",
-);
+let configuredFrontendUrl: string | undefined;
+try {
+	configuredFrontendUrl = getEnvConfig().FRONTEND_URL.trim().replace(/\/$/, "");
+} catch {
+	configuredFrontendUrl = process.env.FRONTEND_URL?.trim().replace(/\/$/, "");
+}
 if (configuredFrontendUrl && !allowedOrigins.includes(configuredFrontendUrl)) {
 	allowedOrigins.push(configuredFrontendUrl);
 }

@@ -1,6 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import passport from "passport";
-import { getEnvConfig } from "../../lib/config.js";
+import { getEnvConfig } from "../../config/index.js";
 import {
 	type AuthenticatedUser,
 	ensureGoogleStrategyRegistered,

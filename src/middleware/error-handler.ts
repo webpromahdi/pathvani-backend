@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
-import { getEnvConfig } from "../lib/config.js";
+import { getEnvConfig } from "../config/index.js";
 import { AppError, type ErrorDetail } from "../utils/app-error.js";
 
 interface PgErrorShape {

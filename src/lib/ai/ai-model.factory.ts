@@ -2,8 +2,9 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import { initChatModel } from "langchain";
 
 export type PortableChatModel = Awaited<ReturnType<typeof initChatModel>>;
+
+import { getEnvConfig } from "../../config/index.js";
 import { AppError } from "../../utils/app-error.js";
-import { getEnvConfig } from "../config.js";
 import { sanitizeForTrace } from "./pii-sanitizer.js";
 
 export type AiModelTier = "fast" | "standard" | "reasoning";

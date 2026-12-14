@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getEnvConfig } from "../lib/config.js";
+import { getEnvConfig } from "../config/index.js";
 
 export type OtpPurpose = "register" | "forgot-password";
 

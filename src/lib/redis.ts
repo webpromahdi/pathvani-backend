@@ -1,5 +1,5 @@
 import { createClient, type RedisClientType } from "redis";
-import { getEnvConfig } from "./config.js";
+import { getEnvConfig } from "../config/index.js";
 
 let client: RedisClientType | null = null;
 let connectPromise: Promise<RedisClientType> | null = null;

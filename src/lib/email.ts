@@ -1,7 +1,7 @@
 import path from "node:path";
 import ejs from "ejs";
 import nodemailer, { type Transporter } from "nodemailer";
-import { getEnvConfig } from "./config.js";
+import { getEnvConfig } from "../config/index.js";
 
 export interface SendTemplatedEmailInput {
 	to: string;

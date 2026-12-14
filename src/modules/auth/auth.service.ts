@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 import { eq, or } from "drizzle-orm";
 import { z } from "zod";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { type User, users } from "../../db/schema/auth.js";
-import { getEnvConfig } from "../../lib/config.js";
 import { sendTemplatedEmail } from "../../lib/email.js";
 import {
-	assertAccountCanAuthenticate,
 	type AuthenticatedUser,
+	assertAccountCanAuthenticate,
 	toAuthenticatedUser,
 } from "../../lib/passport.js";
 import { getRedisClient } from "../../lib/redis.js";

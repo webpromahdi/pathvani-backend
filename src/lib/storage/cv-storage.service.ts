@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { type CvAssetJson, enrollments } from "../../db/schema/enrollment.js";
 import { getActiveConfiguration } from "../../modules/configuration/configuration.service.js";
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../../modules/configuration/configuration.validation.js";
 import { AppError } from "../../utils/app-error.js";
-import { getEnvConfig } from "../config.js";
 import { CloudinaryStorageAdapter } from "./cloudinary.adapter.js";
 import { SandboxStorageAdapter } from "./sandbox-storage.adapter.js";
 import {

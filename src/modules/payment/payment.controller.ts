@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { getEnvConfig } from "../../lib/config.js";
+import { getEnvConfig } from "../../config/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { paymentService } from "./payment.service.js";

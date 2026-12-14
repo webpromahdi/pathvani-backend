@@ -1,15 +1,15 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { closeDb, getDb } from "../index.js";
-import { users } from "../schema/auth.js";
-import { configurations } from "../schema/scoring.js";
-import { getEnvConfig } from "../../lib/config.js";
+import { getEnvConfig } from "../../config/index.js";
 import { recordAuditLog } from "../../modules/audit-log/audit-log.service.js";
 import {
 	type ConfigType,
 	DEFAULT_CONFIGURATION_PAYLOADS,
 } from "../../modules/configuration/configuration.validation.js";
 import { hashPassword } from "../../utils/password.js";
+import { closeDb, getDb } from "../index.js";
+import { users } from "../schema/auth.js";
+import { configurations } from "../schema/scoring.js";
 
 const seedAdminEmailSchema = z.email().trim().toLowerCase().max(255);
 const seedAdminPasswordSchema = z
