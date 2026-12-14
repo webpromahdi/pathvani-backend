@@ -1,0 +1,121 @@
+import { z } from "zod";
+import { difficultyEnum } from "../../db/schema/quest-mission.js";
+
+// ============================================================================
+// Structured AI Output Schemas (Server-side validation before persistence/scoring)
+// ============================================================================
+
+export const diagnosticSkillGapOutputSchema = z.object({
+	score: z.number().min(0).max(100),
+	correctlyExplained: z.array(z.string().min(1)).max(20),
+	missingOrIncorrect: z.array(z.string().min(1)).max(20),
+	strength: z.string().min(1).max(600),
+	improvementPoint: z.string().min(1).max(600),
+	referenceExplanation: z.string().min(1).max(2000),
+	recommendedAction: z.string().min(1).max(400).optional(),
+	skillGapReport: z.object({
+		strengths: z.array(z.string().min(1)).min(1).max(10),
+		weakConcepts: z.array(z.string().min(1)).max(12),
+		missingKnowledge: z.array(z.string().min(1)).max(12),
+		communicationNotes: z.array(z.string().min(1)).max(8),
+		recommendedPriorities: z.array(z.string().min(1)).min(1).max(10),
+		skillSeedScores: z.record(z.uuid(), z.number().min(0).max(100)),
+	}),
+});
+
+export const missionEvaluationOutputSchema = z.object({
+	score: z.number().min(0).max(100),
+	correctlyExplained: z.array(z.string().min(1)).max(15),
+	missingOrIncorrect: z.array(z.string().min(1)).max(15),
+	strength: z.string().min(1).max(500),
+	improvementPoint: z.string().min(1).max(500),
+	referenceExplanation: z.string().min(1).max(1800),
+	recommendedAction: z.string().min(1).max(400).optional(),
+});
+
+export const peerInterviewGuideOutputSchema = z.object({
+	openingPrompt: z.string().min(1).max(400),
+	coreQuestions: z
+		.array(
+			z.object({
+				question: z.string().min(1).max(500),
+				targetSkill: z.string().min(1).max(160),
+				expectedPoints: z.array(z.string().min(1)).min(1).max(6),
+				followUps: z.array(z.string().min(1)).min(1).max(4),
+				commonPitfalls: z.array(z.string().min(1)).max(4),
+				timeAllocationMinutes: z.number().int().min(1).max(10),
+			}),
+		)
+		.min(2)
+		.max(6),
+	scoringChecklist: z.array(z.string().min(1)).min(2).max(8),
+});
+
+export const peerFeedbackQualityOutputSchema = z.object({
+	isConstructive: z.boolean(),
+	specificityScore: z.number().min(0).max(100),
+	flags: z.array(z.string().min(1)).max(8),
+	improvementHint: z.string().min(1).max(400),
+});
+
+export const aiCoachReplyOutputSchema = z.object({
+	reply: z.string().min(1).max(2000),
+	referencedSkillNodeIds: z.array(z.uuid()).max(8),
+	suggestedNextActions: z.array(z.string().min(1)).min(1).max(5),
+	proposedSprintAdjustment: z
+		.object({
+			recommended: z.boolean(),
+			summary: z.string().max(400),
+			focusSkillNodeIds: z.array(z.uuid()).max(5),
+		})
+		.optional(),
+});
+
+export const cvAnalysisOutputSchema = z.object({
+	extractedSkills: z.array(z.string().min(1)).max(30),
+	strengths: z.array(z.string().min(1)).min(1).max(8),
+	gapsAgainstTrack: z.array(z.string().min(1)).max(10),
+	improvementSuggestions: z.array(z.string().min(1)).min(1).max(10),
+	atsCompatibilityNotes: z.array(z.string().min(1)).max(8),
+	groundingCheckPassed: z.boolean(),
+});
+
+export type DiagnosticSkillGapOutput = z.infer<
+	typeof diagnosticSkillGapOutputSchema
+>;
+export type MissionEvaluationOutput = z.infer<
+	typeof missionEvaluationOutputSchema
+>;
+export type PeerInterviewGuideOutput = z.infer<
+	typeof peerInterviewGuideOutputSchema
+>;
+export type PeerFeedbackQualityOutput = z.infer<
+	typeof peerFeedbackQualityOutputSchema
+>;
+export type AiCoachReplyOutput = z.infer<typeof aiCoachReplyOutputSchema>;
+export type CvAnalysisOutput = z.infer<typeof cvAnalysisOutputSchema>;
+
+// ============================================================================
+// HTTP Request Validation Schemas for /api/v1/ai-gateway
+// ============================================================================
+
+export const getAiUsageQuerySchema = z
+	.object({
+		careerTrackId: z.uuid("Invalid career track ID").optional(),
+	})
+	.strict();
+
+export const ragPreviewBodySchema = z
+	.object({
+		careerTrackId: z.uuid("Invalid career track ID"),
+		skillNodeIds: z.array(z.uuid("Invalid skill node ID")).max(20).optional(),
+		difficulty: z.enum(difficultyEnum.enumValues).optional(),
+		queryText: z.string().trim().min(1).max(500).optional(),
+		maxSkillNodes: z.number().int().min(1).max(50).optional(),
+		maxMissions: z.number().int().min(0).max(15).optional(),
+		maxContextTokens: z.number().int().min(200).max(4000).optional(),
+	})
+	.strict();
+
+export type GetAiUsageQuery = z.infer<typeof getAiUsageQuerySchema>;
+export type RagPreviewBody = z.infer<typeof ragPreviewBodySchema>;

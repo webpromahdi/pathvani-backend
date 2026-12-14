@@ -1,0 +1,311 @@
+import crypto from "node:crypto";
+import path from "node:path";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { getDb } from "../../db/index.js";
+import { type CvAssetJson, enrollments } from "../../db/schema/enrollment.js";
+import { getActiveConfiguration } from "../../modules/configuration/configuration.service.js";
+import { DEFAULT_CONFIGURATION_PAYLOADS } from "../../modules/configuration/configuration.validation.js";
+import { AppError } from "../../utils/app-error.js";
+import { getEnvConfig } from "../config.js";
+import { CloudinaryStorageAdapter } from "./cloudinary.adapter.js";
+import { SandboxStorageAdapter } from "./sandbox-storage.adapter.js";
+import {
+	ALLOWED_CV_MIME_TYPES,
+	type AllowedCvMimeType,
+	CV_MIME_TO_EXTENSION,
+	type CvRetentionPurpose,
+	DEFAULT_DIAGNOSTIC_CV_RETENTION_HOURS,
+	type FileStorageAdapter,
+	MAX_CV_FILE_SIZE_BYTES,
+	type StorageDeleteResult,
+	type StorageHealthInfo,
+	type UploadCvRequest,
+} from "./storage.types.js";
+
+const cloudinaryAdapter = new CloudinaryStorageAdapter();
+const sandboxAdapter = new SandboxStorageAdapter();
+
+export interface ExpiredCvCleanupResult {
+	scanned: number;
+	deleted: number;
+	failedEnrollmentIds: string[];
+}
+
+export function getFileStorageAdapter(): FileStorageAdapter {
+	const config = getEnvConfig();
+	if (config.STORAGE_PROVIDER === "cloudinary") {
+		const health = cloudinaryAdapter.healthCheck();
+		if (health.configured) {
+			return cloudinaryAdapter;
+		}
+		if (config.NODE_ENV === "production") {
+			throw new AppError(
+				500,
+				"STORAGE_NOT_CONFIGURED",
+				"Cloudinary storage is enabled in production without required credentials.",
+			);
+		}
+		console.warn(
+			"[Storage] STORAGE_PROVIDER=cloudinary without credentials; falling back to sandbox storage adapter.",
+		);
+	}
+	return sandboxAdapter;
+}
+
+export function getStorageHealth(): StorageHealthInfo {
+	return getFileStorageAdapter().healthCheck();
+}
+
+export function isAllowedCvMimeType(
+	mimeType: string,
+): mimeType is AllowedCvMimeType {
+	return (ALLOWED_CV_MIME_TYPES as readonly string[]).includes(mimeType);
+}
+
+export function sanitizeCvFileName(
+	originalName: string,
+	mimeType: AllowedCvMimeType,
+): string {
+	const expectedExt = CV_MIME_TO_EXTENSION[mimeType];
+	const base = path
+		.basename(originalName || "cv")
+		.replace(/\.[^.]+$/, "")
+		.replace(/[^a-zA-Z0-9._-]+/g, "_")
+		.replace(/^_+|_+$/g, "")
+		.slice(0, 80);
+
+	return `${base || "cv"}${expectedExt}`;
+}
+
+function validateFileMagicBytes(
+	buffer: Buffer,
+	mimeType: AllowedCvMimeType,
+): void {
+	if (mimeType === "application/pdf") {
+		const header = buffer.subarray(0, 5).toString("ascii");
+		if (header !== "%PDF-") {
+			throw new AppError(
+				422,
+				"INVALID_CV_FILE_CONTENT",
+				"Uploaded PDF file signature is invalid.",
+			);
+		}
+		return;
+	}
+
+	if (
+		mimeType ===
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	) {
+		const isZip =
+			buffer.length >= 4 &&
+			buffer[0] === 0x50 &&
+			buffer[1] === 0x4b &&
+			buffer[2] === 0x03 &&
+			buffer[3] === 0x04;
+		if (!isZip) {
+			throw new AppError(
+				422,
+				"INVALID_CV_FILE_CONTENT",
+				"Uploaded DOCX file signature is invalid.",
+			);
+		}
+		return;
+	}
+
+	// text/plain: reject binary files containing NUL bytes
+	if (buffer.includes(0x00)) {
+		throw new AppError(
+			422,
+			"INVALID_CV_FILE_CONTENT",
+			"Uploaded text CV contains invalid binary data.",
+		);
+	}
+}
+
+export function validateCvBuffer(input: {
+	buffer: Buffer;
+	originalName: string;
+	mimeType: string;
+}): {
+	mimeType: AllowedCvMimeType;
+	sanitizedFileName: string;
+} {
+	const normalizedMime = input.mimeType.trim().toLowerCase();
+
+	// Doc §12.2: Never store audio or video recordings.
+	if (
+		normalizedMime.startsWith("audio/") ||
+		normalizedMime.startsWith("video/")
+	) {
+		throw new AppError(
+			400,
+			"MEDIA_STORAGE_FORBIDDEN",
+			"Audio and video recordings cannot be uploaded or stored on Pathvani.",
+		);
+	}
+
+	if (!isAllowedCvMimeType(normalizedMime)) {
+		throw new AppError(
+			422,
+			"UNSUPPORTED_FILE_TYPE",
+			"Only PDF, DOCX, and plain-text (.txt) CV files are allowed.",
+		);
+	}
+
+	if (!input.buffer || input.buffer.byteLength === 0) {
+		throw new AppError(422, "EMPTY_FILE", "Uploaded CV file cannot be empty.");
+	}
+
+	if (input.buffer.byteLength > MAX_CV_FILE_SIZE_BYTES) {
+		throw new AppError(
+			413,
+			"FILE_TOO_LARGE",
+			`CV file exceeds the maximum allowed size of ${Math.floor(MAX_CV_FILE_SIZE_BYTES / (1024 * 1024))} MB.`,
+		);
+	}
+
+	validateFileMagicBytes(input.buffer, normalizedMime);
+
+	return {
+		mimeType: normalizedMime,
+		sanitizedFileName: sanitizeCvFileName(input.originalName, normalizedMime),
+	};
+}
+
+export async function resolveCvExpiryDate(
+	purpose: CvRetentionPurpose,
+	careerTrackId?: string,
+	retentionHoursOverride?: number,
+	now: Date = new Date(),
+): Promise<Date> {
+	if (
+		retentionHoursOverride !== undefined &&
+		Number.isFinite(retentionHoursOverride) &&
+		retentionHoursOverride > 0
+	) {
+		return new Date(now.getTime() + retentionHoursOverride * 60 * 60 * 1000);
+	}
+
+	if (purpose === "diagnostic_temp") {
+		return new Date(
+			now.getTime() + DEFAULT_DIAGNOSTIC_CV_RETENTION_HOURS * 60 * 60 * 1000,
+		);
+	}
+
+	let retentionDays = DEFAULT_CONFIGURATION_PAYLOADS.ai_limits.cvRetentionDays;
+	try {
+		const config = await getActiveConfiguration("ai_limits", careerTrackId);
+		retentionDays = config.payload.cvRetentionDays;
+	} catch {
+		// Fall back to default retention if configurations have not been seeded yet.
+	}
+
+	return new Date(now.getTime() + retentionDays * 24 * 60 * 60 * 1000);
+}
+
+export async function uploadTemporaryCv(
+	input: UploadCvRequest,
+): Promise<CvAssetJson> {
+	const { mimeType, sanitizedFileName } = validateCvBuffer({
+		buffer: input.buffer,
+		originalName: input.originalName,
+		mimeType: input.mimeType,
+	});
+
+	const purpose: CvRetentionPurpose = input.purpose ?? "diagnostic_temp";
+	const uploadedAt = new Date();
+	const expiresAt = await resolveCvExpiryDate(
+		purpose,
+		input.careerTrackId,
+		input.retentionHoursOverride,
+		uploadedAt,
+	);
+
+	const config = getEnvConfig();
+	const randomSuffix = crypto.randomBytes(6).toString("hex");
+	const publicId = `${input.userId}_${input.enrollmentId}_${Date.now()}_${randomSuffix}`;
+
+	const adapter = getFileStorageAdapter();
+	return adapter.uploadCv({
+		buffer: input.buffer,
+		sanitizedFileName,
+		mimeType,
+		publicId,
+		folder: config.CLOUDINARY_CV_FOLDER,
+		purpose,
+		uploadedAt,
+		expiresAt,
+	});
+}
+
+export async function deleteTemporaryCv(
+	publicId: string,
+): Promise<StorageDeleteResult> {
+	const adapter = getFileStorageAdapter();
+	return adapter.deleteFile(publicId);
+}
+
+/**
+ * Finds all enrollment CV assets whose mandatory `expiresAt` timestamp has elapsed,
+ * deletes them from object storage, and clears `enrollments.cvAsset`.
+ * Designed to be called directly by Stage 16's scheduled background job.
+ */
+export async function cleanupExpiredCvAssets(
+	now: Date = new Date(),
+): Promise<ExpiredCvCleanupResult> {
+	const db = getDb();
+	const expiredRows = await db
+		.select({
+			id: enrollments.id,
+			cvAsset: enrollments.cvAsset,
+		})
+		.from(enrollments)
+		.where(
+			and(
+				isNotNull(enrollments.cvAsset),
+				sql`(${enrollments.cvAsset}->>'expiresAt')::timestamptz <= ${now.toISOString()}::timestamptz`,
+			),
+		);
+
+	const adapter = getFileStorageAdapter();
+	let deleted = 0;
+	const failedEnrollmentIds: string[] = [];
+
+	for (const row of expiredRows) {
+		if (!row.cvAsset) {
+			continue;
+		}
+		try {
+			await adapter.deleteFile(row.cvAsset.cloudinaryPublicId);
+			await db
+				.update(enrollments)
+				.set({ cvAsset: null })
+				.where(eq(enrollments.id, row.id));
+			deleted += 1;
+		} catch (error) {
+			console.error(
+				`[Storage] Failed to clean up expired CV for enrollment ${row.id}:`,
+				error instanceof Error ? error.message : "Unknown error",
+			);
+			failedEnrollmentIds.push(row.id);
+		}
+	}
+
+	return {
+		scanned: expiredRows.length,
+		deleted,
+		failedEnrollmentIds,
+	};
+}
+
+export const cvStorageService = {
+	getFileStorageAdapter,
+	getStorageHealth,
+	validateCvBuffer,
+	resolveCvExpiryDate,
+	uploadTemporaryCv,
+	deleteTemporaryCv,
+	cleanupExpiredCvAssets,
+	sandboxAdapter,
+};

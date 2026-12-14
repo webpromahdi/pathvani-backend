@@ -1,0 +1,648 @@
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import type { z } from "zod";
+import type { AiModelTier } from "../../../lib/ai/ai-model.factory.js";
+import {
+	compactCvText,
+	redactPiiFromText,
+} from "../../../lib/ai/pii-sanitizer.js";
+import { truncateToTokenBudget } from "../../../lib/ai/token-budget.js";
+import {
+	type AiCoachReplyOutput,
+	aiCoachReplyOutputSchema,
+	type CvAnalysisOutput,
+	cvAnalysisOutputSchema,
+	type DiagnosticSkillGapOutput,
+	diagnosticSkillGapOutputSchema,
+	type MissionEvaluationOutput,
+	missionEvaluationOutputSchema,
+	type PeerFeedbackQualityOutput,
+	peerFeedbackQualityOutputSchema,
+	type PeerInterviewGuideOutput,
+	peerInterviewGuideOutputSchema,
+} from "../ai-gateway.validation.js";
+import type { RetrievedPackContext } from "../rag.service.js";
+import { PATHVANI_BASE_SYSTEM_RULES } from "./base-rules.js";
+
+export type AiQuotaBucket = "general" | "coach" | "cv_analysis";
+
+export interface DiagnosticSkillGapInput {
+	intakeSummary?: string;
+	cvText?: string;
+	assessmentResponses: Array<{
+		questionPrompt: string;
+		skillNodeId?: string;
+		learnerAnswer: string;
+		referenceAnswer?: string;
+	}>;
+}
+
+export interface MissionEvaluationInput {
+	missionTitle: string;
+	difficulty: string;
+	challengePrompt: string;
+	referenceAnswer: string;
+	requiredConcepts: string[];
+	commonMisconceptions?: string[];
+	learnerResponse: string;
+}
+
+export interface PeerInterviewGuideInput {
+	difficulty: "beginner" | "intermediate" | "advanced";
+	durationMinutes: number;
+	focusTopics?: string[];
+}
+
+export interface PeerFeedbackQualityInput {
+	strengthsText: string;
+	improvementsText: string;
+	criteriaScores: Record<string, number>;
+}
+
+export interface AiCoachReplyInput {
+	learnerMessage: string;
+	recentTurns?: Array<{ role: "learner" | "coach"; content: string }>;
+	weakSkillSummaries?: string[];
+	sprintSummary?: string;
+}
+
+export interface CvAnalysisInput {
+	cvText: string;
+	targetRole?: string;
+	jobDescription?: string;
+}
+
+export interface AiWorkflowInputMap {
+	diagnostic_skill_gap: DiagnosticSkillGapInput;
+	mission_evaluation: MissionEvaluationInput;
+	peer_interview_guide: PeerInterviewGuideInput;
+	peer_feedback_quality: PeerFeedbackQualityInput;
+	ai_coach_reply: AiCoachReplyInput;
+	cv_analysis: CvAnalysisInput;
+}
+
+export interface AiWorkflowOutputMap {
+	diagnostic_skill_gap: DiagnosticSkillGapOutput;
+	mission_evaluation: MissionEvaluationOutput;
+	peer_interview_guide: PeerInterviewGuideOutput;
+	peer_feedback_quality: PeerFeedbackQualityOutput;
+	ai_coach_reply: AiCoachReplyOutput;
+	cv_analysis: CvAnalysisOutput;
+}
+
+export type AiWorkflowName = keyof AiWorkflowInputMap;
+
+export interface PromptDefinition<W extends AiWorkflowName> {
+	workflow: W;
+	promptVersion: string;
+	tier: AiModelTier;
+	maxOutputTokens: number;
+	maxDynamicInputTokens: number;
+	quotaBucket: AiQuotaBucket;
+	cacheable: boolean;
+	outputSchema: z.ZodType<AiWorkflowOutputMap[W]>;
+	staticWorkflowInstructions: string;
+	buildDynamicUserContent: (
+		input: AiWorkflowInputMap[W],
+		options: { redactPii: boolean },
+	) => string;
+	buildCacheKeyParts?: (input: AiWorkflowInputMap[W]) => string;
+	sandboxGenerator: (
+		input: AiWorkflowInputMap[W],
+		rag: RetrievedPackContext,
+	) => AiWorkflowOutputMap[W];
+}
+
+function maybeRedact(text: string, redactPii: boolean): string {
+	return redactPii ? redactPiiFromText(text) : text;
+}
+
+function computeKeywordOverlapScore(
+	response: string,
+	requiredConcepts: string[],
+): { score: number; matched: string[]; missing: string[] } {
+	const lower = response.toLowerCase();
+	const matched: string[] = [];
+	const missing: string[] = [];
+
+	for (const concept of requiredConcepts) {
+		const tokens = concept
+			.toLowerCase()
+			.split(/[^a-z0-9+#]+/)
+			.filter((t) => t.length >= 3);
+		const hit =
+			tokens.length === 0
+				? lower.includes(concept.toLowerCase())
+				: tokens.some((token) => lower.includes(token));
+		if (hit) {
+			matched.push(concept);
+		} else {
+			missing.push(concept);
+		}
+	}
+
+	if (requiredConcepts.length === 0) {
+		const wordCount = response.trim().split(/\s+/).filter(Boolean).length;
+		const fallbackScore = Math.min(100, Math.max(20, wordCount * 4));
+		return { score: fallbackScore, matched: [], missing: [] };
+	}
+
+	const ratio = matched.length / requiredConcepts.length;
+	const lengthBonus = response.trim().length >= 80 ? 10 : 0;
+	const score = Math.min(100, Math.round(ratio * 90 + lengthBonus));
+	return { score, matched, missing };
+}
+
+export const PROMPT_REGISTRY: {
+	[K in AiWorkflowName]: PromptDefinition<K>;
+} = {
+	diagnostic_skill_gap: {
+		workflow: "diagnostic_skill_gap",
+		promptVersion: "1.0.0",
+		tier: "reasoning",
+		maxOutputTokens: 1400,
+		maxDynamicInputTokens: 3200,
+		quotaBucket: "general",
+		cacheable: false,
+		outputSchema: diagnosticSkillGapOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Evaluate a learner's initial free diagnostic assessment and optional CV text against the Role Knowledge Pack.",
+			"INSTRUCTIONS:",
+			"1. Compute an overall baseline diagnostic score (0-100) using the Approved Scoring Guide levels.",
+			"2. Identify concrete technical strengths, weak concepts, missing knowledge, and observable written technical communication notes.",
+			"3. Populate skillGapReport.skillSeedScores ONLY using valid root skill node UUIDs present in the SCOPED SKILL HIERARCHY above (scores 0-100).",
+			"4. Treat diagnostic scores as baseline estimates, not professionally verified credentials.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const parts: string[] = [];
+			if (input.intakeSummary) {
+				parts.push(
+					`Learner Intake Profile:\n${maybeRedact(input.intakeSummary, redactPii)}`,
+				);
+			}
+			if (input.cvText) {
+				const compact = compactCvText(input.cvText, 6000);
+				parts.push(`Extracted CV Summary:\n${maybeRedact(compact, redactPii)}`);
+			}
+			const formattedResponses = input.assessmentResponses
+				.map(
+					(r, idx) =>
+						`Q${idx + 1}${r.skillNodeId ? ` [skillNodeId=${r.skillNodeId}]` : ""}: ${r.questionPrompt}\nLearner Answer: ${maybeRedact(r.learnerAnswer, redactPii)}${r.referenceAnswer ? `\nReference: ${r.referenceAnswer}` : ""}`,
+				)
+				.join("\n\n");
+			parts.push(`Diagnostic Responses:\n${formattedResponses}`);
+			return parts.join("\n\n");
+		},
+		sandboxGenerator: (input, rag) => {
+			const rootSkills = rag.retrievedSkillNodes.filter(
+				(n) => n.nodeType === "skill",
+			);
+			const answeredCount = input.assessmentResponses.filter(
+				(r) => r.learnerAnswer.trim().length >= 20,
+			).length;
+			const totalCount = Math.max(1, input.assessmentResponses.length);
+			const baseScore = Math.min(
+				92,
+				Math.max(35, Math.round((answeredCount / totalCount) * 78 + 12)),
+			);
+
+			const skillSeedScores: Record<string, number> = {};
+			for (const [idx, skill] of rootSkills.entries()) {
+				const variance = ((idx % 3) - 1) * 6;
+				skillSeedScores[skill.id] = Math.max(
+					25,
+					Math.min(95, baseScore + variance),
+				);
+			}
+
+			const topSkills = rootSkills.slice(0, 2).map((s) => s.name);
+			const focusSkills = rootSkills.slice(2, 5).map((s) => s.name);
+
+			return {
+				score: baseScore,
+				correctlyExplained:
+					topSkills.length > 0
+						? topSkills.map((s) => `Baseline concepts in ${s}`)
+						: ["Core foundational concepts"],
+				missingOrIncorrect:
+					focusSkills.length > 0
+						? focusSkills.map((s) => `Deeper trade-off reasoning in ${s}`)
+						: ["Production edge-case handling"],
+				strength: `Demonstrated foundational familiarity with ${rag.careerTrackName} fundamentals.`,
+				improvementPoint:
+					"Strengthen structured technical explanations with concrete trade-offs and edge cases.",
+				referenceExplanation: `For ${rag.careerTrackName}, strong answers connect core definitions to practical architecture trade-offs covered in Pack v${rag.packVersion}.`,
+				recommendedAction:
+					"Begin with your highest-priority weak concepts in Career Quest and complete each required Chapter Checkpoint.",
+				skillGapReport: {
+					strengths:
+						topSkills.length > 0
+							? topSkills
+							: [`Foundational ${rag.careerTrackName} terminology`],
+					weakConcepts:
+						focusSkills.length > 0
+							? focusSkills
+							: ["System trade-offs and debugging reasoning"],
+					missingKnowledge: [
+						"End-to-end scenario debugging under production constraints",
+					],
+					communicationNotes: [
+						"Structure explanations as: concept definition, practical example, and trade-offs.",
+					],
+					recommendedPriorities:
+						focusSkills.length > 0
+							? focusSkills.map((s) => `Master ${s} via Career Quest missions`)
+							: [`Complete core ${rag.careerTrackName} Chapter Checkpoints`],
+					skillSeedScores,
+				},
+			};
+		},
+	},
+
+	mission_evaluation: {
+		workflow: "mission_evaluation",
+		promptVersion: "1.0.0",
+		tier: "standard",
+		maxOutputTokens: 900,
+		maxDynamicInputTokens: 2000,
+		quotaBucket: "general",
+		cacheable: false,
+		outputSchema: missionEvaluationOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Evaluate a learner's Quest Mission / Chapter Checkpoint response against the Reference Answer, Required Concepts, and Approved Scoring Guide.",
+			"INSTRUCTIONS:",
+			"1. Grade strictly on technical accuracy, completeness of Required Concepts, and reasoning clarity (0-100).",
+			"2. List which concepts were correctly explained and which were missing or inaccurate.",
+			"3. Provide one concrete strength, one specific improvement point, and a concise reference explanation.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const misconceptions =
+				input.commonMisconceptions && input.commonMisconceptions.length > 0
+					? `\nCommon Misconceptions to Watch For: ${input.commonMisconceptions.join("; ")}`
+					: "";
+			return [
+				`Mission: ${input.missionTitle} (${input.difficulty})`,
+				`Challenge Prompt: ${input.challengePrompt}`,
+				`Required Concepts: ${input.requiredConcepts.join(", ")}`,
+				`Approved Reference Answer: ${input.referenceAnswer}${misconceptions}`,
+				`Learner Response:\n${maybeRedact(input.learnerResponse, redactPii)}`,
+			].join("\n\n");
+		},
+		sandboxGenerator: (input) => {
+			const { score, matched, missing } = computeKeywordOverlapScore(
+				input.learnerResponse,
+				input.requiredConcepts,
+			);
+			return {
+				score,
+				correctlyExplained:
+					matched.length > 0 ? matched : ["General conceptual intent"],
+				missingOrIncorrect: missing,
+				strength:
+					matched.length > 0
+						? `Accurately addressed: ${matched.slice(0, 3).join(", ")}.`
+						: "Attempted to reason through the problem directly.",
+				improvementPoint:
+					missing.length > 0
+						? `Explicitly cover the missing concepts: ${missing.slice(0, 3).join(", ")}.`
+						: "Add a concrete production example or edge case to reach full mastery.",
+				referenceExplanation: input.referenceAnswer,
+				recommendedAction:
+					score >= 70
+						? "Proceed to the next mission or Chapter Checkpoint."
+						: "Review the concept explanation and complete an equivalent retry variant.",
+			};
+		},
+	},
+
+	peer_interview_guide: {
+		workflow: "peer_interview_guide",
+		promptVersion: "1.0.0",
+		tier: "standard",
+		maxOutputTokens: 1000,
+		maxDynamicInputTokens: 600,
+		quotaBucket: "general",
+		cacheable: true,
+		outputSchema: peerInterviewGuideOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Generate a structured interviewer-only Peer Mock Interview guide strictly grounded in the Role Knowledge Pack.",
+			"INSTRUCTIONS:",
+			"1. Fit total timeAllocationMinutes across coreQuestions within the requested interview duration.",
+			"2. Include expected technical points, probing follow-up questions, and common candidate pitfalls.",
+			"3. Provide a clear scoringChecklist aligned to the Approved Scoring Guide.",
+		].join("\n"),
+		buildDynamicUserContent: (input) => {
+			const focus =
+				input.focusTopics && input.focusTopics.length > 0
+					? `Focus Topics: ${input.focusTopics.join(", ")}`
+					: "Focus Topics: Core track fundamentals";
+			return `Difficulty: ${input.difficulty}\nTarget Duration: ${input.durationMinutes} minutes\n${focus}`;
+		},
+		buildCacheKeyParts: (input) =>
+			JSON.stringify({
+				difficulty: input.difficulty,
+				durationMinutes: input.durationMinutes,
+				focusTopics: [...(input.focusTopics ?? [])].sort(),
+			}),
+		sandboxGenerator: (input, rag) => {
+			const nodes = rag.retrievedSkillNodes.slice(0, 3);
+			const topicNames =
+				input.focusTopics && input.focusTopics.length > 0
+					? input.focusTopics.slice(0, 3)
+					: nodes.length > 0
+						? nodes.map((n) => n.name)
+						: [rag.careerTrackName, "System Trade-offs"];
+
+			const perQuestionMins = Math.max(
+				2,
+				Math.floor(input.durationMinutes / Math.max(2, topicNames.length)),
+			);
+
+			const coreQuestions = topicNames.slice(0, 3).map((topic) => ({
+				question: `Walk through how ${topic} works in a real ${rag.careerTrackName} system and explain one key trade-off.`,
+				targetSkill: topic,
+				expectedPoints: [
+					`Accurate core definition of ${topic}`,
+					"Practical usage scenario and design trade-off",
+					"Awareness of at least one common failure mode",
+				],
+				followUps: [
+					`How would you debug a performance or correctness issue involving ${topic}?`,
+					"What alternative approach would you choose under tighter latency or scale constraints?",
+				],
+				commonPitfalls: [
+					"Reciting memorized definitions without practical reasoning",
+					"Ignoring failure modes or edge cases",
+				],
+				timeAllocationMinutes: perQuestionMins,
+			}));
+
+			while (coreQuestions.length < 2) {
+				coreQuestions.push({
+					question: `Describe a technical challenge you solved relevant to ${rag.careerTrackName} and how you validated correctness.`,
+					targetSkill: rag.careerTrackName,
+					expectedPoints: [
+						"Clear problem statement",
+						"Structured root-cause reasoning",
+						"Verification strategy",
+					],
+					followUps: ["What would you change if you redesigned it today?"],
+					commonPitfalls: ["Vague descriptions without technical specifics"],
+					timeAllocationMinutes: perQuestionMins,
+				});
+			}
+
+			return {
+				openingPrompt: `Welcome to this ${input.durationMinutes}-minute ${input.difficulty} Peer Mock Interview for ${rag.careerTrackName}. Explain your reasoning aloud as we go.`,
+				coreQuestions,
+				scoringChecklist: rag.scoringGuide.criteria.map(
+					(c) => `${c.name}: verify ${c.observableBehaviors[0] ?? "clarity"}`,
+				),
+			};
+		},
+	},
+
+	peer_feedback_quality: {
+		workflow: "peer_feedback_quality",
+		promptVersion: "1.0.0",
+		tier: "fast",
+		maxOutputTokens: 400,
+		maxDynamicInputTokens: 800,
+		quotaBucket: "general",
+		cacheable: false,
+		outputSchema: peerFeedbackQualityOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Assess whether a peer interviewer's written scorecard feedback is specific, technically grounded, and constructive.",
+			"INSTRUCTIONS:",
+			"1. Flag generic one-word comments, abusive/shaming language, or scores that contradict written notes.",
+			"2. Return specificityScore (0-100) and a brief improvementHint.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) =>
+			[
+				`Criteria Scores: ${JSON.stringify(input.criteriaScores)}`,
+				`Written Strengths: ${maybeRedact(input.strengthsText, redactPii)}`,
+				`Written Improvements: ${maybeRedact(input.improvementsText, redactPii)}`,
+			].join("\n"),
+		sandboxGenerator: (input) => {
+			const combinedLen =
+				input.strengthsText.trim().length +
+				input.improvementsText.trim().length;
+			const flags: string[] = [];
+			if (input.strengthsText.trim().length < 15) {
+				flags.push("strengths_too_brief");
+			}
+			if (input.improvementsText.trim().length < 15) {
+				flags.push("improvements_too_brief");
+			}
+			const specificityScore = Math.min(
+				100,
+				Math.max(20, Math.round(combinedLen * 0.9)),
+			);
+			return {
+				isConstructive: flags.length === 0,
+				specificityScore,
+				flags,
+				improvementHint:
+					flags.length === 0
+						? "Feedback is specific and actionable."
+						: "Reference at least one concrete technical concept the candidate explained well and one specific gap to review.",
+			};
+		},
+	},
+
+	ai_coach_reply: {
+		workflow: "ai_coach_reply",
+		promptVersion: "1.0.0",
+		tier: "standard",
+		maxOutputTokens: 700,
+		maxDynamicInputTokens: 1800,
+		quotaBucket: "coach",
+		cacheable: false,
+		outputSchema: aiCoachReplyOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Act as Pathvani's Career Coach for the learner's selected Career Track.",
+			"INSTRUCTIONS:",
+			"1. Answer the learner's technical or study-plan question using ONLY the Role Knowledge Pack and learner progress summary.",
+			"2. Suggest 1-3 concrete next preparation actions (Career Quest missions, targeted review, or Peer Mock practice).",
+			"3. Only reference skill node UUIDs that appear in SCOPED SKILL HIERARCHY.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const sections: string[] = [];
+			if (input.sprintSummary) {
+				sections.push(`Current Sprint Summary:\n${input.sprintSummary}`);
+			}
+			if (input.weakSkillSummaries && input.weakSkillSummaries.length > 0) {
+				sections.push(
+					`Current Weak Skills:\n- ${input.weakSkillSummaries.join("\n- ")}`,
+				);
+			}
+			if (input.recentTurns && input.recentTurns.length > 0) {
+				// Keep only the last 6 turns to prevent quadratic token growth
+				const boundedTurns = input.recentTurns.slice(-6);
+				const transcript = boundedTurns
+					.map(
+						(t) =>
+							`${t.role === "learner" ? "Learner" : "Coach"}: ${maybeRedact(t.content, redactPii)}`,
+					)
+					.join("\n");
+				sections.push(`Recent Conversation:\n${transcript}`);
+			}
+			sections.push(
+				`Latest Learner Message:\n${maybeRedact(input.learnerMessage, redactPii)}`,
+			);
+			return sections.join("\n\n");
+		},
+		sandboxGenerator: (input, rag) => {
+			const refNodes = rag.retrievedSkillNodes.slice(0, 2);
+			return {
+				reply: `Based on your ${rag.careerTrackName} Role Knowledge Pack (v${rag.packVersion}), focus on breaking down "${input.learnerMessage.slice(0, 120)}" into core mechanics, practical examples, and common failure modes before attempting your next timed challenge.`,
+				referencedSkillNodeIds: refNodes.map((n) => n.id),
+				suggestedNextActions: [
+					`Complete a focused Career Quest mission on ${refNodes[0]?.name ?? rag.careerTrackName}.`,
+					"Practice explaining the core trade-off aloud in a 10-minute Peer Mock Interview.",
+				],
+				proposedSprintAdjustment: {
+					recommended: false,
+					summary: "Current weekly sprint cadence looks well-balanced.",
+					focusSkillNodeIds: refNodes.slice(0, 1).map((n) => n.id),
+				},
+			};
+		},
+	},
+
+	cv_analysis: {
+		workflow: "cv_analysis",
+		promptVersion: "1.0.0",
+		tier: "fast",
+		maxOutputTokens: 1100,
+		maxDynamicInputTokens: 3200,
+		quotaBucket: "cv_analysis",
+		cacheable: false,
+		outputSchema: cvAnalysisOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Analyze a candidate's CV against the target Career Track's Role Knowledge Pack (and optional Job Description).",
+			"INSTRUCTIONS:",
+			"1. Extract ONLY skills and experiences explicitly present in the CV. NEVER fabricate roles, degrees, metrics, or skills.",
+			"2. Compare extracted skills against the Role Knowledge Pack must-have skills and identify clear gaps.",
+			"3. Provide concise, ATS-friendly improvement suggestions and set groundingCheckPassed=true only if every claim is strictly grounded in the provided CV.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const compactCv = compactCvText(input.cvText, 9000);
+			const parts = [
+				input.targetRole ? `Target Role: ${input.targetRole}` : null,
+				input.jobDescription
+					? `Target Job Description:\n${truncateToTokenBudget(input.jobDescription, 800).text}`
+					: null,
+				`Candidate CV Text:\n${maybeRedact(compactCv, redactPii)}`,
+			].filter((part): part is string => part !== null);
+			return parts.join("\n\n");
+		},
+		sandboxGenerator: (input, rag) => {
+			const lowerCv = input.cvText.toLowerCase();
+			const matchedSkills: string[] = [];
+			const gaps: string[] = [];
+
+			for (const node of rag.retrievedSkillNodes.filter(
+				(n) => n.nodeType === "skill" || n.isMustHave,
+			)) {
+				const words = node.name
+					.toLowerCase()
+					.split(/[^a-z0-9+#]+/)
+					.filter((w) => w.length >= 3);
+				if (words.some((w) => lowerCv.includes(w))) {
+					matchedSkills.push(node.name);
+				} else {
+					gaps.push(node.name);
+				}
+			}
+
+			return {
+				extractedSkills:
+					matchedSkills.length > 0
+						? matchedSkills.slice(0, 15)
+						: ["General technical foundations"],
+				strengths:
+					matchedSkills.length > 0
+						? [
+								`CV directly evidences ${matchedSkills.slice(0, 3).join(", ")} aligned with ${rag.careerTrackName}.`,
+							]
+						: [
+								"CV structure can be focused around verifiable project impact for this Career Track.",
+							],
+				gapsAgainstTrack:
+					gaps.length > 0
+						? gaps.slice(0, 6)
+						: ["Quantified system outcomes and testing depth"],
+				improvementSuggestions: [
+					"Lead project bullet points with concrete technical actions and measurable outcomes you actually built.",
+					"Group technical skills to mirror the core skill areas of your target Career Track without adding unverified skills.",
+				],
+				atsCompatibilityNotes: [
+					"Use standard section headings (Experience, Projects, Skills, Education) and single-column text layout.",
+				],
+				groundingCheckPassed: true,
+			};
+		},
+	},
+};
+
+/**
+ * Builds LangChain messages in prompt-cache-optimal order:
+ * 1. SystemMessage: Static Base Rules + Static Workflow Instructions + Static Role Knowledge Pack Context (cacheable prefix)
+ * 2. HumanMessage: Dynamic learner payload truncated to the workflow's input token budget
+ */
+export function buildPromptMessages<W extends AiWorkflowName>(
+	definition: PromptDefinition<W>,
+	input: AiWorkflowInputMap[W],
+	ragContext: RetrievedPackContext,
+	options: { redactPii: boolean },
+): {
+	messages: [SystemMessage, HumanMessage];
+	systemText: string;
+	userText: string;
+	inputTruncated: boolean;
+} {
+	const systemText = [
+		PATHVANI_BASE_SYSTEM_RULES,
+		"",
+		definition.staticWorkflowInstructions,
+		"",
+		ragContext.contextText,
+	].join("\n");
+
+	const rawUserContent = definition.buildDynamicUserContent(input, options);
+	const boundedUser = truncateToTokenBudget(
+		rawUserContent,
+		definition.maxDynamicInputTokens,
+	);
+
+	return {
+		messages: [
+			new SystemMessage(systemText),
+			new HumanMessage(boundedUser.text),
+		],
+		systemText,
+		userText: boundedUser.text,
+		inputTruncated: boundedUser.truncated,
+	};
+}
+
+export function listRegisteredPrompts(): Array<{
+	workflow: AiWorkflowName;
+	promptVersion: string;
+	tier: AiModelTier;
+	maxOutputTokens: number;
+	quotaBucket: AiQuotaBucket;
+	cacheable: boolean;
+}> {
+	return (Object.keys(PROMPT_REGISTRY) as AiWorkflowName[]).map((key) => {
+		const def = PROMPT_REGISTRY[key];
+		return {
+			workflow: def.workflow,
+			promptVersion: def.promptVersion,
+			tier: def.tier,
+			maxOutputTokens: def.maxOutputTokens,
+			quotaBucket: def.quotaBucket,
+			cacheable: def.cacheable,
+		};
+	});
+}

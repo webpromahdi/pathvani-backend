@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, and Career Tracks / Skill Nodes / Role Knowledge Packs). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, and AI Gateway). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -43,6 +43,16 @@
 		},
 		{
 			"key": "packId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "batchId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "enrollmentId",
 			"value": "",
 			"type": "string"
 		}
@@ -1407,6 +1417,568 @@
 							]
 						},
 						"description": "Platform Admin only. Edits pack content (only while `draft` or `reviewed`), transitions lifecycle status (`draft -> reviewed -> approved -> archived`), and when `activate: true` on an `approved` pack, atomically sets `career_tracks.activePackId`."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Batches",
+			"item": [
+				{
+					"name": "1. List Batches (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (Array.isArray(json?.data) && json.data[0]?.id) {",
+									"        pm.collectionVariables.set(\"batchId\", json.data[0].id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/batches?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["batches"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "careerTrackId",
+									"value": "{{careerTrackId}}",
+									"disabled": true
+								},
+								{
+									"key": "status",
+									"value": "open",
+									"disabled": true
+								},
+								{
+									"key": "search",
+									"value": "",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists Batches with Career Track summary, enrolled learner counts, remaining capacity, and average Readiness Score."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Create Batch (Admin)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.batch?.id) {",
+									"        pm.collectionVariables.set(\"batchId\", json.data.batch.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"name\": \"Backend Developer — Cohort 2026-Q4\",\n  \"code\": \"BE-2026-B01\",\n  \"capacity\": 60,\n  \"status\": \"open\",\n  \"startDate\": \"2026-12-15\",\n  \"endDate\": \"2027-03-15\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/batches",
+							"host": ["{{baseUrl}}"],
+							"path": ["batches"]
+						},
+						"description": "Platform Admin only. Creates a new Batch for an active Career Track and saves `batchId`."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Get Batch By ID (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/batches/{{batchId}}",
+							"host": ["{{baseUrl}}"],
+							"path": ["batches", "{{batchId}}"]
+						},
+						"description": "Platform Admin only. Returns Batch details, Career Track summary, readiness monitoring metrics, and enrolled learners."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Update Batch (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"capacity\": 75,\n  \"status\": \"open\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/batches/{{batchId}}",
+							"host": ["{{baseUrl}}"],
+							"path": ["batches", "{{batchId}}"]
+						},
+						"description": "Platform Admin only. Updates Batch name, code, capacity, status, or dates with capacity/status consistency checks."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Enrollments",
+			"item": [
+				{
+					"name": "1. Create Enrollment (Learner)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    if (json?.data?.enrollment?.id) {",
+									"        pm.collectionVariables.set(\"enrollmentId\", json.data.enrollment.id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"intakeProfile\": {\n    \"targetRole\": \"Junior Backend Engineer\",\n    \"weeklyStudyDays\": 5,\n    \"preferredPace\": \"standard\",\n    \"selfReportedSkills\": [\"Node.js\", \"PostgreSQL\", \"REST APIs\"],\n    \"goals\": \"Prepare for backend engineering technical interviews within 3 months.\"\n  }\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/enrollments",
+							"host": ["{{baseUrl}}"],
+							"path": ["enrollments"]
+						},
+						"description": "Learner only. Enrolls the authenticated learner into an active Career Track (must have an active approved Role Knowledge Pack) on the `free` access tier and saves `enrollmentId`."
+					},
+					"response": []
+				},
+				{
+					"name": "2. List My Enrollments (Learner)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const json = pm.response.json();",
+									"    if (Array.isArray(json?.data) && json.data[0]?.id) {",
+									"        pm.collectionVariables.set(\"enrollmentId\", json.data[0].id);",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/me?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["enrollments", "me"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "status",
+									"value": "active",
+									"disabled": true
+								},
+								{
+									"key": "accessTier",
+									"value": "free",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Learner only. Returns only the authenticated learner's own enrollments with Career Track, Batch summary, and computed `accessState`."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Get Enrollment By ID (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}",
+							"host": ["{{baseUrl}}"],
+							"path": ["enrollments", "{{enrollmentId}}"]
+						},
+						"description": "Learner (own enrollment only) or Platform Admin. Enforces strict user-level ownership isolation via `requireEnrollment`."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Update Intake Profile (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"weeklyStudyDays\": 6,\n  \"preferredPace\": \"intensive\",\n  \"selfReportedSkills\": [\"Node.js\", \"TypeScript\", \"PostgreSQL\", \"Redis\"]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/intake-profile",
+							"host": ["{{baseUrl}}"],
+							"path": ["enrollments", "{{enrollmentId}}", "intake-profile"]
+						},
+						"description": "Learner only (own enrollment). Updates intake profile fields (merges with existing fields; pass `null` for `targetRole` or `goals` to clear them)."
+					},
+					"response": []
+				},
+				{
+					"name": "5. List All Enrollments (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/enrollments?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["enrollments"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "userId",
+									"value": "{{userId}}",
+									"disabled": true
+								},
+								{
+									"key": "careerTrackId",
+									"value": "{{careerTrackId}}",
+									"disabled": true
+								},
+								{
+									"key": "batchId",
+									"value": "{{batchId}}",
+									"disabled": true
+								},
+								{
+									"key": "status",
+									"value": "active",
+									"disabled": true
+								},
+								{
+									"key": "accessTier",
+									"value": "paid_pass",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists enrollments across the platform with learner, Career Track, Batch, and access state summaries."
+					},
+					"response": []
+				},
+				{
+					"name": "6. Assign / Auto-Place Enrollment Batch (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"autoPlace\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/batch",
+							"host": ["{{baseUrl}}"],
+							"path": ["enrollments", "{{enrollmentId}}", "batch"]
+						},
+						"description": "Platform Admin only. Places an active `paid_pass` enrollment into a Batch. Pass `{ \"autoPlace\": true }` to use automatic open-Batch placement (creating a fallback Batch if needed) or `{ \"batchId\": \"{{batchId}}\" }` for manual assignment/reassignment."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "AI Gateway",
+			"item": [
+				{
+					"name": "1. Get My AI Usage Quota (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/ai-gateway/usage",
+							"host": ["{{baseUrl}}"],
+							"path": ["ai-gateway", "usage"],
+							"query": [
+								{
+									"key": "careerTrackId",
+									"value": "{{careerTrackId}}",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Learner only. Returns the learner's current and remaining hourly, daily, AI Coach, and CV Analysis AI quotas resolved from active `ai_limits` configuration."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Get AI Gateway & Storage Status (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/ai-gateway/status",
+							"host": ["{{baseUrl}}"],
+							"path": ["ai-gateway", "status"]
+						},
+						"description": "Platform Admin only. Returns active LangChain provider, tier model mapping (`fast`, `standard`, `reasoning`), LangSmith redaction status, temporary CV storage health, and registered prompt versions."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Preview Role Knowledge Pack RAG Context (Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"queryText\": \"PostgreSQL indexing and API authentication\",\n  \"maxSkillNodes\": 12,\n  \"maxContextTokens\": 1200\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/ai-gateway/rag-preview",
+							"host": ["{{baseUrl}}"],
+							"path": ["ai-gateway", "rag-preview"]
+						},
+						"description": "Platform Admin only. Tests DB-only scoped Role Knowledge Pack retrieval for an active Career Track and inspects the token-budgeted context block sent to the LLM."
 					},
 					"response": []
 				}
