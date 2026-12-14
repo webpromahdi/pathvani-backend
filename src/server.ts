@@ -1,12 +1,23 @@
 import type { Server } from "node:http";
 import app from "./app.js";
 import { getEnvConfig } from "./config/index.js";
-import { closeDb } from "./db/index.js";
-import { closeRedis } from "./lib/redis.js";
+import { closeDb, getPool } from "./db/index.js";
+import { verifyEmailConnection } from "./lib/email.js";
+import { closeRedis, getRedisClient } from "./lib/redis.js";
 import { seedDefaultRoles } from "./utils/seed.js";
 
 async function main(): Promise<void> {
 	const config = getEnvConfig();
+
+	await getPool().query("SELECT 1");
+	console.log("Database connected successfully.");
+
+	const redis = await getRedisClient();
+	await redis.ping();
+	console.log("Redis connected successfully.");
+
+	await verifyEmailConnection();
+	console.log("Nodemailer connected successfully.");
 
 	await seedDefaultRoles();
 

@@ -32,6 +32,10 @@ function getTransporter(): Transporter {
 	return transporterInstance;
 }
 
+export async function verifyEmailConnection(): Promise<void> {
+	await getTransporter().verify();
+}
+
 export async function sendTemplatedEmail({
 	to,
 	subject,
