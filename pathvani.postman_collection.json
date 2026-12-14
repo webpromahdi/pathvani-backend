@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, and Diagnose). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, Diagnose, and Payments & 3-Month Pass via SSLCommerz + Sandbox). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -53,6 +53,21 @@
 		},
 		{
 			"key": "enrollmentId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "paymentId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "providerRef",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "sandboxVerificationToken",
 			"value": "",
 			"type": "string"
 		}
@@ -2368,6 +2383,482 @@
 							]
 						},
 						"description": "Learner (own enrollment) or Platform Admin. Returns the completed diagnostic Skill-Gap Report, initial Skill Map baseline (marked as initial estimate), Readiness baseline, and recommended preparation journey."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Payments & 3-Month Pass (SSLCommerz + Sandbox)",
+			"item": [
+				{
+					"name": "1. Get Active 3-Month Pass Plan & Pre-Purchase Terms (Public)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/payments/plans",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "plans"],
+							"query": [
+								{
+									"key": "careerTrackId",
+									"value": "{{careerTrackId}}",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Public / optional-auth endpoint. Returns active versioned `subscription_plans` pricing (integer poisha & BDT), durationDays, supported providers (`bkash`, `nagad`, `card`, `manual_sandbox`), active gateway mode (`sslcommerz` or `sandbox`), and mandatory pre-purchase service & refund policy disclosures (Doc §5.1)."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Initiate 3-Month Pass Checkout — SSLCommerz (bKash / Nagad / Card)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200 || pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    const paymentId = json && json.data && json.data.payment && json.data.payment.id;",
+									"    const providerRef = json && json.data && json.data.checkout && json.data.checkout.providerRef;",
+									"    const sandboxToken = json && json.data && json.data.checkout && json.data.checkout.sandboxVerificationToken;",
+									"    if (paymentId) pm.collectionVariables.set('paymentId', paymentId);",
+									"    if (providerRef) pm.collectionVariables.set('providerRef', providerRef);",
+									"    if (sandboxToken) pm.collectionVariables.set('sandboxVerificationToken', sandboxToken);",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"enrollmentId\": \"{{enrollmentId}}\",\n  \"provider\": \"bkash\",\n  \"acknowledgedTerms\": true,\n  \"idempotencyKey\": \"pass-checkout-demo-0001\",\n  \"customerPhone\": \"01712345678\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/checkout",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "checkout"]
+						},
+						"description": "Learner only (own enrollment). Initiates a one-time 3-Month Pass checkout using versioned `subscription_plans` pricing (no auto-renewal). Uses SSLCommerz v4 when `SSL_COMMERZ_STORE_ID` and `SSL_COMMERZ_STORE_PASSWORD` are configured, otherwise falls back to the sandbox adapter. Auto-saves `paymentId`, `providerRef`, and `sandboxVerificationToken`."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Initiate 3-Month Pass Checkout — Manual Sandbox (Learner)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200 || pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    const paymentId = json && json.data && json.data.payment && json.data.payment.id;",
+									"    const providerRef = json && json.data && json.data.checkout && json.data.checkout.providerRef;",
+									"    const sandboxToken = json && json.data && json.data.checkout && json.data.checkout.sandboxVerificationToken;",
+									"    if (paymentId) pm.collectionVariables.set('paymentId', paymentId);",
+									"    if (providerRef) pm.collectionVariables.set('providerRef', providerRef);",
+									"    if (sandboxToken) pm.collectionVariables.set('sandboxVerificationToken', sandboxToken);",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"enrollmentId\": \"{{enrollmentId}}\",\n  \"provider\": \"manual_sandbox\",\n  \"acknowledgedTerms\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/checkout",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "checkout"]
+						},
+						"description": "Learner only (own enrollment). Always routes through the deterministic local Sandbox adapter (`manual_sandbox`) for offline/demo testing. Auto-saves `paymentId`, `providerRef`, and `sandboxVerificationToken`."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Verify & Settle Payment (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"providerRef\": \"{{providerRef}}\",\n  \"sandboxToken\": \"{{sandboxVerificationToken}}\",\n  \"outcome\": \"completed\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/{{paymentId}}/verify",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "{{paymentId}}", "verify"]
+						},
+						"description": "Learner (own payment) or Platform Admin. For SSLCommerz payments, reconciles server-to-server against SSLCommerz Order Validation / Transaction Query API (`valId` optional). For sandbox payments, verifies `sandboxToken` and settles atomically: activates 3-Month Pass (`accessTier = paid_pass`), auto-places learner in an open Batch (or auto-creates one), and re-evaluates eligibility gates. Idempotent on replay."
+					},
+					"response": []
+				},
+				{
+					"name": "5. Get Enrollment Subscription Status & Score Preservation (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/payments/enrollments/{{enrollmentId}}/subscription",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"payments",
+								"enrollments",
+								"{{enrollmentId}}",
+								"subscription"
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Returns 3-Month Pass state, Batch placement, professional Mock Interview usage/allowance, Doc §7.17 score-preservation state, and live refund eligibility."
+					},
+					"response": []
+				},
+				{
+					"name": "6. List My Payment History (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/payments/me?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "me"],
+							"query": [
+								{ "key": "page", "value": "1" },
+								{ "key": "limit", "value": "20" },
+								{
+									"key": "enrollmentId",
+									"value": "{{enrollmentId}}",
+									"disabled": true
+								},
+								{ "key": "status", "value": "completed", "disabled": true },
+								{
+									"key": "paymentType",
+									"value": "pass_purchase",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Learner only. Paginated payment history strictly scoped to the authenticated learner."
+					},
+					"response": []
+				},
+				{
+					"name": "7. Get Payment Details by ID (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/payments/{{paymentId}}",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "{{paymentId}}"]
+						},
+						"description": "Learner (own payment) or Platform Admin. Returns sanitized payment record plus live refund eligibility."
+					},
+					"response": []
+				},
+				{
+					"name": "8. Request Pass Refund (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"reason\": \"Requesting refund within the standard refund window before completing 3 professional Mock Interviews.\",\n  \"serviceFailureClaim\": false\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/{{paymentId}}/refund-request",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "{{paymentId}}", "refund-request"]
+						},
+						"description": "Learner only (own completed `pass_purchase`). Enforces Doc §5.1 cutoff (`completedProInterviews < refundCutoffCompletedProInterviews`, unless `serviceFailureClaim: true` for Admin review)."
+					},
+					"response": []
+				},
+				{
+					"name": "9. List All Payments (Platform Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/payments?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments"],
+							"query": [
+								{ "key": "page", "value": "1" },
+								{ "key": "limit", "value": "20" },
+								{ "key": "status", "value": "completed", "disabled": true },
+								{ "key": "provider", "value": "bkash", "disabled": true },
+								{ "key": "search", "value": "PVN-", "disabled": true }
+							]
+						},
+						"description": "Platform Admin only. Paginated directory of all platform payments with filtering and search."
+					},
+					"response": []
+				},
+				{
+					"name": "10. Process Refund — Approve / Reject (Platform Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"decision\": \"approve\",\n  \"resolutionNote\": \"Approved refund under standard pre-cutoff policy.\",\n  \"overrideCutoffForServiceFailure\": false,\n  \"revokePassAccess\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/{{paymentId}}/refund",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "{{paymentId}}", "refund"]
+						},
+						"description": "Platform Admin only. Approves or rejects a refund. On approval, invokes SSLCommerz Refund API (or sandbox refund), records a `pass_refund` entry, marks the original payment `refunded`, optionally expires active pass with Doc §7.17 score preservation, and writes an audit log."
+					},
+					"response": []
+				},
+				{
+					"name": "11. Extend Enrollment Subscription (Platform Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"extensionDays\": 14,\n  \"reasonCategory\": \"service_failure\",\n  \"reason\": \"Mentor slot unavailable during week 7; granting 14-day subscription extension per Doc §5.1.\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/enrollments/{{enrollmentId}}/extend",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"payments",
+								"enrollments",
+								"{{enrollmentId}}",
+								"extend"
+							]
+						},
+						"description": "Platform Admin only. Extends a paid-pass enrollment's `passExpiresAt` (reactivating if expired), ensures Batch placement, recalculates eligibility gates, optionally resolves a linked `reviewRequestId`, and writes an append-only `pass_extension` audit log."
+					},
+					"response": []
+				},
+				{
+					"name": "12. Sync Enrollment Pass Expiry (Platform Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/payments/enrollments/{{enrollmentId}}/sync-expiry",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"payments",
+								"enrollments",
+								"{{enrollmentId}}",
+								"sync-expiry"
+							]
+						},
+						"description": "Platform Admin only. Transitions an elapsed paid-pass enrollment to `expired` while preserving score history, achievements, valid Readiness Passports, and Verified Jobs eligibility (Doc §7.17)."
+					},
+					"response": []
+				},
+				{
+					"name": "13. SSLCommerz IPN Webhook Receiver (Gateway S2S)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/x-www-form-urlencoded"
+							}
+						],
+						"body": {
+							"mode": "urlencoded",
+							"urlencoded": [
+								{ "key": "tran_id", "value": "{{providerRef}}", "type": "text" },
+								{ "key": "val_id", "value": "SSL_VAL_ID_FROM_GATEWAY", "type": "text" },
+								{ "key": "status", "value": "VALID", "type": "text" }
+							]
+						},
+						"url": {
+							"raw": "{{baseUrl}}/payments/sslcommerz/ipn",
+							"host": ["{{baseUrl}}"],
+							"path": ["payments", "sslcommerz", "ipn"]
+						},
+						"description": "SSLCommerz server-to-server IPN webhook endpoint. Always cross-verifies `val_id`, `tran_id`, `currency`, and exact integer poisha amount with SSLCommerz Order Validation API before idempotently activating the 3-Month Pass and placing the learner in an open Batch."
 					},
 					"response": []
 				}

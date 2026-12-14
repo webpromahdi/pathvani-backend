@@ -25,6 +25,7 @@ const envSchema = z.object({
 		.default("development"),
 	PORT: z.coerce.number().int().positive().default(5000),
 	DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+	APP_URL: optionalNonEmptyString,
 	FRONTEND_URL: z.url().default("http://localhost:3000"),
 
 	// JWT configuration
@@ -89,6 +90,21 @@ const envSchema = z.object({
 	LANGSMITH_PROJECT: z.string().trim().min(1).default("pathvani-backend"),
 	LANGSMITH_ENDPOINT: optionalNonEmptyString,
 	LANGSMITH_REDACT_PII: booleanFlag(true),
+
+	// Payments — SSLCommerz v4 + Sandbox adapter (compatible with LifeDispatch SSLCommerz env keys)
+	PAYMENT_PROVIDER_MODE: z
+		.enum(["auto", "sslcommerz", "sandbox"])
+		.default("auto"),
+	SSL_COMMERZ_STORE_ID: optionalNonEmptyString,
+	SSL_COMMERZ_STORE_PASSWORD: optionalNonEmptyString,
+	SSL_COMMERZ_IS_LIVE: booleanFlag(false),
+	SSL_COMMERZ_RESTRICT_CHANNEL: booleanFlag(false),
+	SSL_COMMERZ_TIMEOUT_MS: z.coerce
+		.number()
+		.int()
+		.min(1000)
+		.max(60000)
+		.default(20000),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
