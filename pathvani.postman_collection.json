@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, and Scoring Engine & Score Ledger). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, and Diagnose). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -2150,6 +2150,224 @@
 							]
 						},
 						"description": "Platform Admin only. Rebuilds and persists derived Readiness Score caches, Eligibility Gates, Skill Map, and permanent Achievements on the enrollment from the append-only Score Ledger, optionally recording daily `freshness_decay` ledger entries and saving today's `daily_score_snapshot`, and logs an `admin_action` audit entry."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Diagnose (Free Assessment)",
+			"item": [
+				{
+					"name": "1. Get Diagnostic Status (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/status",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"status"
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Returns Diagnose onboarding & attempt status (`not_started`, `in_progress`, `completed`), whether the 1 free diagnostic attempt was used, CV attachment status, and report availability."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Upload / Replace Temporary CV (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "cv",
+									"type": "file",
+									"src": "",
+									"description": "Upload a PDF, DOCX, or TXT CV file (max 5 MB). Stored with a mandatory expiresAt timestamp for automatic cleanup."
+								}
+							]
+						},
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/cv",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"cv"
+							]
+						},
+						"description": "Learner only (own enrollment). Uploads a temporary CV (PDF, DOCX, or TXT; audio/video rejected), attaches it to `enrollments.cvAsset` with a mandatory expiry timestamp, and removes any previously replaced CV."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Start or Resume Diagnostic Assessment (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/start",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"start"
+							]
+						},
+						"description": "Learner only (own enrollment). Starts the enrollment's 1 free Diagnostic Assessment (201) or resumes an existing `in_progress` attempt (200) with sanitized challenges (reference answers omitted). Returns 409 `DIAGNOSTIC_ALREADY_COMPLETED` once submitted."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Save Diagnostic Draft Answers (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"currentStage\": \"challenge\",\n  \"responses\": {\n    \"diag:nodejs-and-typescript\": \"Node.js uses an event loop and libuv for non-blocking I/O, so synchronous CPU loops block all concurrent requests.\"\n  }\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/draft",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"draft"
+							]
+						},
+						"description": "Learner only (own enrollment). Saves partial answers to an `in_progress` diagnostic attempt."
+					},
+					"response": []
+				},
+				{
+					"name": "5. Submit Diagnostic Assessment & Generate Skill-Gap Report (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"responses\": {\n    \"diag:nodejs-and-typescript\": \"Node.js uses a single-threaded event loop with libuv for non-blocking I/O; heavy synchronous CPU loops block the main thread and starve other requests.\",\n    \"diag:rest-apis-and-express\": \"B) 401 Unauthorized for missing/invalid JWT, 403 Forbidden for ownership/RBAC violation, 422 Unprocessable Entity for schema validation failure.\",\n    \"diag:postgresql-and-sql\": \"Composite B-Tree indexes accelerate leftmost-prefix lookups and ordering when equality columns precede sort columns, while ACID transactions keep multi-step updates atomic.\",\n    \"diag:auth-and-security\": \"Trusting body userId/role enables IDOR and privilege escalation; string concatenation enables SQL injection. Derive user/role from verified JWT and use parameterized queries.\",\n    \"diag:caching-and-system-design\": \"Cache-aside checks Redis before PostgreSQL and invalidates on writes with TTL bounds; idempotent jobs ensure retries do not duplicate side effects.\",\n    \"diag:git-and-testing\": \"Versioned migrations keep schemas reproducible across environments, and E2E tests should verify 401/403/409/422 paths, DB state, and zero data leaks.\"\n  },\n  \"cvText\": \"Final-year CS student with Node.js, Express, TypeScript, and PostgreSQL project experience.\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/submit",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"submit"
+							]
+						},
+						"description": "Learner only (own enrollment). Submits diagnostic answers, invokes the AI Gateway `diagnostic_skill_gap` workflow grounded in the active Role Knowledge Pack, appends per-skill `diagnostic` entries to `score_ledger`, seeds the initial `skillMap` & Mastery via Stage 5, and returns the Skill-Gap Report."
+					},
+					"response": []
+				},
+				{
+					"name": "6. Get Completed Diagnostic Skill-Gap Report (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/report",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"report"
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Returns the completed diagnostic Skill-Gap Report, initial Skill Map baseline (marked as initial estimate), Readiness baseline, and recommended preparation journey."
 					},
 					"response": []
 				}

@@ -1,0 +1,115 @@
+import type { Request, Response } from "express";
+import { AppError } from "../../utils/app-error.js";
+import { sendResponse } from "../../utils/send-response.js";
+import { diagnoseService } from "./diagnose.service.js";
+import type {
+	SaveDiagnosticDraftBody,
+	SubmitDiagnosticBody,
+} from "./diagnose.validation.js";
+
+async function getStatus(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const status = await diagnoseService.getDiagnosticStatus(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic status fetched successfully.",
+		data: status,
+	});
+}
+
+async function uploadCv(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const result = await diagnoseService.uploadDiagnosticCv(
+		req.enrollment,
+		req.file,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: result.replacedPreviousCv
+			? "CV replaced and attached to enrollment successfully."
+			: "CV uploaded and attached to enrollment successfully.",
+		data: result,
+	});
+}
+
+async function startOrResume(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const result = await diagnoseService.startOrResumeDiagnostic(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: result.resumed ? 200 : 201,
+		message: result.resumed
+			? "In-progress diagnostic assessment resumed."
+			: "Diagnostic assessment started successfully.",
+		data: result,
+	});
+}
+
+async function saveDraft(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const result = await diagnoseService.saveDiagnosticDraft(
+		req.enrollment,
+		req.body as SaveDiagnosticDraftBody,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic draft saved successfully.",
+		data: result,
+	});
+}
+
+async function submit(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const report = await diagnoseService.submitDiagnosticAssessment(
+		req.enrollment,
+		req.body as SubmitDiagnosticBody,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message:
+			"Diagnostic assessment evaluated and initial Skill Map seeded successfully.",
+		data: report,
+	});
+}
+
+async function getReport(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const report = await diagnoseService.getDiagnosticReport(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic Skill-Gap Report fetched successfully.",
+		data: report,
+	});
+}
+
+export const diagnoseController = {
+	getStatus,
+	uploadCv,
+	startOrResume,
+	saveDraft,
+	submit,
+	getReport,
+};
