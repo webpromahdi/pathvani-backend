@@ -1,6 +1,6 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { getEnvConfig } from "../lib/config.js";
+import { getEnvConfig } from "../config/index.js";
 import * as schema from "./schema/index.js";
 
 export type Database = NodePgDatabase<typeof schema>;

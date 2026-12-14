@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getEnvConfig } from "../../lib/config.js";
+import { getEnvConfig } from "../../config/index.js";
 import { getRedisClient } from "../../lib/redis.js";
 import { AppError } from "../../utils/app-error.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";

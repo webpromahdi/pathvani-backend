@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import jwt, { type JwtPayload } from "jsonwebtoken";
+import { getEnvConfig } from "../config/index.js";
 import type { User } from "../db/schema/auth.js";
-import { getEnvConfig } from "../lib/config.js";
 
 export type UserRole = User["role"];
 

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getEnvConfig } from "../../../lib/config.js";
+import { getEnvConfig } from "../../../config/index.js";
 import { AppError } from "../../../utils/app-error.js";
 import type {
 	GatewayProofMetadata,

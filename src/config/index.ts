@@ -1,7 +1,8 @@
+import path from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config();
+dotenv.config({ path: path.join(process.cwd(), ".env") });
 
 const optionalNonEmptyString = z
 	.string()
@@ -53,10 +54,19 @@ const envSchema = z.object({
 	GOOGLE_CLIENT_SECRET: optionalNonEmptyString,
 	GOOGLE_CLIENT_CALLBACK_URL: optionalNonEmptyString,
 
-	// Optional initial Platform Admin bootstrap values for foundation seed
+	// Optional default role seed credentials (used by src/utils/seed.ts on startup and foundation.seed.ts)
 	SEED_ADMIN_EMAIL: optionalNonEmptyString,
 	SEED_ADMIN_PASSWORD: optionalNonEmptyString,
 	SEED_ADMIN_NAME: optionalNonEmptyString,
+	SEED_LEARNER_EMAIL: optionalNonEmptyString,
+	SEED_LEARNER_PASSWORD: optionalNonEmptyString,
+	SEED_LEARNER_NAME: optionalNonEmptyString,
+	SEED_MENTOR_EMAIL: optionalNonEmptyString,
+	SEED_MENTOR_PASSWORD: optionalNonEmptyString,
+	SEED_MENTOR_NAME: optionalNonEmptyString,
+	SEED_RECRUITER_EMAIL: optionalNonEmptyString,
+	SEED_RECRUITER_PASSWORD: optionalNonEmptyString,
+	SEED_RECRUITER_NAME: optionalNonEmptyString,
 
 	// Temporary CV File Storage (Stage 4: Cloudinary REST or local sandbox stub)
 	STORAGE_PROVIDER: z.enum(["sandbox", "cloudinary"]).default("sandbox"),

@@ -1,5 +1,5 @@
 import type { CookieOptions, Response } from "express";
-import { getEnvConfig } from "../lib/config.js";
+import { getEnvConfig } from "../config/index.js";
 import { parseDurationToMs } from "./jwt.js";
 
 export function getAuthCookieOptions(maxAgeMs?: number): CookieOptions {

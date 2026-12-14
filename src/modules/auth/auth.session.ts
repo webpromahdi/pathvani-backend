@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getEnvConfig } from "../../lib/config.js";
+import { getEnvConfig } from "../../config/index.js";
 import { getRedisClient } from "../../lib/redis.js";
 import { AppError } from "../../utils/app-error.js";
 import { hashToken, parseDurationToMs } from "../../utils/jwt.js";

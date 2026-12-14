@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, Diagnose, and Payments & 3-Month Pass via SSLCommerz + Sandbox). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, Diagnose, Payments & 3-Month Pass via SSLCommerz + Sandbox, and Sprint — Weekly Preparation Plan & Pauses). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -68,6 +68,16 @@
 		},
 		{
 			"key": "sandboxVerificationToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "sprintTaskId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "pauseReviewRequestId",
 			"value": "",
 			"type": "string"
 		}
@@ -2859,6 +2869,536 @@
 							"path": ["payments", "sslcommerz", "ipn"]
 						},
 						"description": "SSLCommerz server-to-server IPN webhook endpoint. Always cross-verifies `val_id`, `tran_id`, `currency`, and exact integer poisha amount with SSLCommerz Order Validation API before idempotently activating the 3-Month Pass and placing the learner in an open Batch."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Sprint (Weekly Preparation Plan & Pauses)",
+			"item": [
+				{
+					"name": "1. Generate Personalized Weekly Sprint (Active 3-Month Pass)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200 || pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    const days = json && json.data && json.data.days;",
+									"    if (Array.isArray(days)) {",
+									"        for (const day of days) {",
+									"            if (Array.isArray(day.plannedTasks) && day.plannedTasks.length > 0 && day.plannedTasks[0].id) {",
+									"                pm.collectionVariables.set('sprintTaskId', day.plannedTasks[0].id);",
+									"                break;",
+									"            }",
+									"        }",
+									"    }",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"regenerate\": false\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/generate",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"generate"
+							]
+						},
+						"description": "Learner with active 3-Month Pass only. Generates personalized weekly `sprint_days` in Asia/Dhaka calendar dates using Diagnostic Skill-Gap Report, Skill Map weaknesses, `intake_profile` (`weeklyStudyDays`, `preferredPace`), approved `quest_missions`, and recent interview feedback. Optional fields: `weekStartDate` (YYYY-MM-DD), `weekNumber` (1..104), `preferredStudyDays` (1=Mon..7=Sun), `regenerate` (boolean)."
+					},
+					"response": []
+				},
+				{
+					"name": "2. Get Current Weekly Sprint (Asia/Dhaka)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/current",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"current"
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Returns the current Monday–Sunday Asia/Dhaka Sprint week, Streak summary, task completion metrics, and pause quota usage. History remains readable after 3-Month Pass expiry (Doc §7.17)."
+					},
+					"response": []
+				},
+				{
+					"name": "3. Get Specific Sprint Week by Week Number",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/weeks/1",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"weeks",
+								"1"
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Returns the 7-day Monday–Sunday Asia/Dhaka Sprint for the specified 1-based Sprint week number."
+					},
+					"response": []
+				},
+				{
+					"name": "4. Get Sprint Days by Date Range or Week Start",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/days?startDate=2026-12-14&endDate=2026-12-27",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"days"
+							],
+							"query": [
+								{
+									"key": "startDate",
+									"value": "2026-12-14"
+								},
+								{
+									"key": "endDate",
+									"value": "2026-12-27"
+								},
+								{
+									"key": "weekStartDate",
+									"value": "2026-12-14",
+									"disabled": true
+								},
+								{
+									"key": "weekNumber",
+									"value": "1",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Query Sprint days using either a date range (`startDate` & `endDate`, max 90-day span), `weekStartDate`, or `weekNumber`."
+					},
+					"response": []
+				},
+				{
+					"name": "5. Adjust Preparation Pace & Weekly Schedule",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"weeklyStudyDays\": 4,\n  \"preferredPace\": \"standard\",\n  \"preferredStudyDays\": [1, 2, 4, 6],\n  \"goals\": \"Complete core Chapter Checkpoints and strengthen weak diagnostic concepts\",\n  \"applyToCurrentWeek\": true,\n  \"applyToNextWeek\": false\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/schedule",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"schedule"
+							]
+						},
+						"description": "Learner with active 3-Month Pass only. Adjusts `intake_profile` (`weeklyStudyDays`, `preferredPace`, `goals`) and optionally re-balances unstarted upcoming Sprint days without bypassing mandatory Chapter Checkpoints or assessment rules."
+					},
+					"response": []
+				},
+				{
+					"name": "6. Record Today's Preparation Activity (Active Day + Streak + Ledger)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"focusedMinutesDelta\": 15,\n  \"completedTaskId\": \"{{sprintTaskId}}\",\n  \"summary\": \"Completed focused Career Quest preparation session\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/activity",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"activity"
+							]
+						},
+						"description": "Learner with active 3-Month Pass only. Logs focused preparation minutes and/or completes a planned task on today's Asia/Dhaka Sprint day. Triggers `recordPreparationActivity` for Doc §7.6 active-day qualification (`focusedMinutes >= activeDayMinMinutes` or Daily Quest + practice task), Streak updates (`currentStreak`, `longestStreak`), append-only `active_day` Score Ledger recording, and Readiness Score recalculation."
+					},
+					"response": []
+				},
+				{
+					"name": "7. Get Pause Limits & Usage Summary",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/pauses/summary",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"pauses",
+								"summary"
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Returns active versioned `pause_limits` config, weekly self-declared rest day usage, pass-wide exam & holiday pause usage, approved/pending extended pause counts, and upcoming pauses."
+					},
+					"response": []
+				},
+				{
+					"name": "8. Declare Self-Managed Rest Day / Exam Pause / Holiday Pause",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"dayType\": \"exam_pause\",\n  \"startDate\": \"2026-12-21\",\n  \"endDate\": \"2026-12-23\",\n  \"note\": \"University final examinations\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/pauses",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"pauses"
+							]
+						},
+						"description": "Learner with active 3-Month Pass only. Self-declares `rest`, `exam_pause`, or `holiday_pause` enforcing versioned `pause_limits` (`maxSelfDeclaredRestDaysPerWeek`, `maxSelfDeclaredExamPauseDaysPerPass`, `maxSelfDeclaredHolidayPauseDaysPerPass`, `requireAdminApprovalAboveDays`). Never extends 3-Month Pass expiry."
+					},
+					"response": []
+				},
+				{
+					"name": "9. Cancel Self-Declared Rest Day or Pause",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/pauses/2026-12-23",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"pauses",
+								"2026-12-23"
+							]
+						},
+						"description": "Learner with active 3-Month Pass only. Reverts a self-declared `rest`, `exam_pause`, or `holiday_pause` (>= today Asia/Dhaka) back to a planned day."
+					},
+					"response": []
+				},
+				{
+					"name": "10. Submit Extended / Exceptional Pause Request",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 200 || pm.response.code === 201) {",
+									"    const json = pm.response.json();",
+									"    const reviewRequestId = json && json.data && json.data.reviewRequest && json.data.reviewRequest.id;",
+									"    if (reviewRequestId) pm.collectionVariables.set('pauseReviewRequestId', reviewRequestId);",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"startDate\": \"2027-01-04\",\n  \"endDate\": \"2027-01-13\",\n  \"pauseCategory\": \"medical\",\n  \"reason\": \"Scheduled surgical procedure and 10-day recovery period advised by physician.\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/extended-pauses",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"extended-pauses"
+							]
+						},
+						"description": "Learner with active 3-Month Pass only. Creates a `review_requests` entry (`requestType = extended_pause`) and marks target `sprint_days` as `pending_approval`. Once Platform Admin approves, days suspend Skill Freshness decay and are excluded from Consistency without extending 3-Month Pass expiry."
+					},
+					"response": []
+				},
+				{
+					"name": "11. List Enrollment Extended Pause Requests",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/extended-pauses?page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"enrollments",
+								"{{enrollmentId}}",
+								"extended-pauses"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "status",
+									"value": "open",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Learner (own enrollment) or Platform Admin. Paginated list of extended pause requests submitted for this enrollment."
+					},
+					"response": []
+				},
+				{
+					"name": "12. List Extended Pause Review Queue (Platform Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/sprints/admin/extended-pauses?status=open&page=1&limit=20",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"admin",
+								"extended-pauses"
+							],
+							"query": [
+								{
+									"key": "status",
+									"value": "open"
+								},
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "enrollmentId",
+									"value": "{{enrollmentId}}",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Platform Admin only. Lists `extended_pause` review requests across all enrollments, enriched with learner and enrollment details."
+					},
+					"response": []
+				},
+				{
+					"name": "13. Approve / Reject Extended Pause Request (Platform Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"decision\": \"approved\",\n  \"resolutionNote\": \"Approved 10-day medical extended pause. Freshness decay suspended and days excluded from Consistency; pass expiry remains unchanged.\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/sprints/admin/extended-pauses/{{pauseReviewRequestId}}/review",
+							"host": ["{{baseUrl}}"],
+							"path": [
+								"sprints",
+								"admin",
+								"extended-pauses",
+								"{{pauseReviewRequestId}}",
+								"review"
+							]
+						},
+						"description": "Platform Admin only. Approves or rejects an `extended_pause` review request (audit-logged). On approval, suspends Skill Freshness decay and excludes approved days from Consistency calculations, recalculates scores & Streak, and never extends the 3-Month Pass expiry date."
 					},
 					"response": []
 				}

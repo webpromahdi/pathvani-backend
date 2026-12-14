@@ -13,6 +13,7 @@ import {
 	type StrategyOptionsWithoutRequest,
 } from "passport-jwt";
 import { Strategy as LocalStrategy } from "passport-local";
+import { getEnvConfig } from "../config/index.js";
 import { getDb } from "../db/index.js";
 import { type User, users } from "../db/schema/auth.js";
 import { AppError } from "../utils/app-error.js";
@@ -21,7 +22,6 @@ import {
 	needsPasswordRehash,
 	verifyPassword,
 } from "../utils/password.js";
-import { getEnvConfig } from "./config.js";
 
 declare global {
 	namespace Express {

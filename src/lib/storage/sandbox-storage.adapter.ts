@@ -1,8 +1,8 @@
+import { getEnvConfig } from "../../config/index.js";
 import {
 	type CvAssetJson,
 	cvAssetJsonSchema,
 } from "../../db/schema/enrollment.js";
-import { getEnvConfig } from "../config.js";
 import type {
 	FileStorageAdapter,
 	PreparedCvUpload,

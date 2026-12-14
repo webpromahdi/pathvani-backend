@@ -3,6 +3,7 @@ import cors from "cors";
 import express, { type Express, type Request, type Response } from "express";
 import helmet from "helmet";
 import passport from "passport";
+import { getEnvConfig } from "./config/index.js";
 import { configurePassport } from "./lib/passport.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
@@ -16,6 +17,7 @@ import { diagnoseRoutes } from "./modules/diagnose/diagnose.routes.js";
 import { enrollmentRoutes } from "./modules/enrollment/enrollment.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { scoringRoutes } from "./modules/scoring/scoring.routes.js";
+import { sprintRoutes } from "./modules/sprint/sprint.routes.js";
 import { userRoutes } from "./modules/user/user.routes.js";
 
 configurePassport();
@@ -34,10 +36,12 @@ const allowedOrigins = [
 	"http://127.0.0.1:5173",
 ];
 
-const configuredFrontendUrl = process.env.FRONTEND_URL?.trim().replace(
-	/\/$/,
-	"",
-);
+let configuredFrontendUrl: string | undefined;
+try {
+	configuredFrontendUrl = getEnvConfig().FRONTEND_URL.trim().replace(/\/$/, "");
+} catch {
+	configuredFrontendUrl = process.env.FRONTEND_URL?.trim().replace(/\/$/, "");
+}
 if (configuredFrontendUrl && !allowedOrigins.includes(configuredFrontendUrl)) {
 	allowedOrigins.push(configuredFrontendUrl);
 }
@@ -89,6 +93,7 @@ app.use("/api/v1/ai-gateway", aiGatewayRoutes);
 app.use("/api/v1/scoring", scoringRoutes);
 app.use("/api/v1/diagnose", diagnoseRoutes);
 app.use("/api/v1/payments", paymentRoutes);
+app.use("/api/v1/sprints", sprintRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

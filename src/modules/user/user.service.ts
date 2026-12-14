@@ -11,6 +11,7 @@ import {
 	or,
 	type SQL,
 } from "drizzle-orm";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import {
 	type MentorProfileJson,
@@ -20,7 +21,6 @@ import {
 } from "../../db/schema/auth.js";
 import { careerTracks } from "../../db/schema/career-track.js";
 import { recruiterCompanies } from "../../db/schema/recruitment.js";
-import { getEnvConfig } from "../../lib/config.js";
 import { sendTemplatedEmail } from "../../lib/email.js";
 import { AppError } from "../../utils/app-error.js";
 import { hashToken } from "../../utils/jwt.js";
