@@ -1,6 +1,7 @@
 export * from "./auth.js";
 export * from "./batch.js";
 export * from "./career-track.js";
+export * from "./diagnose.js";
 export * from "./enrollment.js";
 export * from "./governance.js";
 export * from "./interview.js";

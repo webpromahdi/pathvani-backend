@@ -450,15 +450,15 @@ None directly in Phase 01; `diagnostic_reports` establishes the persistence cont
 
 #### Detailed Implementation Checklist
 - [x] Core schema tables (`users`, `career_tracks`, `role_knowledge_packs`, `skill_nodes`, `enrollments`, `quest_missions`, `mission_attempts`, `score_ledger`, `configurations`, `audit_logs`) exist in `src/db/schema/`.
-- [ ] Extend `careerTracks` and `skillNodes` in `src/db/schema/career-track.ts` with `icon`, `level`, `metadata`, `assessmentAreaKey`, and `career_tracks_active_name_idx`.
-- [ ] Extend `userProfileJsonSchema` in `src/db/schema/auth.ts` additively (`city`, `educationLevel`, `institution`, `fieldOfStudy`, `currentStatus`).
-- [ ] Extend `enrollments` and JSONB schemas in `src/db/schema/enrollment.ts` (`intakeDraft`, `onboardingState`, enriched `intakeProfileJsonSchema` and `cvAssetJsonSchema`).
-- [ ] Extend `missionAttempts` and `questMissionContentJsonSchema` in `src/db/schema/quest-mission.ts` (`flaggedQuestionIds`, `currentQuestionIndex`, `lastSavedAt`, `version`, rich challenge/test metadata).
-- [ ] Create `src/db/schema/diagnose.ts` with `diagnosticReports`, enums, unique indexes, and Zod schemas; export in `src/db/schema/index.ts`.
-- [ ] Wire `diagnosticReportsRelations` and inverse relations in `src/db/relations.ts`.
-- [ ] Generate migration via `npm run db:generate` and validate with `npm run db:check`.
-- [ ] Update `src/db/seeds/career-tracks.seed.ts` to populate additive track/skill metadata and icons idempotently.
-- [ ] Verify existing Stage 7 (`payment`) and Stage 8 (`sprint`) services still type-check cleanly.
+- [x] Extend `careerTracks` and `skillNodes` in `src/db/schema/career-track.ts` with `icon`, `level`, `metadata`, `assessmentAreaKey`, and `career_tracks_active_name_idx`.
+- [x] Extend `userProfileJsonSchema` in `src/db/schema/auth.ts` additively (`city`, `educationLevel`, `institution`, `fieldOfStudy`, `currentStatus`).
+- [x] Extend `enrollments` and JSONB schemas in `src/db/schema/enrollment.ts` (`intakeDraft`, `onboardingState`, enriched `intakeProfileJsonSchema` and `cvAssetJsonSchema`).
+- [x] Extend `missionAttempts` and `questMissionContentJsonSchema` in `src/db/schema/quest-mission.ts` (`flaggedQuestionIds`, `currentQuestionIndex`, `lastSavedAt`, `version`, rich challenge/test metadata).
+- [x] Create `src/db/schema/diagnose.ts` with `diagnosticReports`, enums, unique indexes, and Zod schemas; export in `src/db/schema/index.ts`.
+- [x] Wire `diagnosticReportsRelations` and inverse relations in `src/db/relations.ts`.
+- [x] Generate migration via `npm run db:generate` and validate with `npm run db:check`.
+- [x] Update `src/db/seeds/career-tracks.seed.ts` to populate additive track/skill metadata and icons idempotently.
+- [x] Verify existing Stage 7 (`payment`) and Stage 8 (`sprint`) services still type-check cleanly.
 
 #### Testing Requirements
 - Run `npm run db:check` to validate Drizzle snapshot consistency.
@@ -2496,7 +2496,7 @@ Status below reflects **verified source-code inspection** of `pathvani-backend` 
 
 | Phase | Title | Verified Status | Audit Summary |
 |---|---|---|---|
-| **Phase 01** | Database and Domain Foundation | **Partial — Update Required** | 21 core tables exist; additive columns (`career_tracks`, `skill_nodes`, `enrollments`, `mission_attempts`), `diagnostic_reports` table, migration, and track/skill metadata seeds pending. |
+| **Phase 01** | Database and Domain Foundation | **Completed** | Additive columns/indexes on `career_tracks`, `skill_nodes`, `enrollments`, and `mission_attempts`; `diagnostic_reports` table, enums, unique indexes, Zod contracts, and relations created; migration `0002_melted_slayback.sql` generated, checked, and applied; `career-tracks.seed.ts` updated and verified idempotent. |
 | **Phase 02** | Career Track Discovery and Selection | **Partial — Update Required** | List, UUID detail, enrollment CRUD exist; `?q=`, `requireQuery`, category/slug search, slug lookup, `icon`/`assessmentAreas`, and `PATCH .../career-track` switching pending. |
 | **Phase 03** | Learner Profile Completion | **Partial — Update Required** | Legacy `PATCH .../intake-profile` exists; Step 02 fields, `PATCH .../intake-profile/draft`, `PUT .../intake-profile`, `profileCompletedAt`, and `users.profile` sync pending. |
 | **Phase 04** | CV Upload and Management | **Partial — Update Required** | `POST .../cv`, Multer, magic bytes, expiry, Cloudinary/Sandbox adapters exist; `fileSize`/`mimeType`, authenticated Cloudinary + signed URLs, `GET/DELETE .../cv`, PDF/DOCX extractor, and `cvUploadedAt` pending. |

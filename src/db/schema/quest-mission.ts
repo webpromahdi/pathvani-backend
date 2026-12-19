@@ -18,6 +18,7 @@ import { timestamps } from "../columns.js";
 import { users } from "./auth.js";
 import { batches } from "./batch.js";
 import {
+	careerTrackAssessmentAreaJsonSchema,
 	careerTracks,
 	roleKnowledgePacks,
 	skillNodes,
@@ -65,7 +66,35 @@ export const questChallengeJsonSchema = z.object({
 		"practical",
 		"mcq",
 	]),
+	skillNodeId: z.uuid().optional(),
+	areaId: z.string().max(80).optional(),
+	topic: z.string().max(160).optional(),
+	format: z
+		.enum([
+			"multiple_choice",
+			"short_explanation",
+			"conceptual_comparison",
+			"technical_reasoning",
+			"code_analysis",
+			"role_scenario",
+		])
+		.optional(),
 	prompt: z.string(),
+	scenario: z.string().optional(),
+	code: z
+		.object({
+			language: z.string(),
+			content: z.string(),
+		})
+		.optional(),
+	responseSpec: z
+		.object({
+			type: z.enum(["text", "single_choice"]),
+			placeholder: z.string().optional(),
+			minWords: z.number().int().positive().optional(),
+			maxLength: z.number().int().positive().optional(),
+		})
+		.optional(),
 	options: z.array(z.string()).optional(),
 	referenceAnswer: z.string(),
 	requiredConcepts: z.array(z.string()),
@@ -76,6 +105,8 @@ export const questChallengeJsonSchema = z.object({
 	followUpQuestions: z.array(z.string()).default([]),
 	maxPoints: z.number().positive(),
 });
+
+export type QuestChallengeJson = z.infer<typeof questChallengeJsonSchema>;
 
 export const questMissionContentJsonSchema = z.object({
 	missionBrief: z.string(),
@@ -93,6 +124,11 @@ export const questMissionContentJsonSchema = z.object({
 		})
 		.optional(),
 	challenges: z.array(questChallengeJsonSchema).min(1),
+	estimatedMinutes: z.number().int().positive().optional(),
+	timeLimitMinutes: z.number().int().positive().nullable().optional(),
+	instructions: z.array(z.string()).optional(),
+	questionFormats: z.array(z.string()).optional(),
+	assessmentAreas: z.array(careerTrackAssessmentAreaJsonSchema).optional(),
 	scoringGuideRef: z.string().optional(),
 	technicalVersion: z.string().optional(),
 });
@@ -201,6 +237,15 @@ export const missionAttempts = pgTable(
 			.$type<Record<string, unknown>>()
 			.default(sql`'{}'::jsonb`)
 			.notNull(),
+		flaggedQuestionIds: jsonb("flagged_question_ids")
+			.$type<string[]>()
+			.default(sql`'[]'::jsonb`)
+			.notNull(),
+		currentQuestionIndex: integer("current_question_index")
+			.default(0)
+			.notNull(),
+		lastSavedAt: timestamp("last_saved_at", { withTimezone: true }),
+		version: integer("version").default(1).notNull(),
 		usedHint: boolean("used_hint").default(false).notNull(),
 		usedWorkedExample: boolean("used_worked_example").default(false).notNull(),
 		usedReview: boolean("used_review").default(false).notNull(),

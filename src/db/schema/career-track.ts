@@ -81,6 +81,31 @@ export const skillWeightsJsonSchema = z.record(
 
 export type SkillWeightsJson = z.infer<typeof skillWeightsJsonSchema>;
 
+export const careerTrackAssessmentAreaJsonSchema = z.object({
+	id: z.string().min(1).max(80),
+	title: z.string().min(1).max(160),
+	description: z.string().min(1).max(500),
+	icon: z.string().min(1).max(40).default("code"),
+	skillNodeId: z.uuid().optional(),
+});
+
+export type CareerTrackAssessmentAreaJson = z.infer<
+	typeof careerTrackAssessmentAreaJsonSchema
+>;
+
+export const careerTrackMetadataJsonSchema = z.object({
+	shortDescription: z.string().max(300).optional(),
+	overview: z.string().max(2000).optional(),
+	responsibilities: z.array(z.string().max(300)).optional(),
+	technicalSkills: z.array(z.string().max(120)).optional(),
+	assessmentHeadline: z.string().max(200).optional(),
+	assessmentAreas: z.array(careerTrackAssessmentAreaJsonSchema).optional(),
+});
+
+export type CareerTrackMetadataJson = z.infer<
+	typeof careerTrackMetadataJsonSchema
+>;
+
 export const careerTracks = pgTable(
 	"career_tracks",
 	{
@@ -89,6 +114,12 @@ export const careerTracks = pgTable(
 		name: varchar("name", { length: 160 }).notNull(),
 		category: varchar("category", { length: 120 }).notNull(),
 		description: text("description").notNull(),
+		icon: varchar("icon", { length: 40 }).default("code").notNull(),
+		level: varchar("level", { length: 64 }).default("Entry level").notNull(),
+		metadata: jsonb("metadata")
+			.$type<CareerTrackMetadataJson>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
 		activePackId: uuid("active_pack_id").references(
 			(): AnyPgColumn => roleKnowledgePacks.id,
 			{ onDelete: "set null" },
@@ -106,6 +137,7 @@ export const careerTracks = pgTable(
 			table.category,
 			table.isActive,
 		),
+		index("career_tracks_active_name_idx").on(table.isActive, table.name),
 	],
 );
 
@@ -164,6 +196,8 @@ export const skillNodes = pgTable(
 		slug: varchar("slug", { length: 120 }).notNull(),
 		name: varchar("name", { length: 160 }).notNull(),
 		description: text("description"),
+		icon: varchar("icon", { length: 40 }),
+		assessmentAreaKey: varchar("assessment_area_key", { length: 80 }),
 		sortOrder: integer("sort_order").default(0).notNull(),
 		isMustHave: boolean("is_must_have").default(false).notNull(),
 		// Chapter = Topic: required Chapter Checkpoints are attached to topic nodes.
