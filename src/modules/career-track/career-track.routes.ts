@@ -3,6 +3,7 @@ import { optionalAuth, requireAuth } from "../../middleware/require-auth.js";
 import { validateRequest } from "../../middleware/validate-request.js";
 import { careerTrackController } from "./career-track.controller.js";
 import {
+	careerTrackIdOrSlugParamsSchema,
 	careerTrackIdParamsSchema,
 	careerTrackTrackIdParamsSchema,
 	createCareerTrackSchema,
@@ -29,7 +30,7 @@ router.get(
 router.get(
 	"/:id",
 	optionalAuth(),
-	validateRequest({ params: careerTrackIdParamsSchema }),
+	validateRequest({ params: careerTrackIdOrSlugParamsSchema }),
 	careerTrackController.getCareerTrackById,
 );
 

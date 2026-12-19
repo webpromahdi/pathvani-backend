@@ -4,6 +4,17 @@ import {
 	enrollmentStatusEnum,
 } from "../../db/schema/enrollment.js";
 
+const careerTrackSlugField = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.min(2, "Career track slug must be at least 2 characters long")
+	.max(120, "Career track slug must be at most 120 characters long")
+	.regex(
+		/^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+		"Career track slug must be lowercase kebab-case (letters, numbers, and hyphens only)",
+	);
+
 const selfReportedSkillsField = z
 	.array(
 		z
@@ -42,12 +53,46 @@ export const intakeProfileInputSchema = z
 	})
 	.strict();
 
+function refineCareerTrackSelector(
+	data: { careerTrackId?: string; careerTrackSlug?: string },
+	ctx: z.RefinementCtx,
+): void {
+	const hasId = data.careerTrackId !== undefined;
+	const hasSlug = data.careerTrackSlug !== undefined;
+
+	if (hasId && hasSlug) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["careerTrackId"],
+			message: "Provide either careerTrackId or careerTrackSlug, not both",
+		});
+	}
+
+	if (!hasId && !hasSlug) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["careerTrackId"],
+			message: "Provide either careerTrackId or careerTrackSlug",
+		});
+	}
+}
+
 export const createEnrollmentSchema = z
 	.object({
-		careerTrackId: z.uuid("Invalid career track ID"),
+		careerTrackId: z.uuid("Invalid career track ID").optional(),
+		careerTrackSlug: careerTrackSlugField.optional(),
 		intakeProfile: intakeProfileInputSchema.optional(),
 	})
-	.strict();
+	.strict()
+	.superRefine(refineCareerTrackSelector);
+
+export const switchEnrollmentCareerTrackSchema = z
+	.object({
+		careerTrackId: z.uuid("Invalid career track ID").optional(),
+		careerTrackSlug: careerTrackSlugField.optional(),
+	})
+	.strict()
+	.superRefine(refineCareerTrackSelector);
 
 export const updateIntakeProfileSchema = z
 	.object({
@@ -133,6 +178,9 @@ export const assignEnrollmentBatchSchema = z
 export type EnrollmentIdParams = z.infer<typeof enrollmentIdParamsSchema>;
 export type IntakeProfileInput = z.infer<typeof intakeProfileInputSchema>;
 export type CreateEnrollmentInput = z.infer<typeof createEnrollmentSchema>;
+export type SwitchEnrollmentCareerTrackInput = z.infer<
+	typeof switchEnrollmentCareerTrackSchema
+>;
 export type UpdateIntakeProfileInput = z.infer<
 	typeof updateIntakeProfileSchema
 >;

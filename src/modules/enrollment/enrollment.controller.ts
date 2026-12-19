@@ -8,6 +8,7 @@ import type {
 	EnrollmentIdParams,
 	ListEnrollmentsAdminQuery,
 	ListMyEnrollmentsQuery,
+	SwitchEnrollmentCareerTrackInput,
 	UpdateIntakeProfileInput,
 } from "./enrollment.validation.js";
 
@@ -80,6 +81,23 @@ async function getEnrollmentById(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function switchCareerTrack(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const enrollment = await enrollmentService.switchEnrollmentCareerTrack(
+		req.enrollment,
+		req.body as SwitchEnrollmentCareerTrackInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Career Track updated successfully.",
+		data: { enrollment },
+	});
+}
+
 async function updateIntakeProfile(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
@@ -120,6 +138,7 @@ async function assignBatch(req: Request, res: Response): Promise<void> {
 
 export const enrollmentController = {
 	createEnrollment,
+	switchCareerTrack,
 	listMyEnrollments,
 	listEnrollmentsAdmin,
 	getEnrollmentById,

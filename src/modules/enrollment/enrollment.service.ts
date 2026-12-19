@@ -11,18 +11,22 @@ import {
 	enrollments,
 	type IntakeProfileJson,
 	intakeProfileJsonSchema,
+	type OnboardingStateJson,
+	onboardingStateJsonSchema,
 } from "../../db/schema/enrollment.js";
+import { missionAttempts } from "../../db/schema/quest-mission.js";
 import {
 	hasActivePaidPass,
 	isPassExpired,
 } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
+import { recordAuditLog } from "../audit-log/audit-log.service.js";
 import {
 	assignEnrollmentToBatch,
 	placeEnrollmentInOpenBatch,
 } from "../batch/batch.service.js";
-import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
+import { getActiveTrackWithPackByIdOrSlug } from "../career-track/career-track.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../configuration/configuration.validation.js";
 import type {
@@ -30,14 +34,18 @@ import type {
 	CreateEnrollmentInput,
 	ListEnrollmentsAdminQuery,
 	ListMyEnrollmentsQuery,
+	SwitchEnrollmentCareerTrackInput,
 	UpdateIntakeProfileInput,
 } from "./enrollment.validation.js";
 
 export interface EnrollmentCareerTrackSummary {
 	id: CareerTrack["id"];
 	name: CareerTrack["name"];
+	title: CareerTrack["name"];
 	slug: CareerTrack["slug"];
 	category: CareerTrack["category"];
+	icon: CareerTrack["icon"];
+	level: CareerTrack["level"];
 	isActive: CareerTrack["isActive"];
 }
 
@@ -127,6 +135,18 @@ function deduplicateSkills(skills: string[]): string[] {
 	return result;
 }
 
+function normalizeOnboardingState(enrollment: Enrollment): OnboardingStateJson {
+	const parsed = onboardingStateJsonSchema.parse(
+		enrollment.onboardingState ?? {},
+	);
+	return {
+		careerTrackSelectedAt:
+			parsed.careerTrackSelectedAt ?? enrollment.createdAt.toISOString(),
+		profileCompletedAt: parsed.profileCompletedAt,
+		cvUploadedAt: parsed.cvUploadedAt ?? enrollment.cvAsset?.uploadedAt ?? null,
+	};
+}
+
 export function buildEnrollmentAccessState(
 	enrollment: Enrollment,
 	now: Date = new Date(),
@@ -183,6 +203,8 @@ async function enrichEnrollments(
 				name: careerTracks.name,
 				slug: careerTracks.slug,
 				category: careerTracks.category,
+				icon: careerTracks.icon,
+				level: careerTracks.level,
 				isActive: careerTracks.isActive,
 			})
 			.from(careerTracks)
@@ -214,7 +236,13 @@ async function enrichEnrollments(
 	]);
 
 	const trackById = new Map<string, EnrollmentCareerTrackSummary>(
-		trackRows.map((track) => [track.id, track]),
+		trackRows.map((track) => [
+			track.id,
+			{
+				...track,
+				title: track.name,
+			},
+		]),
 	);
 	const batchById = new Map<string, EnrollmentBatchSummary>(
 		batchRows.map((batch) => [batch.id, batch]),
@@ -227,6 +255,8 @@ async function enrichEnrollments(
 	return rows.map((row) => {
 		const enriched: EnrichedEnrollment = {
 			...row,
+			intakeDraft: row.intakeDraft ?? null,
+			onboardingState: normalizeOnboardingState(row),
 			careerTrack: trackById.get(row.careerTrackId) ?? null,
 			batch: row.batchId ? (batchById.get(row.batchId) ?? null) : null,
 			accessState: buildEnrollmentAccessState(row, now),
@@ -247,7 +277,10 @@ export async function createEnrollment(
 	userId: string,
 	input: CreateEnrollmentInput,
 ): Promise<EnrichedEnrollment> {
-	const { careerTrack } = await getActiveTrackWithPack(input.careerTrackId);
+	const { careerTrack } = await getActiveTrackWithPackByIdOrSlug({
+		careerTrackId: input.careerTrackId,
+		careerTrackSlug: input.careerTrackSlug,
+	});
 	const initialCredits = await resolveInitialPracticeCredits(careerTrack.id);
 
 	const normalizedIntakeProfile: IntakeProfileJson =
@@ -257,6 +290,13 @@ export async function createEnrollment(
 				input.intakeProfile?.selfReportedSkills ?? [],
 			),
 		});
+
+	const nowIso = new Date().toISOString();
+	const initialOnboardingState: OnboardingStateJson = {
+		careerTrackSelectedAt: nowIso,
+		profileCompletedAt: null,
+		cvUploadedAt: null,
+	};
 
 	const db = getDb();
 
@@ -269,6 +309,7 @@ export async function createEnrollment(
 				accessTier: "free",
 				status: "active",
 				intakeProfile: normalizedIntakeProfile,
+				onboardingState: initialOnboardingState,
 				practiceCredits: initialCredits,
 			})
 			.returning();
@@ -284,16 +325,170 @@ export async function createEnrollment(
 
 		return {
 			...created,
+			intakeDraft: created.intakeDraft ?? null,
+			onboardingState: normalizeOnboardingState(created),
 			careerTrack: {
 				id: careerTrack.id,
 				name: careerTrack.name,
+				title: careerTrack.name,
 				slug: careerTrack.slug,
 				category: careerTrack.category,
+				icon: careerTrack.icon,
+				level: careerTrack.level,
 				isActive: careerTrack.isActive,
 			},
 			batch: null,
 			accessState: buildEnrollmentAccessState(created),
 		};
+	} catch (error) {
+		const unique = getUniqueConstraintError(error);
+		if (
+			unique.isUnique &&
+			unique.constraint === "enrollments_user_track_unique"
+		) {
+			throw new AppError(
+				409,
+				"ENROLLMENT_ALREADY_EXISTS",
+				"You are already enrolled in this Career Track.",
+			);
+		}
+		throw error;
+	}
+}
+
+export async function switchEnrollmentCareerTrack(
+	enrollment: Enrollment,
+	input: SwitchEnrollmentCareerTrackInput,
+): Promise<EnrichedEnrollment> {
+	const { careerTrack: targetTrack } = await getActiveTrackWithPackByIdOrSlug({
+		careerTrackId: input.careerTrackId,
+		careerTrackSlug: input.careerTrackSlug,
+	});
+
+	const db = getDb();
+
+	try {
+		const updatedRow = await db.transaction(async (tx) => {
+			const lockedRows = await tx
+				.select()
+				.from(enrollments)
+				.where(eq(enrollments.id, enrollment.id))
+				.for("update")
+				.limit(1);
+
+			const current = lockedRows[0];
+			if (!current) {
+				throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+			}
+
+			if (current.accessTier === "paid_pass") {
+				throw new AppError(
+					409,
+					"CAREER_TRACK_LOCKED",
+					"Career Track cannot be changed after activating a paid pass.",
+				);
+			}
+
+			const existingAttempts = await tx
+				.select({ id: missionAttempts.id })
+				.from(missionAttempts)
+				.where(eq(missionAttempts.enrollmentId, current.id))
+				.limit(1);
+
+			if (existingAttempts[0]) {
+				throw new AppError(
+					409,
+					"CAREER_TRACK_LOCKED",
+					"Career Track is locked once the Skill Test has started.",
+				);
+			}
+
+			if (current.careerTrackId === targetTrack.id) {
+				return current;
+			}
+
+			const conflicting = await tx
+				.select({ id: enrollments.id })
+				.from(enrollments)
+				.where(
+					and(
+						eq(enrollments.userId, current.userId),
+						eq(enrollments.careerTrackId, targetTrack.id),
+					),
+				)
+				.limit(1);
+
+			if (conflicting[0]) {
+				throw new AppError(
+					409,
+					"ENROLLMENT_ALREADY_EXISTS",
+					"You are already enrolled in this Career Track.",
+				);
+			}
+
+			const previousTrackRows = await tx
+				.select({ name: careerTracks.name })
+				.from(careerTracks)
+				.where(eq(careerTracks.id, current.careerTrackId))
+				.limit(1);
+
+			const previousTrackName = previousTrackRows[0]?.name;
+			const currentProfile = intakeProfileJsonSchema.parse(
+				current.intakeProfile ?? {},
+			);
+			const nextIntakeProfile: IntakeProfileJson =
+				previousTrackName &&
+				currentProfile.targetRole &&
+				currentProfile.targetRole.trim().toLowerCase() ===
+					previousTrackName.trim().toLowerCase()
+					? { ...currentProfile, targetRole: targetTrack.name }
+					: currentProfile;
+
+			const currentOnboarding = normalizeOnboardingState(current);
+			const nextOnboardingState: OnboardingStateJson = {
+				...currentOnboarding,
+				careerTrackSelectedAt: new Date().toISOString(),
+			};
+
+			const updatedRows = await tx
+				.update(enrollments)
+				.set({
+					careerTrackId: targetTrack.id,
+					intakeProfile: nextIntakeProfile,
+					onboardingState: nextOnboardingState,
+				})
+				.where(eq(enrollments.id, current.id))
+				.returning();
+
+			const updated = updatedRows[0];
+			if (!updated) {
+				throw new AppError(
+					500,
+					"ENROLLMENT_UPDATE_FAILED",
+					"Failed to switch Career Track.",
+				);
+			}
+
+			await recordAuditLog(
+				{
+					category: "security",
+					actorUserId: current.userId,
+					targetType: "enrollment",
+					targetId: current.id,
+					action: "enrollment.career_track_switched",
+					metadata: {
+						previousCareerTrackId: current.careerTrackId,
+						nextCareerTrackId: targetTrack.id,
+						nextCareerTrackSlug: targetTrack.slug,
+					},
+				},
+				tx,
+			);
+
+			return updated;
+		});
+
+		return getEnrollmentDetail(updatedRow, false);
 	} catch (error) {
 		const unique = getUniqueConstraintError(error);
 		if (
@@ -524,6 +719,7 @@ export async function assignBatchToEnrollment(
 export const enrollmentService = {
 	buildEnrollmentAccessState,
 	createEnrollment,
+	switchEnrollmentCareerTrack,
 	listMyEnrollments,
 	listEnrollmentsAdmin,
 	getEnrollmentDetail,

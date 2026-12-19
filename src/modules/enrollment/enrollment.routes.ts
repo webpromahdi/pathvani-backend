@@ -9,6 +9,7 @@ import {
 	enrollmentIdParamsSchema,
 	listEnrollmentsAdminQuerySchema,
 	listMyEnrollmentsQuerySchema,
+	switchEnrollmentCareerTrackSchema,
 	updateIntakeProfileSchema,
 } from "./enrollment.validation.js";
 
@@ -41,6 +42,17 @@ router.get(
 	validateRequest({ params: enrollmentIdParamsSchema }),
 	requireEnrollment({ paramName: "id", allowAdmin: true }),
 	enrollmentController.getEnrollmentById,
+);
+
+router.patch(
+	"/:id/career-track",
+	requireAuth("learner"),
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: switchEnrollmentCareerTrackSchema,
+	}),
+	requireEnrollment({ paramName: "id" }),
+	enrollmentController.switchCareerTrack,
 );
 
 router.patch(

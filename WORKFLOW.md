@@ -620,13 +620,13 @@ None.
 
 #### Detailed Implementation Checklist
 - [x] Basic `GET /api/v1/career-tracks`, `GET /api/v1/career-tracks/:id` (UUID), `POST /api/v1/enrollments`, `GET /api/v1/enrollments/me`, `GET /api/v1/enrollments/:id` exist.
-- [ ] Update `listCareerTracksQuerySchema` and `listCareerTracks` to support `q` alias, `requireQuery`, `selectableOnly`, and `category`/`slug` search matching.
-- [ ] Enrich `CareerTrackListItem` with `icon`, `title`, `level`, `shortDescription`, `assessmentHeadline`.
-- [ ] Update `GET /api/v1/career-tracks/:id` param schema and `getCareerTrackById` to accept UUID or slug and return `assessmentHeadline` and `assessmentAreas[]`.
-- [ ] Update `createEnrollmentSchema` and `createEnrollment` to accept `careerTrackId` or `careerTrackSlug` and initialize `onboardingState.careerTrackSelectedAt`.
-- [ ] Implement `PATCH /api/v1/enrollments/:id/career-track` with diagnostic-start lock enforcement (`409 CAREER_TRACK_LOCKED`).
-- [ ] Update `enrichEnrollments` to include `careerTrack.icon`, `onboardingState`, and `intakeDraft`.
-- [ ] Update Admin `createCareerTrackSchema` / `updateCareerTrackSchema` / `createSkillNodeSchema` / `updateSkillNodeSchema` additively for `icon`, `level`, `metadata`, `assessmentAreaKey`.
+- [x] Update `listCareerTracksQuerySchema` and `listCareerTracks` to support `q` alias, `requireQuery`, `selectableOnly`, and `category`/`slug` search matching.
+- [x] Enrich `CareerTrackListItem` with `icon`, `title`, `level`, `shortDescription`, `assessmentHeadline`.
+- [x] Update `GET /api/v1/career-tracks/:id` param schema and `getCareerTrackById` to accept UUID or slug and return `assessmentHeadline` and `assessmentAreas[]`.
+- [x] Update `createEnrollmentSchema` and `createEnrollment` to accept `careerTrackId` or `careerTrackSlug` and initialize `onboardingState.careerTrackSelectedAt`.
+- [x] Implement `PATCH /api/v1/enrollments/:id/career-track` with diagnostic-start lock enforcement (`409 CAREER_TRACK_LOCKED`).
+- [x] Update `enrichEnrollments` to include `careerTrack.icon`, `onboardingState`, and `intakeDraft`.
+- [x] Update Admin `createCareerTrackSchema` / `updateCareerTrackSchema` / `createSkillNodeSchema` / `updateSkillNodeSchema` additively for `icon`, `level`, `metadata`, `assessmentAreaKey`.
 
 #### Testing Requirements
 - Search with `requireQuery=true` and empty query returns `200` with `data: []` and `meta.total: 0`.
@@ -2497,7 +2497,7 @@ Status below reflects **verified source-code inspection** of `pathvani-backend` 
 | Phase | Title | Verified Status | Audit Summary |
 |---|---|---|---|
 | **Phase 01** | Database and Domain Foundation | **Completed** | Additive columns/indexes on `career_tracks`, `skill_nodes`, `enrollments`, and `mission_attempts`; `diagnostic_reports` table, enums, unique indexes, Zod contracts, and relations created; migration `0002_melted_slayback.sql` generated, checked, and applied; `career-tracks.seed.ts` updated and verified idempotent. |
-| **Phase 02** | Career Track Discovery and Selection | **Partial — Update Required** | List, UUID detail, enrollment CRUD exist; `?q=`, `requireQuery`, category/slug search, slug lookup, `icon`/`assessmentAreas`, and `PATCH .../career-track` switching pending. |
+| **Phase 02** | Career Track Discovery and Selection | **Completed** | Added `?q=`, `requireQuery`, `selectableOnly`, category/slug search, additive list/detail fields (`title`, `icon`, `level`, `shortDescription`, `assessmentHeadline`, `assessmentAreas[]`), UUID-or-slug detail lookup, admin metadata fields, slug-based enrollment creation with `onboardingState`, and `PATCH /api/v1/enrollments/:id/career-track` pre-diagnostic switching with `409 CAREER_TRACK_LOCKED` enforcement. |
 | **Phase 03** | Learner Profile Completion | **Partial — Update Required** | Legacy `PATCH .../intake-profile` exists; Step 02 fields, `PATCH .../intake-profile/draft`, `PUT .../intake-profile`, `profileCompletedAt`, and `users.profile` sync pending. |
 | **Phase 04** | CV Upload and Management | **Partial — Update Required** | `POST .../cv`, Multer, magic bytes, expiry, Cloudinary/Sandbox adapters exist; `fileSize`/`mimeType`, authenticated Cloudinary + signed URLs, `GET/DELETE .../cv`, PDF/DOCX extractor, and `cvUploadedAt` pending. |
 | **Phase 05** | My Career Track Overview | **Not Started (Partial Status Endpoint)** | Minimal `GET .../status` exists; `GET /api/v1/learner/journey`, `GET /api/v1/enrollments/:id/career-track-overview`, learner-level free entitlement resolver, and stage derivation pending. |
