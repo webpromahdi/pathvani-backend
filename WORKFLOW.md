@@ -790,11 +790,11 @@ None directly; saved `intakeProfile` and synced `users.profile` are fed (PII-red
 
 #### Detailed Implementation Checklist
 - [x] `PATCH /api/v1/enrollments/:id/intake-profile` exists for legacy Sprint intake fields.
-- [ ] Add `saveIntakeDraftSchema` and `completeIntakeProfileSchema` in `src/modules/enrollment/enrollment.validation.ts`.
-- [ ] Add `PATCH /api/v1/enrollments/:id/intake-profile/draft` route, controller, and `saveIntakeDraft` service method.
-- [ ] Add `PUT /api/v1/enrollments/:id/intake-profile` route, controller, and transactional `completeIntakeProfile` service method setting `onboardingState.profileCompletedAt`, clearing `intakeDraft`, and syncing `users.profile`.
-- [ ] Update `PATCH /api/v1/enrollments/:id/intake-profile` to accept all Step 02 + Sprint fields additively and keep `selfReportedSkills` synced with `technicalSkills`.
-- [ ] Update `diagnose.service.ts` helper (`isProfileCompleted`) to derive completion authoritatively from `onboardingState.profileCompletedAt`.
+- [x] Add `saveIntakeDraftSchema` and `completeIntakeProfileSchema` in `src/modules/enrollment/enrollment.validation.ts`.
+- [x] Add `PATCH /api/v1/enrollments/:id/intake-profile/draft` route, controller, and `saveIntakeDraft` service method.
+- [x] Add `PUT /api/v1/enrollments/:id/intake-profile` route, controller, and transactional `completeIntakeProfile` service method setting `onboardingState.profileCompletedAt`, clearing `intakeDraft`, and syncing `users.profile`.
+- [x] Update `PATCH /api/v1/enrollments/:id/intake-profile` to accept all Step 02 + Sprint fields additively and keep `selfReportedSkills` synced with `technicalSkills`.
+- [x] Update `diagnose.service.ts` helper (`isProfileCompleted`) to derive completion authoritatively from `onboardingState.profileCompletedAt`.
 
 #### Testing Requirements
 - `PATCH .../draft` accepts incomplete input (e.g., 1-char `educationalBackground`, `technicalSkills: []`) and persists `intakeDraft` without setting `profileCompletedAt`.
@@ -2498,7 +2498,7 @@ Status below reflects **verified source-code inspection** of `pathvani-backend` 
 |---|---|---|---|
 | **Phase 01** | Database and Domain Foundation | **Completed** | Additive columns/indexes on `career_tracks`, `skill_nodes`, `enrollments`, and `mission_attempts`; `diagnostic_reports` table, enums, unique indexes, Zod contracts, and relations created; migration `0002_melted_slayback.sql` generated, checked, and applied; `career-tracks.seed.ts` updated and verified idempotent. |
 | **Phase 02** | Career Track Discovery and Selection | **Completed** | Added `?q=`, `requireQuery`, `selectableOnly`, category/slug search, additive list/detail fields (`title`, `icon`, `level`, `shortDescription`, `assessmentHeadline`, `assessmentAreas[]`), UUID-or-slug detail lookup, admin metadata fields, slug-based enrollment creation with `onboardingState`, and `PATCH /api/v1/enrollments/:id/career-track` pre-diagnostic switching with `409 CAREER_TRACK_LOCKED` enforcement. |
-| **Phase 03** | Learner Profile Completion | **Partial — Update Required** | Legacy `PATCH .../intake-profile` exists; Step 02 fields, `PATCH .../intake-profile/draft`, `PUT .../intake-profile`, `profileCompletedAt`, and `users.profile` sync pending. |
+| **Phase 03** | Learner Profile Completion | **Completed** | Added `PATCH /api/v1/enrollments/:id/intake-profile/draft`, `PUT /api/v1/enrollments/:id/intake-profile`, enriched `PATCH /api/v1/enrollments/:id/intake-profile`, case-insensitive skill deduplication, `weeklyHours`→Sprint schedule derivation, `onboardingState.profileCompletedAt`, `users.profile` sync, `profileCompleted` on enriched enrollments, and authoritative `isProfileCompleted` in `diagnose.service.ts`. |
 | **Phase 04** | CV Upload and Management | **Partial — Update Required** | `POST .../cv`, Multer, magic bytes, expiry, Cloudinary/Sandbox adapters exist; `fileSize`/`mimeType`, authenticated Cloudinary + signed URLs, `GET/DELETE .../cv`, PDF/DOCX extractor, and `cvUploadedAt` pending. |
 | **Phase 05** | My Career Track Overview | **Not Started (Partial Status Endpoint)** | Minimal `GET .../status` exists; `GET /api/v1/learner/journey`, `GET /api/v1/enrollments/:id/career-track-overview`, learner-level free entitlement resolver, and stage derivation pending. |
 | **Phase 06** | Skill Test Configuration and Question Preparation | **Partial — Update Required** | Unified `quest_missions` (`diagnostic`), `sanitizeChallengesForLearner`, `ragService`, and v1.0.0 seeds exist; `GET .../session`, v2.0.0 written seeds, explicit `skillNodeId`/`areaId`, and `diagnostic_question_set` contract pending. |

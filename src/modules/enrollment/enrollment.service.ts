@@ -1,6 +1,10 @@
 import { and, count, desc, eq, inArray, type SQL } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
-import { type User, users } from "../../db/schema/auth.js";
+import {
+	type User,
+	userProfileJsonSchema,
+	users,
+} from "../../db/schema/auth.js";
 import { type Batch, batches } from "../../db/schema/batch.js";
 import {
 	type CareerTrack,
@@ -9,6 +13,8 @@ import {
 import {
 	type Enrollment,
 	enrollments,
+	type IntakeDraftJson,
+	intakeDraftJsonSchema,
 	type IntakeProfileJson,
 	intakeProfileJsonSchema,
 	type OnboardingStateJson,
@@ -21,7 +27,7 @@ import {
 } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
-import { recordAuditLog } from "../audit-log/audit-log.service.js";
+import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
 import {
 	assignEnrollmentToBatch,
 	placeEnrollmentInOpenBatch,
@@ -31,9 +37,11 @@ import { getActiveConfiguration } from "../configuration/configuration.service.j
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../configuration/configuration.validation.js";
 import type {
 	AssignEnrollmentBatchInput,
+	CompleteIntakeProfileInput,
 	CreateEnrollmentInput,
 	ListEnrollmentsAdminQuery,
 	ListMyEnrollmentsQuery,
+	SaveIntakeDraftInput,
 	SwitchEnrollmentCareerTrackInput,
 	UpdateIntakeProfileInput,
 } from "./enrollment.validation.js";
@@ -77,6 +85,7 @@ export interface EnrollmentAccessState {
 }
 
 export interface EnrichedEnrollment extends Enrollment {
+	profileCompleted: boolean;
 	careerTrack: EnrollmentCareerTrackSummary | null;
 	batch: EnrollmentBatchSummary | null;
 	accessState: EnrollmentAccessState;
@@ -124,7 +133,11 @@ function getUniqueConstraintError(err: unknown): {
 function deduplicateSkills(skills: string[]): string[] {
 	const seen = new Set<string>();
 	const result: string[] = [];
-	for (const skill of skills) {
+	for (const rawSkill of skills) {
+		const skill = rawSkill.trim();
+		if (skill.length === 0) {
+			continue;
+		}
 		const normalizedKey = skill.toLowerCase();
 		if (seen.has(normalizedKey)) {
 			continue;
@@ -135,7 +148,57 @@ function deduplicateSkills(skills: string[]): string[] {
 	return result;
 }
 
-function normalizeOnboardingState(enrollment: Enrollment): OnboardingStateJson {
+function normalizeStudyDays(days: readonly number[]): number[] {
+	return Array.from(new Set(days)).sort((a, b) => a - b);
+}
+
+function deriveScheduleFromWeeklyHours(weeklyHours?: string): {
+	weeklyStudyDays: number;
+	preferredPace: IntakeProfileJson["preferredPace"];
+} | null {
+	switch (weeklyHours) {
+		case "under_5":
+			return { weeklyStudyDays: 3, preferredPace: "relaxed" };
+		case "5_10":
+			return { weeklyStudyDays: 4, preferredPace: "standard" };
+		case "10_15":
+			return { weeklyStudyDays: 5, preferredPace: "standard" };
+		case "15_plus":
+			return { weeklyStudyDays: 6, preferredPace: "intensive" };
+		default:
+			return null;
+	}
+}
+
+function hasCompletedCandidateProfileFields(
+	profile: IntakeProfileJson,
+): boolean {
+	return Boolean(
+		profile.educationalBackground &&
+			profile.educationalBackground.trim().length >= 2 &&
+			profile.technicalSkills &&
+			profile.technicalSkills.length >= 1,
+	);
+}
+
+function assignOptionalStringField(
+	target: Record<string, unknown>,
+	key: string,
+	value: string | null | undefined,
+): void {
+	if (value === undefined) {
+		return;
+	}
+	if (value === null || value.trim().length === 0) {
+		delete target[key];
+		return;
+	}
+	target[key] = value.trim();
+}
+
+export function normalizeOnboardingState(
+	enrollment: Enrollment,
+): OnboardingStateJson {
 	const parsed = onboardingStateJsonSchema.parse(
 		enrollment.onboardingState ?? {},
 	);
@@ -145,6 +208,87 @@ function normalizeOnboardingState(enrollment: Enrollment): OnboardingStateJson {
 		profileCompletedAt: parsed.profileCompletedAt,
 		cvUploadedAt: parsed.cvUploadedAt ?? enrollment.cvAsset?.uploadedAt ?? null,
 	};
+}
+
+export function isEnrollmentProfileCompleted(enrollment: Enrollment): boolean {
+	return Boolean(normalizeOnboardingState(enrollment).profileCompletedAt);
+}
+
+async function syncCandidateProfileToUser(
+	dbOrTx: DbOrTx,
+	userId: string,
+	profile: IntakeProfileJson,
+	clearedFields: ReadonlySet<string> = new Set(),
+): Promise<void> {
+	const userRows = await dbOrTx
+		.select({ id: users.id, profile: users.profile })
+		.from(users)
+		.where(eq(users.id, userId))
+		.limit(1);
+
+	const user = userRows[0];
+	if (!user) {
+		return;
+	}
+
+	const mergedUserProfile: Record<string, unknown> = {
+		...(user.profile ?? {}),
+	};
+
+	if (profile.educationalBackground !== undefined) {
+		mergedUserProfile.education = profile.educationalBackground;
+	} else if (clearedFields.has("educationalBackground")) {
+		delete mergedUserProfile.education;
+	}
+
+	if (profile.technicalSkills && profile.technicalSkills.length > 0) {
+		mergedUserProfile.existingSkills = profile.technicalSkills;
+	} else if (clearedFields.has("technicalSkills")) {
+		delete mergedUserProfile.existingSkills;
+	}
+
+	if (profile.previousTraining !== undefined) {
+		mergedUserProfile.previousTraining = profile.previousTraining;
+	} else if (clearedFields.has("previousTraining")) {
+		delete mergedUserProfile.previousTraining;
+	}
+
+	if (profile.experience !== undefined) {
+		mergedUserProfile.experienceSummary = profile.experience;
+	} else if (clearedFields.has("experience")) {
+		delete mergedUserProfile.experienceSummary;
+	}
+
+	if (profile.educationLevel !== undefined) {
+		mergedUserProfile.educationLevel = profile.educationLevel;
+	} else if (clearedFields.has("educationLevel")) {
+		delete mergedUserProfile.educationLevel;
+	}
+
+	if (profile.institution !== undefined) {
+		mergedUserProfile.institution = profile.institution;
+	} else if (clearedFields.has("institution")) {
+		delete mergedUserProfile.institution;
+	}
+
+	if (profile.fieldOfStudy !== undefined) {
+		mergedUserProfile.fieldOfStudy = profile.fieldOfStudy;
+	} else if (clearedFields.has("fieldOfStudy")) {
+		delete mergedUserProfile.fieldOfStudy;
+	}
+
+	if (profile.currentStatus !== undefined) {
+		mergedUserProfile.currentStatus = profile.currentStatus;
+	} else if (clearedFields.has("currentStatus")) {
+		delete mergedUserProfile.currentStatus;
+	}
+
+	const validatedUserProfile = userProfileJsonSchema.parse(mergedUserProfile);
+
+	await dbOrTx
+		.update(users)
+		.set({ profile: validatedUserProfile })
+		.where(eq(users.id, userId));
 }
 
 export function buildEnrollmentAccessState(
@@ -253,10 +397,12 @@ async function enrichEnrollments(
 
 	const now = new Date();
 	return rows.map((row) => {
+		const onboardingState = normalizeOnboardingState(row);
 		const enriched: EnrichedEnrollment = {
 			...row,
 			intakeDraft: row.intakeDraft ?? null,
-			onboardingState: normalizeOnboardingState(row),
+			onboardingState,
+			profileCompleted: Boolean(onboardingState.profileCompletedAt),
 			careerTrack: trackById.get(row.careerTrackId) ?? null,
 			batch: row.batchId ? (batchById.get(row.batchId) ?? null) : null,
 			accessState: buildEnrollmentAccessState(row, now),
@@ -323,10 +469,12 @@ export async function createEnrollment(
 			);
 		}
 
+		const onboardingState = normalizeOnboardingState(created);
 		return {
 			...created,
 			intakeDraft: created.intakeDraft ?? null,
-			onboardingState: normalizeOnboardingState(created),
+			onboardingState,
+			profileCompleted: Boolean(onboardingState.profileCompletedAt),
 			careerTrack: {
 				id: careerTrack.id,
 				name: careerTrack.name,
@@ -607,50 +755,42 @@ export async function getEnrollmentDetail(
 	return item;
 }
 
-export async function updateIntakeProfile(
+export async function saveIntakeDraft(
 	enrollment: Enrollment,
-	input: UpdateIntakeProfileInput,
+	input: SaveIntakeDraftInput,
 ): Promise<EnrichedEnrollment> {
-	const existingProfile = enrollment.intakeProfile ?? {};
-	const mergedRaw: Record<string, unknown> = {
-		...existingProfile,
+	const existingDraft = enrollment.intakeDraft ?? {};
+	const mergedDraftRaw: Record<string, unknown> = {
+		...existingDraft,
+		...input,
 	};
 
-	if (input.targetRole !== undefined) {
-		if (input.targetRole === null) {
-			delete mergedRaw.targetRole;
-		} else {
-			mergedRaw.targetRole = input.targetRole;
-		}
+	if (input.technicalSkills !== undefined) {
+		mergedDraftRaw.technicalSkills = deduplicateSkills(input.technicalSkills);
 	}
-
-	if (input.weeklyStudyDays !== undefined) {
-		mergedRaw.weeklyStudyDays = input.weeklyStudyDays;
-	}
-
-	if (input.preferredPace !== undefined) {
-		mergedRaw.preferredPace = input.preferredPace;
-	}
-
 	if (input.selfReportedSkills !== undefined) {
-		mergedRaw.selfReportedSkills = deduplicateSkills(input.selfReportedSkills);
+		mergedDraftRaw.selfReportedSkills = deduplicateSkills(
+			input.selfReportedSkills,
+		);
+	}
+	if (input.preferredStudyDays !== undefined) {
+		mergedDraftRaw.preferredStudyDays = normalizeStudyDays(
+			input.preferredStudyDays,
+		);
+	}
+	if (input.preparationPreferences !== undefined) {
+		mergedDraftRaw.preparationPreferences = deduplicateSkills(
+			input.preparationPreferences,
+		);
 	}
 
-	if (input.goals !== undefined) {
-		if (input.goals === null) {
-			delete mergedRaw.goals;
-		} else {
-			mergedRaw.goals = input.goals;
-		}
-	}
-
-	const nextProfile: IntakeProfileJson =
-		intakeProfileJsonSchema.parse(mergedRaw);
+	const nextDraft: IntakeDraftJson =
+		intakeDraftJsonSchema.parse(mergedDraftRaw);
 
 	const db = getDb();
 	const updatedRows = await db
 		.update(enrollments)
-		.set({ intakeProfile: nextProfile })
+		.set({ intakeDraft: nextDraft })
 		.where(eq(enrollments.id, enrollment.id))
 		.returning();
 
@@ -659,11 +799,278 @@ export async function updateIntakeProfile(
 		throw new AppError(
 			500,
 			"ENROLLMENT_UPDATE_FAILED",
-			"Failed to update intake profile.",
+			"Failed to save intake profile draft.",
 		);
 	}
 
 	return getEnrollmentDetail(updated, false);
+}
+
+export async function completeIntakeProfile(
+	enrollment: Enrollment,
+	input: CompleteIntakeProfileInput,
+): Promise<EnrichedEnrollment> {
+	const db = getDb();
+
+	const updatedRow = await db.transaction(async (tx) => {
+		const existingProfile = enrollment.intakeProfile ?? {};
+		const mergedRaw: Record<string, unknown> = {
+			...existingProfile,
+		};
+		const clearedFields = new Set<string>();
+
+		const dedupedTechnicalSkills = deduplicateSkills(input.technicalSkills);
+		if (dedupedTechnicalSkills.length === 0) {
+			throw new AppError(
+				422,
+				"VALIDATION_ERROR",
+				"Add at least one technical skill.",
+				[{ path: "technicalSkills", message: "Add at least one technical skill" }],
+			);
+		}
+
+		mergedRaw.educationalBackground = input.educationalBackground.trim();
+		mergedRaw.technicalSkills = dedupedTechnicalSkills;
+		mergedRaw.selfReportedSkills = dedupedTechnicalSkills;
+
+		const optionalStringInputs: Array<[string, string | null | undefined]> = [
+			["previousTraining", input.previousTraining],
+			["experience", input.experience],
+			["educationLevel", input.educationLevel],
+			["institution", input.institution],
+			["fieldOfStudy", input.fieldOfStudy],
+			["currentStatus", input.currentStatus],
+			["weeklyHours", input.weeklyHours],
+			["preferredSchedule", input.preferredSchedule],
+			["targetRole", input.targetRole],
+			["goals", input.goals],
+		];
+
+		for (const [key, value] of optionalStringInputs) {
+			if (value === null || (typeof value === "string" && value.trim().length === 0)) {
+				clearedFields.add(key);
+			}
+			assignOptionalStringField(mergedRaw, key, value);
+		}
+
+		const derivedSchedule = deriveScheduleFromWeeklyHours(
+			typeof mergedRaw.weeklyHours === "string"
+				? mergedRaw.weeklyHours
+				: undefined,
+		);
+
+		if (input.weeklyStudyDays !== undefined) {
+			mergedRaw.weeklyStudyDays = input.weeklyStudyDays;
+		} else if (derivedSchedule) {
+			mergedRaw.weeklyStudyDays = derivedSchedule.weeklyStudyDays;
+		}
+
+		if (input.preferredPace !== undefined) {
+			mergedRaw.preferredPace = input.preferredPace;
+		} else if (derivedSchedule) {
+			mergedRaw.preferredPace = derivedSchedule.preferredPace;
+		}
+
+		if (input.preferredStudyDays !== undefined) {
+			mergedRaw.preferredStudyDays = normalizeStudyDays(
+				input.preferredStudyDays,
+			);
+		}
+
+		if (input.preparationPreferences !== undefined) {
+			mergedRaw.preparationPreferences = deduplicateSkills(
+				input.preparationPreferences,
+			);
+		}
+
+		if (!mergedRaw.targetRole && input.targetRole === undefined) {
+			const trackRows = await tx
+				.select({ name: careerTracks.name })
+				.from(careerTracks)
+				.where(eq(careerTracks.id, enrollment.careerTrackId))
+				.limit(1);
+			if (trackRows[0]?.name) {
+				mergedRaw.targetRole = trackRows[0].name;
+			}
+		}
+
+		const nextProfile: IntakeProfileJson =
+			intakeProfileJsonSchema.parse(mergedRaw);
+
+		const currentOnboarding = normalizeOnboardingState(enrollment);
+		const nextOnboardingState: OnboardingStateJson = {
+			...currentOnboarding,
+			profileCompletedAt:
+				currentOnboarding.profileCompletedAt ?? new Date().toISOString(),
+		};
+
+		const updatedRows = await tx
+			.update(enrollments)
+			.set({
+				intakeProfile: nextProfile,
+				intakeDraft: null,
+				onboardingState: nextOnboardingState,
+			})
+			.where(eq(enrollments.id, enrollment.id))
+			.returning();
+
+		const updated = updatedRows[0];
+		if (!updated) {
+			throw new AppError(
+				500,
+				"ENROLLMENT_UPDATE_FAILED",
+				"Failed to save candidate profile.",
+			);
+		}
+
+		await syncCandidateProfileToUser(
+			tx,
+			enrollment.userId,
+			nextProfile,
+			clearedFields,
+		);
+
+		return updated;
+	});
+
+	return getEnrollmentDetail(updatedRow, false);
+}
+
+export async function updateIntakeProfile(
+	enrollment: Enrollment,
+	input: UpdateIntakeProfileInput,
+): Promise<EnrichedEnrollment> {
+	const db = getDb();
+
+	const updatedRow = await db.transaction(async (tx) => {
+		const existingProfile = enrollment.intakeProfile ?? {};
+		const mergedRaw: Record<string, unknown> = {
+			...existingProfile,
+		};
+		const clearedFields = new Set<string>();
+
+		const optionalStringInputs: Array<[string, string | null | undefined]> = [
+			["targetRole", input.targetRole],
+			["goals", input.goals],
+			["educationalBackground", input.educationalBackground],
+			["previousTraining", input.previousTraining],
+			["experience", input.experience],
+			["educationLevel", input.educationLevel],
+			["institution", input.institution],
+			["fieldOfStudy", input.fieldOfStudy],
+			["currentStatus", input.currentStatus],
+			["weeklyHours", input.weeklyHours],
+			["preferredSchedule", input.preferredSchedule],
+		];
+
+		for (const [key, value] of optionalStringInputs) {
+			if (value === null || (typeof value === "string" && value.trim().length === 0)) {
+				clearedFields.add(key);
+			}
+			assignOptionalStringField(mergedRaw, key, value);
+		}
+
+		if (input.technicalSkills !== undefined) {
+			const deduped = deduplicateSkills(input.technicalSkills);
+			mergedRaw.technicalSkills = deduped;
+			mergedRaw.selfReportedSkills = deduped;
+		} else if (input.selfReportedSkills !== undefined) {
+			mergedRaw.selfReportedSkills = deduplicateSkills(
+				input.selfReportedSkills,
+			);
+		}
+
+		const derivedSchedule =
+			input.weeklyHours !== undefined
+				? deriveScheduleFromWeeklyHours(
+						typeof mergedRaw.weeklyHours === "string"
+							? mergedRaw.weeklyHours
+							: undefined,
+					)
+				: null;
+
+		if (input.weeklyStudyDays !== undefined) {
+			mergedRaw.weeklyStudyDays = input.weeklyStudyDays;
+		} else if (derivedSchedule) {
+			mergedRaw.weeklyStudyDays = derivedSchedule.weeklyStudyDays;
+		}
+
+		if (input.preferredPace !== undefined) {
+			mergedRaw.preferredPace = input.preferredPace;
+		} else if (derivedSchedule) {
+			mergedRaw.preferredPace = derivedSchedule.preferredPace;
+		}
+
+		if (input.preferredStudyDays !== undefined) {
+			mergedRaw.preferredStudyDays = normalizeStudyDays(
+				input.preferredStudyDays,
+			);
+		}
+
+		if (input.preparationPreferences !== undefined) {
+			mergedRaw.preparationPreferences = deduplicateSkills(
+				input.preparationPreferences,
+			);
+		}
+
+		const nextProfile: IntakeProfileJson =
+			intakeProfileJsonSchema.parse(mergedRaw);
+
+		const currentOnboarding = normalizeOnboardingState(enrollment);
+		const profileNowComplete = hasCompletedCandidateProfileFields(nextProfile);
+		const nextOnboardingState: OnboardingStateJson =
+			profileNowComplete && !currentOnboarding.profileCompletedAt
+				? {
+						...currentOnboarding,
+						profileCompletedAt: new Date().toISOString(),
+					}
+				: currentOnboarding;
+
+		const shouldClearDraft =
+			profileNowComplete && !currentOnboarding.profileCompletedAt;
+
+		const updatedRows = await tx
+			.update(enrollments)
+			.set({
+				intakeProfile: nextProfile,
+				onboardingState: nextOnboardingState,
+				...(shouldClearDraft ? { intakeDraft: null } : {}),
+			})
+			.where(eq(enrollments.id, enrollment.id))
+			.returning();
+
+		const updated = updatedRows[0];
+		if (!updated) {
+			throw new AppError(
+				500,
+				"ENROLLMENT_UPDATE_FAILED",
+				"Failed to update intake profile.",
+			);
+		}
+
+		const touchedUserProfileFields =
+			input.educationalBackground !== undefined ||
+			input.technicalSkills !== undefined ||
+			input.previousTraining !== undefined ||
+			input.experience !== undefined ||
+			input.educationLevel !== undefined ||
+			input.institution !== undefined ||
+			input.fieldOfStudy !== undefined ||
+			input.currentStatus !== undefined;
+
+		if (touchedUserProfileFields) {
+			await syncCandidateProfileToUser(
+				tx,
+				enrollment.userId,
+				nextProfile,
+				clearedFields,
+			);
+		}
+
+		return updated;
+	});
+
+	return getEnrollmentDetail(updatedRow, false);
 }
 
 export async function assignBatchToEnrollment(
@@ -718,8 +1125,12 @@ export async function assignBatchToEnrollment(
 
 export const enrollmentService = {
 	buildEnrollmentAccessState,
+	normalizeOnboardingState,
+	isEnrollmentProfileCompleted,
 	createEnrollment,
 	switchEnrollmentCareerTrack,
+	saveIntakeDraft,
+	completeIntakeProfile,
 	listMyEnrollments,
 	listEnrollmentsAdmin,
 	getEnrollmentDetail,

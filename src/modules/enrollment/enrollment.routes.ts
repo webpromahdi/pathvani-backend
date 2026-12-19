@@ -5,10 +5,12 @@ import { validateRequest } from "../../middleware/validate-request.js";
 import { enrollmentController } from "./enrollment.controller.js";
 import {
 	assignEnrollmentBatchSchema,
+	completeIntakeProfileSchema,
 	createEnrollmentSchema,
 	enrollmentIdParamsSchema,
 	listEnrollmentsAdminQuerySchema,
 	listMyEnrollmentsQuerySchema,
+	saveIntakeDraftSchema,
 	switchEnrollmentCareerTrackSchema,
 	updateIntakeProfileSchema,
 } from "./enrollment.validation.js";
@@ -53,6 +55,28 @@ router.patch(
 	}),
 	requireEnrollment({ paramName: "id" }),
 	enrollmentController.switchCareerTrack,
+);
+
+router.patch(
+	"/:id/intake-profile/draft",
+	requireAuth("learner"),
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: saveIntakeDraftSchema,
+	}),
+	requireEnrollment({ paramName: "id" }),
+	enrollmentController.saveIntakeDraft,
+);
+
+router.put(
+	"/:id/intake-profile",
+	requireAuth("learner"),
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: completeIntakeProfileSchema,
+	}),
+	requireEnrollment({ paramName: "id" }),
+	enrollmentController.completeIntakeProfile,
 );
 
 router.patch(

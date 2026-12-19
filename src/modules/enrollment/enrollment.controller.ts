@@ -4,10 +4,12 @@ import { sendResponse } from "../../utils/send-response.js";
 import { enrollmentService } from "./enrollment.service.js";
 import type {
 	AssignEnrollmentBatchInput,
+	CompleteIntakeProfileInput,
 	CreateEnrollmentInput,
 	EnrollmentIdParams,
 	ListEnrollmentsAdminQuery,
 	ListMyEnrollmentsQuery,
+	SaveIntakeDraftInput,
 	SwitchEnrollmentCareerTrackInput,
 	UpdateIntakeProfileInput,
 } from "./enrollment.validation.js";
@@ -98,6 +100,43 @@ async function switchCareerTrack(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function saveIntakeDraft(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const enrollment = await enrollmentService.saveIntakeDraft(
+		req.enrollment,
+		req.body as SaveIntakeDraftInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Candidate profile draft saved successfully.",
+		data: { enrollment },
+	});
+}
+
+async function completeIntakeProfile(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const enrollment = await enrollmentService.completeIntakeProfile(
+		req.enrollment,
+		req.body as CompleteIntakeProfileInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Candidate profile saved successfully.",
+		data: { enrollment },
+	});
+}
+
 async function updateIntakeProfile(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
@@ -139,6 +178,8 @@ async function assignBatch(req: Request, res: Response): Promise<void> {
 export const enrollmentController = {
 	createEnrollment,
 	switchCareerTrack,
+	saveIntakeDraft,
+	completeIntakeProfile,
 	listMyEnrollments,
 	listEnrollmentsAdmin,
 	getEnrollmentById,

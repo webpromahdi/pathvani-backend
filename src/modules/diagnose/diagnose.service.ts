@@ -11,6 +11,7 @@ import {
 	type CvAssetJson,
 	type Enrollment,
 	enrollments,
+	onboardingStateJsonSchema,
 } from "../../db/schema/enrollment.js";
 import {
 	type AttemptEvaluationJson,
@@ -337,6 +338,13 @@ async function loadTrackRootSkills(
 		.orderBy(asc(skillNodes.sortOrder), asc(skillNodes.name));
 }
 
+export function isProfileCompleted(enrollment: Enrollment): boolean {
+	const onboarding = onboardingStateJsonSchema.parse(
+		enrollment.onboardingState ?? {},
+	);
+	return Boolean(onboarding.profileCompletedAt);
+}
+
 function buildIntakeSummaryText(
 	enrollment: Enrollment,
 	userProfile: {
@@ -358,22 +366,34 @@ function buildIntakeSummaryText(
 			`Weekly Study Schedule: ${intake.weeklyStudyDays} days/week (${intake.preferredPace ?? "standard"} pace)`,
 		);
 	}
-	if (intake?.selfReportedSkills && intake.selfReportedSkills.length > 0) {
-		parts.push(`Self-Reported Skills: ${intake.selfReportedSkills.join(", ")}`);
+	const skills =
+		intake?.technicalSkills && intake.technicalSkills.length > 0
+			? intake.technicalSkills
+			: (intake?.selfReportedSkills ?? []);
+	if (skills.length > 0) {
+		parts.push(`Self-Reported Skills: ${skills.join(", ")}`);
 	}
 	if (intake?.goals) {
 		parts.push(`Goals: ${intake.goals}`);
 	}
-	if (userProfile.education) {
-		parts.push(`Education: ${userProfile.education}`);
+	const education = intake?.educationalBackground ?? userProfile.education;
+	if (education) {
+		parts.push(`Education: ${education}`);
 	}
-	if (userProfile.experienceSummary) {
-		parts.push(`Experience: ${userProfile.experienceSummary}`);
+	const experience = intake?.experience ?? userProfile.experienceSummary;
+	if (experience) {
+		parts.push(`Experience: ${experience}`);
 	}
-	if (userProfile.previousTraining) {
-		parts.push(`Previous Training: ${userProfile.previousTraining}`);
+	const previousTraining =
+		intake?.previousTraining ?? userProfile.previousTraining;
+	if (previousTraining) {
+		parts.push(`Previous Training: ${previousTraining}`);
 	}
-	if (userProfile.existingSkills && userProfile.existingSkills.length > 0) {
+	if (
+		userProfile.existingSkills &&
+		userProfile.existingSkills.length > 0 &&
+		skills.length === 0
+	) {
 		parts.push(`Profile Skills: ${userProfile.existingSkills.join(", ")}`);
 	}
 	if (enrollment.cvAsset) {
@@ -458,13 +478,7 @@ export async function getDiagnosticStatus(
 			existing.attempt.status === "in_progress" ? "in_progress" : "completed";
 	}
 
-	const intake = enrollment.intakeProfile;
-	const intakeProfileCompleted = Boolean(
-		intake &&
-			(intake.targetRole ||
-				intake.goals ||
-				(intake.selfReportedSkills && intake.selfReportedSkills.length > 0)),
-	);
+	const intakeProfileCompleted = isProfileCompleted(enrollment);
 
 	return {
 		enrollmentId: enrollment.id,
