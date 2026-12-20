@@ -15,6 +15,8 @@ import {
 	diagnosticQuestionSetOutputSchema,
 	type DiagnosticSkillGapOutput,
 	diagnosticSkillGapOutputSchema,
+	type DiagnosticSkillGapV2Output,
+	diagnosticSkillGapV2OutputSchema,
 	type MissionEvaluationOutput,
 	missionEvaluationOutputSchema,
 	type PeerFeedbackQualityOutput,
@@ -28,13 +30,33 @@ import { PATHVANI_BASE_SYSTEM_RULES } from "./base-rules.js";
 export type AiQuotaBucket = "general" | "coach" | "cv_analysis";
 
 export interface DiagnosticSkillGapInput {
+	careerTrackTitle: string;
 	intakeSummary?: string;
 	cvText?: string;
-	assessmentResponses: Array<{
-		questionPrompt: string;
-		skillNodeId?: string;
+	assessmentAreas: Array<{
+		id: string;
+		skillNodeId: string | null;
+		title: string;
+		description: string;
+	}>;
+	answeredQuestions: Array<{
+		questionId: string;
+		questionNumber: number;
+		skillNodeId: string;
+		areaId: string;
+		topic: string;
+		prompt: string;
 		learnerAnswer: string;
-		referenceAnswer?: string;
+		referenceAnswer: string;
+		requiredConcepts: string[];
+		commonMisconceptions: string[];
+	}>;
+	unansweredQuestions: Array<{
+		questionId: string;
+		questionNumber: number;
+		skillNodeId: string | null;
+		areaId: string;
+		topic: string;
 	}>;
 }
 
@@ -97,7 +119,7 @@ export interface AiWorkflowInputMap {
 }
 
 export interface AiWorkflowOutputMap {
-	diagnostic_skill_gap: DiagnosticSkillGapOutput;
+	diagnostic_skill_gap: DiagnosticSkillGapV2Output;
 	diagnostic_question_set: DiagnosticQuestionSetOutput;
 	mission_evaluation: MissionEvaluationOutput;
 	peer_interview_guide: PeerInterviewGuideOutput;
@@ -174,20 +196,21 @@ export const PROMPT_REGISTRY: {
 } = {
 	diagnostic_skill_gap: {
 		workflow: "diagnostic_skill_gap",
-		promptVersion: "1.0.0",
+		promptVersion: "2.0.0",
 		tier: "reasoning",
 		maxOutputTokens: 1400,
 		maxDynamicInputTokens: 3200,
 		quotaBucket: "general",
 		cacheable: false,
-		outputSchema: diagnosticSkillGapOutputSchema,
+		outputSchema: diagnosticSkillGapV2OutputSchema,
 		staticWorkflowInstructions: [
 			"TASK: Evaluate a learner's initial free diagnostic assessment and optional CV text against the Role Knowledge Pack.",
 			"INSTRUCTIONS:",
-			"1. Compute an overall baseline diagnostic score (0-100) using the Approved Scoring Guide levels.",
-			"2. Identify concrete technical strengths, weak concepts, missing knowledge, and observable written technical communication notes.",
-			"3. Populate skillGapReport.skillSeedScores ONLY using valid root skill node UUIDs present in the SCOPED SKILL HIERARCHY above (scores 0-100).",
-			"4. Treat diagnostic scores as baseline estimates, not professionally verified credentials.",
+			"1. Evaluate only answeredQuestions using the approved Scoring Guide levels 0, 33.33, 66.67, and 100.",
+			"2. Never grade unansweredQuestions or invent missing technical findings.",
+			"3. Communication findings must cite observable written clarity, structure, and reasoning only.",
+			"4. Populate skillSeedScores only for assessed root skill UUIDs.",
+			"5. Treat diagnostic output as an initial baseline estimate, never professional verification.",
 		].join("\n"),
 		buildDynamicUserContent: (input, { redactPii }) => {
 			const parts: string[] = [];
@@ -200,77 +223,117 @@ export const PROMPT_REGISTRY: {
 				const compact = compactCvText(input.cvText, 6000);
 				parts.push(`Extracted CV Summary:\n${maybeRedact(compact, redactPii)}`);
 			}
-			const formattedResponses = input.assessmentResponses
+			const formattedResponses = input.answeredQuestions
 				.map(
 					(r, idx) =>
-						`Q${idx + 1}${r.skillNodeId ? ` [skillNodeId=${r.skillNodeId}]` : ""}: ${r.questionPrompt}\nLearner Answer: ${maybeRedact(r.learnerAnswer, redactPii)}${r.referenceAnswer ? `\nReference: ${r.referenceAnswer}` : ""}`,
+						`Q${r.questionNumber} [questionId=${r.questionId}, skillNodeId=${r.skillNodeId}, areaId=${r.areaId}]: ${r.prompt}\nRequired Concepts: ${r.requiredConcepts.join(", ")}\nLearner Answer: ${maybeRedact(r.learnerAnswer, redactPii)}\nReference: ${r.referenceAnswer}`,
 				)
 				.join("\n\n");
-			parts.push(`Diagnostic Responses:\n${formattedResponses}`);
+			const unanswered = input.unansweredQuestions
+				.map((q) => `Q${q.questionNumber} [questionId=${q.questionId}, areaId=${q.areaId}]`)
+				.join(", ");
+			parts.push(`Answered Diagnostic Responses:\n${formattedResponses || "None"}`);
+			if (unanswered) {
+				parts.push(`Unanswered Questions (NOT ASSESSED): ${unanswered}`);
+			}
 			return parts.join("\n\n");
 		},
 		sandboxGenerator: (input, rag) => {
 			const rootSkills = rag.retrievedSkillNodes.filter(
 				(n) => n.nodeType === "skill",
 			);
-			const answeredCount = input.assessmentResponses.filter(
-				(r) => r.learnerAnswer.trim().length >= 20,
-			).length;
-			const totalCount = Math.max(1, input.assessmentResponses.length);
+			if (input.answeredQuestions.length === 0) {
+				return {
+					overallScore: null,
+					summary: "No answers were submitted, so this diagnostic provides no assessed baseline.",
+					questionEvaluations: [],
+					findings: {
+						strengths: { headline: "No assessed strengths", detail: "No questions were answered.", questionNumbers: [] },
+						needsImprovement: { headline: "No weakness ranking", detail: "Unanswered questions are not treated as incorrect.", questionNumbers: [] },
+						missingConcept: { headline: "No missing concepts inferred", detail: "No submitted evidence is available.", questionNumbers: [] },
+						communication: { headline: "No communication findings", detail: "No written answers were available for observable communication review.", questionNumbers: [] },
+					},
+					priorities: [],
+					skillSeedScores: {},
+				};
+			}
+			const questionEvaluations = input.answeredQuestions.map((question) => {
+				const overlap = computeKeywordOverlapScore(
+					question.learnerAnswer,
+					question.requiredConcepts,
+				);
+				return {
+					questionId: question.questionId,
+					questionNumber: question.questionNumber,
+					skillNodeId: question.skillNodeId,
+					areaId: question.areaId,
+					score: overlap.score,
+					correctlyExplained: overlap.matched,
+					missingOrIncorrect: overlap.missing,
+					strengthNote: overlap.matched[0] ? `Addressed ${overlap.matched[0]}.` : null,
+					improvementNote: overlap.missing[0] ? `Strengthen ${overlap.missing[0]}.` : null,
+					communicationNote: question.learnerAnswer.trim().length >= 80
+						? "The submitted response is sufficiently detailed for a clear explanation."
+						: "The submitted response could be more structured and include a concrete example.",
+					referenceExplanation: question.referenceAnswer,
+				};
+			});
+			const totalCount = questionEvaluations.length;
 			const baseScore = Math.min(
 				92,
-				Math.max(35, Math.round((answeredCount / totalCount) * 78 + 12)),
+				Math.max(0, Math.round(questionEvaluations.reduce((sum, q) => sum + q.score, 0) / totalCount)),
 			);
 
 			const skillSeedScores: Record<string, number> = {};
-			for (const [idx, skill] of rootSkills.entries()) {
-				const variance = ((idx % 3) - 1) * 6;
-				skillSeedScores[skill.id] = Math.max(
-					25,
-					Math.min(95, baseScore + variance),
-				);
+			for (const question of questionEvaluations) {
+				skillSeedScores[question.skillNodeId] =
+					skillSeedScores[question.skillNodeId] === undefined
+						? question.score
+						: Math.round(((skillSeedScores[question.skillNodeId] ?? 0) + question.score) / 2);
 			}
 
 			const topSkills = rootSkills.slice(0, 2).map((s) => s.name);
 			const focusSkills = rootSkills.slice(2, 5).map((s) => s.name);
 
 			return {
-				score: baseScore,
-				correctlyExplained:
-					topSkills.length > 0
-						? topSkills.map((s) => `Baseline concepts in ${s}`)
-						: ["Core foundational concepts"],
-				missingOrIncorrect:
-					focusSkills.length > 0
-						? focusSkills.map((s) => `Deeper trade-off reasoning in ${s}`)
-						: ["Production edge-case handling"],
-				strength: `Demonstrated foundational familiarity with ${rag.careerTrackName} fundamentals.`,
-				improvementPoint:
-					"Strengthen structured technical explanations with concrete trade-offs and edge cases.",
-				referenceExplanation: `For ${rag.careerTrackName}, strong answers connect core definitions to practical architecture trade-offs covered in Pack v${rag.packVersion}.`,
-				recommendedAction:
-					"Begin with your highest-priority weak concepts in Career Quest and complete each required Chapter Checkpoint.",
-				skillGapReport: {
-					strengths:
-						topSkills.length > 0
-							? topSkills
-							: [`Foundational ${rag.careerTrackName} terminology`],
-					weakConcepts:
-						focusSkills.length > 0
-							? focusSkills
-							: ["System trade-offs and debugging reasoning"],
-					missingKnowledge: [
-						"End-to-end scenario debugging under production constraints",
-					],
-					communicationNotes: [
-						"Structure explanations as: concept definition, practical example, and trade-offs.",
-					],
-					recommendedPriorities:
-						focusSkills.length > 0
-							? focusSkills.map((s) => `Master ${s} via Career Quest missions`)
-							: [`Complete core ${rag.careerTrackName} Chapter Checkpoints`],
-					skillSeedScores,
+				overallScore: baseScore,
+				summary: `Initial diagnostic baseline for ${rag.careerTrackName}: ${baseScore}/100.`,
+				questionEvaluations,
+				findings: {
+					strengths: {
+						headline: topSkills.length > 0 ? `Foundational familiarity in ${topSkills.join(", ")}` : "Initial technical strengths",
+						detail: "Based on concepts demonstrated in submitted answers.",
+						questionNumbers: questionEvaluations.filter((q) => q.score >= 66.67).map((q) => q.questionNumber),
+					},
+					needsImprovement: {
+						headline: "Deeper evidence is needed",
+						detail: "Strengthen explanations with concrete examples and trade-offs.",
+						questionNumbers: questionEvaluations.filter((q) => q.score < 66.67).map((q) => q.questionNumber),
+					},
+					missingConcept: {
+						headline: "Concept gaps observed",
+						detail: "Missing concepts were inferred only from submitted answers.",
+						questionNumbers: questionEvaluations.filter((q) => q.missingOrIncorrect.length > 0).map((q) => q.questionNumber),
+					},
+					communication: {
+						headline: "Written communication",
+						detail: "Comments are based only on observable structure and explanatory detail.",
+						questionNumbers: questionEvaluations.map((q) => q.questionNumber),
+					},
 				},
+				priorities: questionEvaluations
+					.filter((q) => q.score < 66.67)
+					.slice(0, 5)
+					.map((q) => ({
+						skillNodeId: q.skillNodeId,
+						areaId: q.areaId,
+						title: `Improve ${q.areaId}`,
+						whatToImprove: q.missingOrIncorrect.join(", ") || "Technical explanation",
+						whyItMatters: "This concept is foundational for the target role.",
+						practiceNext: "Complete a focused Career Quest mission and explain the concept with a concrete example.",
+						questionNumbers: [q.questionNumber],
+					})),
+				skillSeedScores,
 			};
 		},
 	},

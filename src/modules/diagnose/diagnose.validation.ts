@@ -20,23 +20,70 @@ const responseValueSchema = z
 	.trim()
 	.max(4000, "Answer cannot exceed 4000 characters");
 
+const structuredTextResponseSchema = z
+	.object({
+		questionId: z.string().min(1).max(120),
+		type: z.literal("text"),
+		text: z
+			.string("Answer must be a string")
+			.max(4000, "Answer cannot exceed 4000 characters"),
+		updatedAt: z.iso.datetime().optional(),
+	})
+	.strict();
+
+const structuredSingleChoiceResponseSchema = z
+	.object({
+		questionId: z.string().min(1).max(120),
+		type: z.literal("single_choice"),
+		optionId: z.string().min(1).max(120),
+		updatedAt: z.iso.datetime().optional(),
+	})
+	.strict();
+
+const diagnosticResponseValueSchema = z.union([
+	responseValueSchema,
+	structuredTextResponseSchema,
+	structuredSingleChoiceResponseSchema,
+]);
+
 export const saveDiagnosticDraftBodySchema = z
 	.object({
 		responses: z
-			.record(z.string().min(1).max(120), responseValueSchema)
-			.refine((obj) => Object.keys(obj).length > 0, {
-				message: "Provide at least one challenge response to save.",
-			}),
+			.record(z.string().min(1).max(120), diagnosticResponseValueSchema)
+			.optional(),
+		flaggedQuestionIds: z
+			.array(z.string().min(1).max(120))
+			.max(200)
+			.optional(),
+		currentIndex: z.number().int().min(0).optional(),
 		currentStage: z.enum(["brief", "challenge", "review"]).optional(),
 		savedState: z.record(z.string(), z.unknown()).optional(),
+		expectedVersion: z.number().int().positive().optional(),
 	})
-	.strict();
+	.strict()
+	.refine(
+		(input) =>
+			input.responses !== undefined ||
+			input.flaggedQuestionIds !== undefined ||
+			input.currentIndex !== undefined ||
+			input.currentStage !== undefined ||
+			input.savedState !== undefined,
+		{
+			message:
+				"Provide at least one updatable field: responses, flaggedQuestionIds, currentIndex, currentStage, or savedState.",
+		},
+	);
 
 export const submitDiagnosticBodySchema = z
 	.object({
 		responses: z
-			.record(z.string().min(1).max(120), responseValueSchema)
+			.record(z.string().min(1).max(120), diagnosticResponseValueSchema)
 			.optional(),
+		flaggedQuestionIds: z
+			.array(z.string().min(1).max(120))
+			.max(200)
+			.optional(),
+		confirmFinalSubmission: z.boolean().optional(),
 		cvText: z
 			.string()
 			.trim()

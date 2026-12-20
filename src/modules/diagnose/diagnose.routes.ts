@@ -20,6 +20,18 @@ const cvUploadRateLimiter = createRateLimiter({
 	message: "Too many CV upload attempts. Please try again later.",
 });
 
+const submitDiagnosticRateLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	max: 10,
+	message: "Too many diagnostic submission attempts. Please try again later.",
+});
+
+const retryAnalysisRateLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	max: 5,
+	message: "Too many diagnostic retry attempts. Please try again later.",
+});
+
 router.get(
 	"/enrollments/:enrollmentId/status",
 	requireAuth("learner", "platform_admin"),
@@ -84,15 +96,57 @@ router.patch(
 	diagnoseController.saveDraft,
 );
 
+router.get(
+	"/enrollments/:enrollmentId/review",
+	requireAuth("learner"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId" }),
+	diagnoseController.getReview,
+);
+
 router.post(
 	"/enrollments/:enrollmentId/submit",
 	requireAuth("learner"),
+	submitDiagnosticRateLimiter,
 	validateRequest({
 		params: enrollmentIdParamsSchema,
 		body: submitDiagnosticBodySchema,
 	}),
 	requireEnrollment({ paramName: "enrollmentId" }),
 	diagnoseController.submit,
+);
+
+router.get(
+	"/enrollments/:enrollmentId/analysis-status",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	diagnoseController.getAnalysisStatus,
+);
+
+router.get(
+	"/enrollments/:enrollmentId/skill-map",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	diagnoseController.getSkillMap,
+);
+
+router.get(
+	"/enrollments/:enrollmentId/priorities",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	diagnoseController.getPriorities,
+);
+
+router.post(
+	"/enrollments/:enrollmentId/retry-analysis",
+	requireAuth("learner"),
+	retryAnalysisRateLimiter,
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId" }),
+	diagnoseController.retryAnalysis,
 );
 
 router.get(

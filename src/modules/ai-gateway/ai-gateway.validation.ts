@@ -27,6 +27,75 @@ export const diagnosticSkillGapOutputSchema = z.object({
 	}),
 });
 
+export const diagnosticSkillGapV2OutputSchema = z.object({
+	overallScore: z.number().min(0).max(100).nullable(),
+	summary: z.string().min(1).max(600),
+	questionEvaluations: z
+		.array(
+			z.object({
+				questionId: z.string().min(1).max(120),
+				questionNumber: z.number().int().positive(),
+				skillNodeId: z.uuid(),
+				areaId: z.string().min(1).max(80),
+				score: z.number().min(0).max(100),
+				correctlyExplained: z.array(z.string()).default([]),
+				missingOrIncorrect: z.array(z.string()).default([]),
+				strengthNote: z.string().nullable().default(null),
+				improvementNote: z.string().nullable().default(null),
+				communicationNote: z.string().nullable().default(null),
+				referenceExplanation: z.string().nullable().default(null),
+			}),
+		)
+		.default([]),
+	findings: z.object({
+		strengths: z.object({
+			headline: z.string(),
+			detail: z.string(),
+			questionNumbers: z.array(z.number().int().positive()).default([]),
+		}),
+		needsImprovement: z.object({
+			headline: z.string(),
+			detail: z.string(),
+			questionNumbers: z.array(z.number().int().positive()).default([]),
+		}),
+		missingConcept: z.object({
+			headline: z.string(),
+			detail: z.string(),
+			questionNumbers: z.array(z.number().int().positive()).default([]),
+		}),
+		communication: z.object({
+			headline: z.string(),
+			detail: z.string(),
+			questionNumbers: z.array(z.number().int().positive()).default([]),
+		}),
+	}),
+	priorities: z
+		.array(
+			z.object({
+				skillNodeId: z.uuid(),
+				areaId: z.string().min(1).max(80),
+				title: z.string().min(1).max(200),
+				whatToImprove: z.string().min(1).max(1000),
+				whyItMatters: z.string().min(1).max(1000),
+				practiceNext: z.string().min(1).max(1000),
+				questionNumbers: z.array(z.number().int().positive()).default([]),
+			}),
+		)
+		.max(5)
+		.default([]),
+	skillSeedScores: z.record(z.uuid(), z.number().min(0).max(100)),
+	strength: z.string().min(1).max(600).optional(),
+	improvementPoint: z.string().min(1).max(600).optional(),
+	correctlyExplained: z.array(z.string()).optional(),
+	missingOrIncorrect: z.array(z.string()).optional(),
+	referenceExplanation: z.string().min(1).max(2000).optional(),
+	strengths: z.array(z.string()).optional(),
+	weakConcepts: z.array(z.string()).optional(),
+	missingKnowledge: z.array(z.string()).optional(),
+	communicationNotes: z.array(z.string()).optional(),
+	recommendedPriorities: z.array(z.string()).optional(),
+});
+
 export const diagnosticQuestionSetOutputSchema = z.object({
 	missionBrief: z.string().min(10).max(1000),
 	estimatedMinutes: z.number().int().min(5).max(120).default(25),
@@ -98,6 +167,9 @@ export const cvAnalysisOutputSchema = z.object({
 
 export type DiagnosticSkillGapOutput = z.infer<
 	typeof diagnosticSkillGapOutputSchema
+>;
+export type DiagnosticSkillGapV2Output = z.infer<
+	typeof diagnosticSkillGapV2OutputSchema
 >;
 export type DiagnosticQuestionSetOutput = z.infer<
 	typeof diagnosticQuestionSetOutputSchema
