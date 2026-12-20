@@ -66,6 +66,7 @@ export interface ExecuteWorkflowMetadata {
 	promptVersion: string;
 	provider: string;
 	model: string;
+	generatorMode: "live_ai" | "dev_deterministic_adapter";
 	tier: AiModelTier;
 	packId: string;
 	packVersion: string;
@@ -86,6 +87,8 @@ export interface AiGatewayStatusResult {
 	ai: {
 		provider: string;
 		isSandbox: boolean;
+		generatorMode: "live_ai" | "dev_deterministic_adapter";
+		sandboxAllowed: boolean;
 		models: Record<AiModelTier, string>;
 		temperature: number;
 		timeoutMs: number;
@@ -123,6 +126,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 	const definition = PROMPT_REGISTRY[params.workflow];
 	const resolvedConfig = resolveAiConfig();
 	const tier = params.tierOverride ?? definition.tier;
+	const generatorMode = resolvedConfig.generatorMode;
 
 	// 1. Server-side quota enforcement
 	if (!params.skipQuotaCheck) {
@@ -183,6 +187,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 						promptVersion: definition.promptVersion,
 						provider: "redis_cache",
 						model: "cache",
+						generatorMode,
 						tier,
 						packId: ragContext.packId,
 						packVersion: ragContext.packVersion,
@@ -201,6 +206,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 						promptVersion: definition.promptVersion,
 						provider: "redis_cache",
 						model: "cache",
+						generatorMode,
 						tier,
 						packId: ragContext.packId,
 						packVersion: ragContext.packVersion,
@@ -316,6 +322,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 					promptVersion: definition.promptVersion,
 					provider: providerName,
 					model: modelName,
+					generatorMode,
 					tier,
 					packId: ragContext.packId,
 					packVersion: ragContext.packVersion,
@@ -355,6 +362,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 				promptVersion: definition.promptVersion,
 				provider: providerName,
 				model: modelName,
+				generatorMode,
 				tier,
 				packId: ragContext.packId,
 				packVersion: ragContext.packVersion,
@@ -395,6 +403,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 			promptVersion: definition.promptVersion,
 			provider: providerName,
 			model: modelName,
+			generatorMode,
 			tier,
 			packId: ragContext.packId,
 			packVersion: ragContext.packVersion,
@@ -416,6 +425,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 			promptVersion: definition.promptVersion,
 			provider: providerName,
 			model: modelName,
+			generatorMode,
 			tier,
 			packId: ragContext.packId,
 			packVersion: ragContext.packVersion,
@@ -442,6 +452,8 @@ export function getGatewayStatus(): AiGatewayStatusResult {
 		ai: {
 			provider: resolved.provider,
 			isSandbox: resolved.isSandbox,
+			generatorMode: resolved.generatorMode,
+			sandboxAllowed: resolved.sandboxAllowed,
 			models: resolved.models,
 			temperature: resolved.temperature,
 			timeoutMs: resolved.timeoutMs,

@@ -12,6 +12,8 @@ export type AiModelTier = "fast" | "standard" | "reasoning";
 export interface ResolvedAiConfig {
 	provider: string;
 	isSandbox: boolean;
+	generatorMode: "live_ai" | "dev_deterministic_adapter";
+	sandboxAllowed: boolean;
 	models: Record<AiModelTier, string>;
 	temperature: number;
 	timeoutMs: number;
@@ -82,6 +84,14 @@ export function resolveAiConfig(): ResolvedAiConfig {
 	}
 
 	const isSandbox = provider === "sandbox";
+	const sandboxAllowed = config.NODE_ENV !== "production";
+	if (config.NODE_ENV === "production" && isSandbox) {
+		throw new AppError(
+			503,
+			"AI_PROVIDER_NOT_CONFIGURED",
+			"Live AI provider credentials are required in production. Development sandbox AI adapters are disabled in production.",
+		);
+	}
 	const defaults = DEFAULT_TIER_MODELS[provider] ?? DEFAULT_TIER_MODELS.sandbox;
 
 	const models: Record<AiModelTier, string> = {
@@ -102,6 +112,8 @@ export function resolveAiConfig(): ResolvedAiConfig {
 	return {
 		provider,
 		isSandbox,
+		generatorMode: isSandbox ? "dev_deterministic_adapter" : "live_ai",
+		sandboxAllowed,
 		models,
 		temperature: config.AI_TEMPERATURE,
 		timeoutMs: config.AI_TIMEOUT_MS,

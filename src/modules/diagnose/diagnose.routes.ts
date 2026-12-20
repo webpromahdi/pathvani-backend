@@ -26,6 +26,12 @@ const submitDiagnosticRateLimiter = createRateLimiter({
 	message: "Too many diagnostic submission attempts. Please try again later.",
 });
 
+const retryAnalysisRateLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	max: 5,
+	message: "Too many diagnostic retry attempts. Please try again later.",
+});
+
 router.get(
 	"/enrollments/:enrollmentId/status",
 	requireAuth("learner", "platform_admin"),
@@ -108,6 +114,23 @@ router.post(
 	}),
 	requireEnrollment({ paramName: "enrollmentId" }),
 	diagnoseController.submit,
+);
+
+router.get(
+	"/enrollments/:enrollmentId/analysis-status",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	diagnoseController.getAnalysisStatus,
+);
+
+router.post(
+	"/enrollments/:enrollmentId/retry-analysis",
+	requireAuth("learner"),
+	retryAnalysisRateLimiter,
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId" }),
+	diagnoseController.retryAnalysis,
 );
 
 router.get(

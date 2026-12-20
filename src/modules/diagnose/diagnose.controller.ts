@@ -2,6 +2,10 @@ import type { Request, Response } from "express";
 import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { diagnoseService } from "./diagnose.service.js";
+import {
+	getDiagnosticAnalysisStatus,
+	retryDiagnosticAnalysis,
+} from "./diagnose-analysis.service.js";
 import type {
 	GetCvQuery,
 	SaveDiagnosticDraftBody,
@@ -124,12 +128,35 @@ async function getReview(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
 	}
-
 	const result = await diagnoseService.getDiagnosticReviewSummary(req.enrollment);
 
 	sendResponse(res, {
 		statusCode: 200,
 		message: "Diagnostic review summary fetched successfully.",
+		data: result,
+	});
+}
+
+async function getAnalysisStatus(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+	const result = await getDiagnosticAnalysisStatus(req.enrollment);
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic analysis status fetched successfully.",
+		data: result,
+	});
+}
+
+async function retryAnalysis(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+	const result = await retryDiagnosticAnalysis(req.enrollment);
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic analysis retry completed successfully.",
 		data: result,
 	});
 }
@@ -177,6 +204,8 @@ export const diagnoseController = {
 	startOrResume,
 	saveDraft,
 	getReview,
+	getAnalysisStatus,
+	retryAnalysis,
 	submit,
 	getReport,
 };

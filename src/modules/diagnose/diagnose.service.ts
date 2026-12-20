@@ -70,6 +70,7 @@ import type {
 	SaveDiagnosticDraftBody,
 	SubmitDiagnosticBody,
 } from "./diagnose.validation.js";
+import { runDiagnosticAnalysis } from "./diagnose-analysis.service.js";
 
 const INITIAL_ESTIMATE_DISCLAIMER =
 	"This diagnostic result is an initial baseline estimate used to seed your Skill Map and Mastery starting point. It is not a professionally verified assessment or Readiness Passport.";
@@ -264,10 +265,10 @@ export interface DiagnosticReviewSummary {
 }
 
 export interface ProcessingDiagnosticSubmission {
-	status: "processing";
+	status: "processing" | "completed";
 	attemptId: string;
 	reportId: string;
-	analysisStatus: "processing";
+	analysisStatus: "processing" | "completed";
 	analysisStage: "answers_received";
 	answeredCount: number;
 	totalQuestions: number;
@@ -1789,11 +1790,18 @@ export async function submitDiagnosticAssessment(
 		);
 	}
 
-	return {
-		status: "processing",
+	const analyzed = await runDiagnosticAnalysis({
+		enrollment,
 		attemptId: existing.attempt.id,
 		reportId: submitted.id,
-		analysisStatus: "processing",
+	});
+
+	return {
+		status: analyzed.analysisStatus === "completed" ? "completed" : "processing",
+		attemptId: existing.attempt.id,
+		reportId: submitted.id,
+		analysisStatus:
+			analyzed.analysisStatus === "completed" ? "completed" : "processing",
 		analysisStage: "answers_received",
 		answeredCount,
 		totalQuestions,
@@ -1924,8 +1932,8 @@ export async function submitDiagnosticAssessmentLegacy(
 	);
 	const assessedRootSkillIds = new Set<string>();
 
-	const assessmentResponses: DiagnosticSkillGapInput["assessmentResponses"] =
-		mission.content.challenges.map((challenge) => {
+	const answeredQuestions: DiagnosticSkillGapInput["answeredQuestions"] =
+		mission.content.challenges.flatMap((challenge, index) => {
 			const matchedSkill = resolveChallengeRootSkill(
 				challenge.id,
 				mission.skillNodeId,
@@ -1935,12 +1943,20 @@ export async function submitDiagnosticAssessmentLegacy(
 			if (matchedSkill) {
 				assessedRootSkillIds.add(matchedSkill.id);
 			}
-			return {
-				questionPrompt: challenge.prompt,
-				skillNodeId: matchedSkill?.id,
-				learnerAnswer: finalResponses[challenge.id] ?? "",
+			const learnerAnswer = finalResponses[challenge.id];
+			if (!matchedSkill || !learnerAnswer?.trim()) return [];
+			return [{
+				questionId: challenge.id,
+				questionNumber: index + 1,
+				skillNodeId: matchedSkill.id,
+				areaId: challenge.areaId ?? "general",
+				topic: challenge.topic ?? challenge.prompt,
+				prompt: challenge.prompt,
+				learnerAnswer,
 				referenceAnswer: challenge.referenceAnswer,
-			};
+				requiredConcepts: challenge.requiredConcepts,
+				commonMisconceptions: challenge.commonMisconceptions,
+			}];
 		});
 
 	const redisCachedCvText = await getCachedCvText(
@@ -1954,12 +1970,33 @@ export async function submitDiagnosticAssessmentLegacy(
 	const cachedCvText = redisCachedCvText ?? legacyCachedCvText;
 
 	const aiInput: DiagnosticSkillGapInput = {
+		careerTrackTitle: careerTrack.name,
 		intakeSummary: buildIntakeSummaryText(
 			enrollment,
 			userRows[0]?.profile ?? {},
 		),
 		cvText: input.cvText ?? cachedCvText,
-		assessmentResponses,
+		assessmentAreas:
+			mission.content.assessmentAreas?.map((area) => ({
+				id: area.id,
+				skillNodeId: area.skillNodeId ?? null,
+				title: area.title,
+				description: area.description,
+			})) ?? [],
+		answeredQuestions,
+		unansweredQuestions: mission.content.challenges
+			.map((challenge, index) =>
+				answeredQuestions.some((question) => question.questionId === challenge.id)
+					? null
+					: {
+							questionId: challenge.id,
+							questionNumber: index + 1,
+							skillNodeId: challenge.skillNodeId ?? null,
+							areaId: challenge.areaId ?? "general",
+							topic: challenge.topic ?? challenge.prompt,
+						},
+			)
+			.filter((question) => question !== null),
 	};
 
 	const aiResult = await aiGatewayService.executeWorkflow({
@@ -1976,7 +2013,46 @@ export async function submitDiagnosticAssessmentLegacy(
 	});
 
 	// Mandatory server-side validation before writing any Score Ledger rows (AGENTS.md §1)
-	const parsedEvaluation = attemptEvaluationJsonSchema.safeParse(aiResult.data);
+	const legacyV1Shape = {
+		score: aiResult.data.overallScore ?? 0,
+		correctlyExplained:
+			aiResult.data.correctlyExplained ??
+			aiResult.data.questionEvaluations.flatMap((item) =>
+				item.correctlyExplained,
+			),
+		missingOrIncorrect:
+			aiResult.data.missingOrIncorrect ??
+			aiResult.data.questionEvaluations.flatMap((item) =>
+				item.missingOrIncorrect,
+			),
+		strength:
+			aiResult.data.strength ?? aiResult.data.findings.strengths.detail,
+		improvementPoint:
+			aiResult.data.improvementPoint ??
+			aiResult.data.findings.needsImprovement.detail,
+		referenceExplanation:
+			aiResult.data.referenceExplanation ??
+			aiResult.data.findings.missingConcept.detail,
+		recommendedAction: aiResult.data.priorities[0]?.practiceNext,
+		skillGapReport: {
+			strengths:
+				aiResult.data.strengths ?? [aiResult.data.findings.strengths.detail],
+			weakConcepts:
+				aiResult.data.weakConcepts ??
+				[aiResult.data.findings.needsImprovement.detail],
+			missingKnowledge:
+				aiResult.data.missingKnowledge ??
+				[aiResult.data.findings.missingConcept.detail],
+			communicationNotes:
+				aiResult.data.communicationNotes ??
+				[aiResult.data.findings.communication.detail],
+			recommendedPriorities:
+				aiResult.data.recommendedPriorities ??
+				aiResult.data.priorities.map((priority) => priority.title),
+			skillSeedScores: aiResult.data.skillSeedScores,
+		},
+	};
+	const parsedEvaluation = attemptEvaluationJsonSchema.safeParse(legacyV1Shape);
 	if (!parsedEvaluation.success || !parsedEvaluation.data.skillGapReport) {
 		throw new AppError(
 			502,
