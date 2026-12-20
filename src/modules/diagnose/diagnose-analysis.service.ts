@@ -20,6 +20,7 @@ import {
 	roundTo2,
 	scoreLedgerService,
 } from "../scoring/index.js";
+import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
 
 function buildIntakeSummaryText(
 	enrollment: Enrollment,
@@ -279,6 +280,138 @@ export async function runDiagnosticAnalysis(params: {
 		const questionEvaluations = aiResult.data.questionEvaluations.filter(
 			(evaluation) => answeredIds.has(evaluation.questionId),
 		);
+		const assessmentAreas =
+			current.mission.content.assessmentAreas ??
+			rootSkills
+				.filter((skill) => rootSkillIds.has(skill.id))
+				.slice(0, 6)
+				.map((skill) => ({
+					id: skill.assessmentAreaKey ?? skill.slug,
+					title: skill.name,
+					description: skill.description ?? "",
+					icon: skill.icon ?? "code",
+					skillNodeId: skill.id,
+				}));
+		const skillMapNodes = assessmentAreas.slice(0, 6).map((area) => {
+			const matching = challenges
+				.map((challenge, index) => ({ challenge, questionNumber: index + 1 }))
+				.filter(
+					({ challenge }) =>
+						challenge.areaId === area.id ||
+						(area.skillNodeId &&
+							challenge.skillNodeId === area.skillNodeId),
+				);
+			const answeredQuestionNumbers = matching
+				.filter(({ challenge }) => answeredIds.has(challenge.id))
+				.map(({ questionNumber }) => questionNumber);
+			const questionNumbers = matching.map(
+				({ questionNumber }) => questionNumber,
+			);
+			const answeredSet = new Set(answeredQuestionNumbers);
+			const unassessedQuestionNumbers = questionNumbers.filter(
+				(number) => !answeredSet.has(number),
+			);
+			const scores = questionEvaluations
+				.filter((evaluation) =>
+					answeredQuestionNumbers.includes(evaluation.questionNumber),
+				)
+				.map((evaluation) => evaluation.score);
+			const estimate =
+				scores.length > 0
+					? roundTo2(
+							scores.reduce((sum, score) => sum + score, 0) / scores.length,
+						)
+					: null;
+			return {
+				areaId: area.id,
+				skillNodeId: area.skillNodeId ?? null,
+				title: area.title,
+				icon: area.icon ?? "code",
+				proficiency:
+					estimate === null
+						? ("not_assessed" as const)
+						: mapMasteryScoreToStatus(
+								estimate,
+								answeredQuestionNumbers.length,
+								{ hasNonDiagnosticEvidence: false },
+							),
+				estimate,
+				questionNumbers,
+				answeredQuestionNumbers,
+				unassessedQuestionNumbers,
+			};
+		});
+		const skillAssessments = rootSkills
+			.filter((skill) => rootSkillIds.has(skill.id))
+			.map((skill) => {
+				const score = sanitizedScores[skill.id];
+				const answeredQuestionCount = answeredQuestions
+					.filter((question) => question.skillNodeId === skill.id).length;
+				const status =
+					score === undefined
+						? ("not_assessed" as const)
+						: mapMasteryScoreToStatus(score, answeredQuestionCount, {
+								hasNonDiagnosticEvidence: false,
+							});
+				return {
+					skillNodeId: skill.id,
+					slug: skill.slug,
+					name: skill.name,
+					areaId:
+						skill.assessmentAreaKey ??
+						skillMapNodes.find((node) => node.skillNodeId === skill.id)?.areaId ??
+						"general",
+					weight: skill.weight
+						? Number(skill.weight)
+						: 0,
+					isMustHave: skill.isMustHave,
+					status,
+					seededScore: score ?? null,
+					answeredQuestions: answeredQuestionCount,
+					totalQuestions: challenges.filter(
+						(challenge) => challenge.skillNodeId === skill.id,
+					).length,
+					conceptNotes: [],
+				};
+			});
+		const persistedQuestionFeedback = challenges.map((challenge, index) => {
+			const evaluation = questionEvaluations.find(
+				(item) => item.questionId === challenge.id,
+			);
+			if (!evaluation) {
+				return {
+					questionNumber: index + 1,
+					questionId: challenge.id,
+					topic: challenge.topic ?? challenge.prompt,
+					skillNodeId: challenge.skillNodeId ?? null,
+					areaId: challenge.areaId ?? "general",
+					status: "unassessed" as const,
+					score: null,
+					correctlyExplained: [],
+					missingOrIncorrect: [],
+					strengthNote:
+						"No response submitted, so this question was not assessed.",
+					improvementNote: null,
+					communicationNote: null,
+					referenceExplanation: null,
+				};
+			}
+			return {
+				questionNumber: evaluation.questionNumber,
+				questionId: evaluation.questionId,
+				topic: challenge.topic ?? challenge.prompt,
+				skillNodeId: evaluation.skillNodeId,
+				areaId: evaluation.areaId,
+				status: "assessed" as const,
+				score: evaluation.score,
+				correctlyExplained: evaluation.correctlyExplained,
+				missingOrIncorrect: evaluation.missingOrIncorrect,
+				strengthNote: evaluation.strengthNote,
+				improvementNote: evaluation.improvementNote,
+				communicationNote: evaluation.communicationNote,
+				referenceExplanation: evaluation.referenceExplanation,
+			};
+		});
 		const overallScore =
 			aiResult.data.overallScore === null
 				? null
@@ -356,21 +489,25 @@ export async function runDiagnosticAnalysis(params: {
 							questionNumbers: aiResult.data.findings.communication.questionNumbers,
 						},
 					},
-					questionFeedback: questionEvaluations.map((evaluation) => ({
-						questionNumber: evaluation.questionNumber,
-						questionId: evaluation.questionId,
-						topic: "Diagnostic response",
-						skillNodeId: evaluation.skillNodeId,
-						areaId: evaluation.areaId,
-						status: "assessed",
-						score: evaluation.score,
-						correctlyExplained: evaluation.correctlyExplained,
-						missingOrIncorrect: evaluation.missingOrIncorrect,
-						strengthNote: evaluation.strengthNote,
-						improvementNote: evaluation.improvementNote,
-						communicationNote: evaluation.communicationNote,
-						referenceExplanation: evaluation.referenceExplanation,
-					})),
+					questionFeedback: persistedQuestionFeedback,
+					skillAssessments,
+					skillMapNodes,
+					unassessedAreas: skillMapNodes
+						.filter((node) => node.unassessedQuestionNumbers.length > 0)
+						.map((node) => ({
+							areaId: node.areaId,
+							areaTitle: node.title,
+							skillNodeId: node.skillNodeId,
+							questionNumbers: node.unassessedQuestionNumbers,
+						})),
+					unassessedReportNote:
+						unansweredQuestions.length > 0
+							? `${unansweredQuestions.length} diagnostic question${unansweredQuestions.length === 1 ? " was" : "s were"} not answered and were not assessed.`
+							: null,
+					unassessedRankingNote:
+						unansweredQuestions.length > 0
+							? "Unanswered areas were excluded from weakness rankings."
+							: null,
 					priorities: aiResult.data.priorities.map((priority, index) => ({
 						id: `diagnostic-priority-${index + 1}`,
 						rank: index + 1,

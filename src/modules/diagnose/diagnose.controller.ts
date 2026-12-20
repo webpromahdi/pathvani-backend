@@ -6,6 +6,7 @@ import {
 	getDiagnosticAnalysisStatus,
 	retryDiagnosticAnalysis,
 } from "./diagnose-analysis.service.js";
+import { buildDiagnosticSkillMap } from "./diagnose-skill-map.service.js";
 import type {
 	GetCvQuery,
 	SaveDiagnosticDraftBody,
@@ -161,6 +162,20 @@ async function retryAnalysis(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function getSkillMap(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+	const result = await buildDiagnosticSkillMap({
+		enrollment: req.enrollment,
+	});
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Initial Skill Map fetched successfully.",
+		data: result,
+	});
+}
+
 async function submit(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
@@ -206,6 +221,7 @@ export const diagnoseController = {
 	getReview,
 	getAnalysisStatus,
 	retryAnalysis,
+	getSkillMap,
 	submit,
 	getReport,
 };

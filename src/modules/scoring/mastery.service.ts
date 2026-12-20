@@ -84,6 +84,7 @@ interface SkillTimelineEvent {
 	score: number;
 	occurredAt: Date;
 	sortKey: string;
+	eventType?: LedgerEventType;
 }
 
 interface FreshnessIntervalComputation {
@@ -115,6 +116,7 @@ export function isFreshnessPauseDay(day: SprintDay): boolean {
 export function mapMasteryScoreToStatus(
 	effectiveMastery: number,
 	assessmentsCount: number,
+	options?: { hasNonDiagnosticEvidence?: boolean },
 ): SkillMapStatus {
 	if (assessmentsCount === 0) {
 		return "not_assessed";
@@ -128,7 +130,7 @@ export function mapMasteryScoreToStatus(
 	if (effectiveMastery < 80) {
 		return "proficient";
 	}
-	return "mastered";
+	return options?.hasNonDiagnosticEvidence ? "mastered" : "proficient";
 }
 
 /**
@@ -444,6 +446,7 @@ export function calculateMasteryAndFreshness(
 			score: clamp(entry.effectiveNormalizedScore, 0, 100),
 			occurredAt: orig.createdAt,
 			sortKey: orig.id,
+			eventType: orig.eventType,
 		});
 	}
 
@@ -467,6 +470,7 @@ export function calculateMasteryAndFreshness(
 				score: clamp(criterion.normalizedScore, 0, 100),
 				occurredAt: sc.submittedAt,
 				sortKey: `${sc.scorecardId}:${idx}`,
+				eventType: "mentor_scorecard",
 			});
 		}
 	}
@@ -600,7 +604,17 @@ export function calculateMasteryAndFreshness(
 			);
 		}
 
-		const status = mapMasteryScoreToStatus(effectiveMastery, assessmentsCount);
+		const hasNonDiagnosticEvidence = events.some(
+			(event) =>
+				event.kind === "assessment" &&
+				event.eventType !== undefined &&
+				event.eventType !== "diagnostic",
+		);
+		const status = mapMasteryScoreToStatus(
+			effectiveMastery,
+			assessmentsCount,
+			{ hasNonDiagnosticEvidence },
+		);
 
 		const skillTopics = topicCheckpoints.filter(
 			(topic) => topic.parentSkillNodeId === skill.id,
