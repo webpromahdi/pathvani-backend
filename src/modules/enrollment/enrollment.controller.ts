@@ -7,12 +7,14 @@ import type {
 	CompleteIntakeProfileInput,
 	CreateEnrollmentInput,
 	EnrollmentIdParams,
+	LearnerJourneyQuery,
 	ListEnrollmentsAdminQuery,
 	ListMyEnrollmentsQuery,
 	SaveIntakeDraftInput,
 	SwitchEnrollmentCareerTrackInput,
 	UpdateIntakeProfileInput,
 } from "./enrollment.validation.js";
+import { learnerJourneyService } from "./learner-journey.service.js";
 
 async function createEnrollment(req: Request, res: Response): Promise<void> {
 	if (!req.user) {
@@ -175,6 +177,50 @@ async function assignBatch(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function getCareerTrackOverview(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const overview = await learnerJourneyService.getCareerTrackOverview(
+		req.enrollment,
+		{
+			includeInactiveTrack: true,
+		},
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Career Track overview fetched successfully.",
+		data: overview,
+	});
+}
+
+async function getLearnerJourney(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const query =
+		(res.locals.validatedQuery as LearnerJourneyQuery | undefined) ?? {};
+	const journey = await learnerJourneyService.getLearnerJourney(
+		req.user.id,
+		query.enrollmentId,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Learner journey fetched successfully.",
+		data: journey,
+	});
+}
+
 export const enrollmentController = {
 	createEnrollment,
 	switchCareerTrack,
@@ -183,6 +229,8 @@ export const enrollmentController = {
 	listMyEnrollments,
 	listEnrollmentsAdmin,
 	getEnrollmentById,
+	getCareerTrackOverview,
+	getLearnerJourney,
 	updateIntakeProfile,
 	assignBatch,
 };

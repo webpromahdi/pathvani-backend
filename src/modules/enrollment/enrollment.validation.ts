@@ -55,6 +55,18 @@ export const enrollmentIdParamsSchema = z
 	})
 	.strict();
 
+export const enrollmentOverviewParamsSchema = z
+	.object({
+		enrollmentId: z.uuid("Invalid enrollment ID"),
+	})
+	.strict();
+
+export const learnerJourneyQuerySchema = z
+	.object({
+		enrollmentId: z.uuid("Invalid enrollment ID").optional(),
+	})
+	.strict();
+
 export const intakeProfileInputSchema = z
 	.object({
 		targetRole: z
@@ -154,10 +166,7 @@ export const saveIntakeDraftSchema = z
 			.array(z.string().trim().max(120))
 			.max(15)
 			.optional(),
-		selfReportedSkills: z
-			.array(z.string().trim().max(80))
-			.max(30)
-			.optional(),
+		selfReportedSkills: z.array(z.string().trim().max(80)).max(30).optional(),
 		targetRole: z.string().max(160).optional(),
 		goals: z.string().max(1000).optional(),
 	})
@@ -341,6 +350,10 @@ export const assignEnrollmentBatchSchema = z
 	});
 
 export type EnrollmentIdParams = z.infer<typeof enrollmentIdParamsSchema>;
+export type EnrollmentOverviewParams = z.infer<
+	typeof enrollmentOverviewParamsSchema
+>;
+export type LearnerJourneyQuery = z.infer<typeof learnerJourneyQuerySchema>;
 export type IntakeProfileInput = z.infer<typeof intakeProfileInputSchema>;
 export type CreateEnrollmentInput = z.infer<typeof createEnrollmentSchema>;
 export type SwitchEnrollmentCareerTrackInput = z.infer<

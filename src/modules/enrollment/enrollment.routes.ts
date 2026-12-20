@@ -8,6 +8,7 @@ import {
 	completeIntakeProfileSchema,
 	createEnrollmentSchema,
 	enrollmentIdParamsSchema,
+	enrollmentOverviewParamsSchema,
 	listEnrollmentsAdminQuerySchema,
 	listMyEnrollmentsQuerySchema,
 	saveIntakeDraftSchema,
@@ -44,6 +45,14 @@ router.get(
 	validateRequest({ params: enrollmentIdParamsSchema }),
 	requireEnrollment({ paramName: "id", allowAdmin: true }),
 	enrollmentController.getEnrollmentById,
+);
+
+router.get(
+	"/:enrollmentId/career-track-overview",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentOverviewParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	enrollmentController.getCareerTrackOverview,
 );
 
 router.patch(

@@ -7,6 +7,7 @@ import {
 	type SkillNode,
 	skillNodes,
 } from "../../db/schema/career-track.js";
+import type { DiagnosticReport } from "../../db/schema/diagnose.js";
 import {
 	type CvAssetJson,
 	cvAssetJsonSchema,
@@ -43,6 +44,11 @@ import { getActiveConfiguration } from "../configuration/configuration.service.j
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../configuration/configuration.validation.js";
 import { normalizeOnboardingState } from "../enrollment/enrollment.service.js";
 import {
+	type DiagnosticLifecycleStatus,
+	type FreeDiagnosticEntitlement,
+	loadEnrollmentDiagnosticContext,
+} from "../enrollment/learner-journey.service.js";
+import {
 	clamp,
 	getEnrollmentReadiness,
 	parseNumeric,
@@ -73,13 +79,21 @@ export interface DiagnosticStatusResponse {
 	enrollmentId: string;
 	careerTrackId: string;
 	accessTier: Enrollment["accessTier"];
-	status: "not_started" | "in_progress" | "completed";
+	status: DiagnosticLifecycleStatus;
+	analysisStatus: DiagnosticReport["analysisStatus"] | null;
+	analysisStage: string | null;
 	freeAttemptUsed: boolean;
 	attemptId: string | null;
 	currentStage: string | null;
+	answeredCount: number;
+	flaggedCount: number;
+	totalQuestions: number;
 	hasCvAttached: boolean;
 	cvAsset: CvAssetJson | null;
 	intakeProfileCompleted: boolean;
+	onboardingCompleted: boolean;
+	entitlement: FreeDiagnosticEntitlement;
+	retryEligible: boolean;
 	reportAvailable: boolean;
 	startedAt: Date | null;
 	submittedAt: Date | null;
@@ -610,35 +624,37 @@ function buildRecommendedJourney(params: {
 }
 
 /**
- * Returns the learner's current Diagnose onboarding & assessment status.
+ * Returns the learner's current Diagnose onboarding, assessment progress,
+ * analysis lifecycle, and learner-level free diagnostic entitlement status.
  */
 export async function getDiagnosticStatus(
 	enrollment: Enrollment,
 ): Promise<DiagnosticStatusResponse> {
-	const existing = await findDiagnosticAttemptForEnrollment(enrollment.id);
-
-	let status: DiagnosticStatusResponse["status"] = "not_started";
-	if (existing) {
-		status =
-			existing.attempt.status === "in_progress" ? "in_progress" : "completed";
-	}
-
-	const intakeProfileCompleted = isProfileCompleted(enrollment);
+	const { onboarding, diagnostic, entitlement } =
+		await loadEnrollmentDiagnosticContext(enrollment);
 
 	return {
 		enrollmentId: enrollment.id,
 		careerTrackId: enrollment.careerTrackId,
 		accessTier: enrollment.accessTier,
-		status,
-		freeAttemptUsed: status === "completed",
-		attemptId: existing?.attempt.id ?? null,
-		currentStage: existing?.attempt.currentStage ?? null,
-		hasCvAttached: enrollment.cvAsset !== null,
+		status: diagnostic.status,
+		analysisStatus: diagnostic.analysisStatus,
+		analysisStage: diagnostic.analysisStage,
+		freeAttemptUsed: entitlement.freeAttemptsUsed > 0,
+		attemptId: diagnostic.attemptId,
+		currentStage: diagnostic.currentStage,
+		answeredCount: diagnostic.answeredCount,
+		flaggedCount: diagnostic.flaggedCount,
+		totalQuestions: diagnostic.totalQuestions,
+		hasCvAttached: enrollment.cvAsset !== null && !onboarding.cvExpired,
 		cvAsset: enrollment.cvAsset ?? null,
-		intakeProfileCompleted,
-		reportAvailable: status === "completed",
-		startedAt: existing?.attempt.startedAt ?? null,
-		submittedAt: existing?.attempt.submittedAt ?? null,
+		intakeProfileCompleted: onboarding.profileComplete,
+		onboardingCompleted: onboarding.onboardingCompleted,
+		entitlement,
+		retryEligible: diagnostic.retryEligible,
+		reportAvailable: diagnostic.status === "completed",
+		startedAt: diagnostic.startedAt,
+		submittedAt: diagnostic.submittedAt,
 	};
 }
 
