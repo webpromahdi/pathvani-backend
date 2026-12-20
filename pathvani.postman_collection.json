@@ -2395,6 +2395,115 @@
 						"description": "Learner (own enrollment) or Platform Admin. Returns the completed diagnostic Skill-Gap Report, initial Skill Map baseline (marked as initial estimate), Readiness baseline, and recommended preparation journey."
 					},
 					"response": []
+				},
+				{
+					"name": "7. Get Diagnostic Session (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+							]
+						},
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/session",
+							"host": ["{{baseUrl}}"],
+							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "session"]
+						},
+						"description": "Returns the sanitized pinned Skill Test session with no reference answers or rubrics."
+					},
+					"response": []
+				},
+				{
+					"name": "8. Get Diagnostic Review Summary (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+							]
+						},
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/review",
+							"host": ["{{baseUrl}}"],
+							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "review"]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "9. Get Diagnostic Analysis Status (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+							]
+						},
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/analysis-status",
+							"host": ["{{baseUrl}}"],
+							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "analysis-status"]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "10. Retry Failed Diagnostic Analysis (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+							]
+						},
+						"method": "POST",
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/retry-analysis",
+							"host": ["{{baseUrl}}"],
+							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "retry-analysis"]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "11. Get Initial Skill Map (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+							]
+						},
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/skill-map",
+							"host": ["{{baseUrl}}"],
+							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "skill-map"]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "12. Get Recommended Preparation Priorities (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+							]
+						},
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/priorities",
+							"host": ["{{baseUrl}}"],
+							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "priorities"]
+						}
+					},
+					"response": []
 				}
 			]
 		},
