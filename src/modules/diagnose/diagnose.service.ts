@@ -71,6 +71,10 @@ import type {
 	SubmitDiagnosticBody,
 } from "./diagnose.validation.js";
 import { runDiagnosticAnalysis } from "./diagnose-analysis.service.js";
+import {
+	mapPersistedDiagnosticReport,
+	type MappedDiagnosticReport,
+} from "./diagnose-report.mapper.js";
 
 const INITIAL_ESTIMATE_DISCLAIMER =
 	"This diagnostic result is an initial baseline estimate used to seed your Skill Map and Mastery starting point. It is not a professionally verified assessment or Readiness Passport.";
@@ -2281,9 +2285,36 @@ function buildInitialSkillMapItems(
  */
 export async function getDiagnosticReport(
 	enrollment: Enrollment,
-): Promise<DiagnosticReportResponse> {
+): Promise<DiagnosticReportResponse | MappedDiagnosticReport> {
+	const persistedRows = await getDb()
+		.select()
+		.from(diagnosticReports)
+		.where(eq(diagnosticReports.enrollmentId, enrollment.id))
+		.limit(1);
+	const persisted = persistedRows[0];
+	if (persisted) {
+		if (persisted.analysisStatus === "processing") {
+			throw new AppError(
+				409,
+				"DIAGNOSTIC_ANALYSIS_IN_PROGRESS",
+				"Diagnostic analysis is still processing. Poll the analysis-status endpoint.",
+			);
+		}
+		if (persisted.analysisStatus === "failed") {
+			throw new AppError(
+				409,
+				"DIAGNOSTIC_ANALYSIS_FAILED",
+				"Diagnostic analysis failed. Use retry-analysis to try again.",
+				[{ path: "retryEligible", message: "true" }],
+			);
+		}
+	}
+
 	const existing = await findDiagnosticAttemptForEnrollment(enrollment.id);
 	if (existing?.attempt.status !== "evaluated") {
+		if (persisted?.analysisStatus === "completed") {
+			// Continue below: persisted completion is authoritative even if attempt status is stale.
+		} else {
 		throw new AppError(
 			404,
 			"DIAGNOSTIC_REPORT_NOT_FOUND",
@@ -2291,9 +2322,90 @@ export async function getDiagnosticReport(
 				? "Your diagnostic assessment is still in progress. Submit it to generate your Skill-Gap Report."
 				: "No completed diagnostic report found for this enrollment.",
 		);
+		}
 	}
 
-	const { attempt } = existing;
+	const attemptRows = persisted
+		? await getDb()
+				.select()
+				.from(missionAttempts)
+				.where(eq(missionAttempts.id, persisted.attemptId))
+				.limit(1)
+		: [];
+	const attempt =
+		existing?.attempt ??
+		attemptRows[0];
+	if (!attempt) {
+		throw new AppError(
+			404,
+			"DIAGNOSTIC_REPORT_NOT_FOUND",
+			"No completed diagnostic report attempt was found.",
+		);
+	}
+	const [{ careerTrack, activePack }, rootSkills, readiness] =
+		await Promise.all([
+			getActiveTrackWithPack(enrollment.careerTrackId),
+			loadTrackRootSkills(enrollment.careerTrackId),
+			getEnrollmentReadiness(enrollment, { historyLimit: 1 }),
+		]);
+	const initialSkillMap = persisted
+		? buildInitialSkillMapItems(
+				rootSkills,
+				activePack,
+				persisted.legacySkillGapReport?.skillSeedScores ??
+					persisted.skillAssessments.reduce<Record<string, number>>(
+						(scores, skill) => {
+							if (skill.seededScore !== null) {
+								scores[skill.skillNodeId] = skill.seededScore;
+							}
+							return scores;
+						},
+						{},
+					),
+				readiness.mastery.skills,
+			)
+		: buildInitialSkillMapItems(
+				rootSkills,
+				activePack,
+				existing?.attempt.aiEvaluation?.skillGapReport?.skillSeedScores ?? {},
+				readiness.mastery.skills,
+			);
+	const requiredCheckpointsRemaining =
+		readiness.mastery.missingCheckpointTopicIds.length;
+	const recommendedJourney = buildRecommendedJourney({
+		enrollment,
+		careerTrack,
+		initialSkillMap,
+		requiredCheckpointsRemaining,
+		aiPriorities:
+			persisted?.priorities.map((priority) => priority.title) ??
+			existing?.attempt.aiEvaluation?.skillGapReport?.recommendedPriorities ??
+			[],
+	});
+	const readinessBaseline = {
+		overallMastery: roundTo2(readiness.mastery.overallMastery),
+		preMentorScore: readiness.scores.preMentorScore,
+		preMentorMaxPoints: readiness.scores.preMentorMaxPoints,
+		readinessScore: readiness.scores.readinessScore,
+		mentorStatus: readiness.mentor.status,
+	};
+
+	if (persisted?.analysisStatus === "completed") {
+		return mapPersistedDiagnosticReport({
+			report: persisted,
+			attempt,
+			enrollment,
+			careerTrack,
+			activePack,
+			rootSkills,
+			cvAsset: enrollment.cvAsset ?? null,
+			initialSkillMap,
+			readinessBaseline,
+			recommendedJourney,
+			disclaimer: INITIAL_ESTIMATE_DISCLAIMER,
+		});
+	}
+
 	const evaluation = attempt.aiEvaluation;
 	const skillGapReport = evaluation?.skillGapReport;
 	if (!evaluation || !skillGapReport) {
@@ -2303,20 +2415,6 @@ export async function getDiagnosticReport(
 			"Diagnostic Skill-Gap Report data is unavailable for this attempt.",
 		);
 	}
-
-	const [{ careerTrack, activePack }, rootSkills, readiness] =
-		await Promise.all([
-			getActiveTrackWithPack(enrollment.careerTrackId),
-			loadTrackRootSkills(enrollment.careerTrackId),
-			getEnrollmentReadiness(enrollment, { historyLimit: 1 }),
-		]);
-
-	const initialSkillMap = buildInitialSkillMapItems(
-		rootSkills,
-		activePack,
-		skillGapReport.skillSeedScores,
-		readiness.mastery.skills,
-	);
 
 	return {
 		enrollmentId: enrollment.id,
