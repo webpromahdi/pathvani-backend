@@ -20,6 +20,12 @@ const cvUploadRateLimiter = createRateLimiter({
 	message: "Too many CV upload attempts. Please try again later.",
 });
 
+const submitDiagnosticRateLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	max: 10,
+	message: "Too many diagnostic submission attempts. Please try again later.",
+});
+
 router.get(
 	"/enrollments/:enrollmentId/status",
 	requireAuth("learner", "platform_admin"),
@@ -84,9 +90,18 @@ router.patch(
 	diagnoseController.saveDraft,
 );
 
+router.get(
+	"/enrollments/:enrollmentId/review",
+	requireAuth("learner"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId" }),
+	diagnoseController.getReview,
+);
+
 router.post(
 	"/enrollments/:enrollmentId/submit",
 	requireAuth("learner"),
+	submitDiagnosticRateLimiter,
 	validateRequest({
 		params: enrollmentIdParamsSchema,
 		body: submitDiagnosticBodySchema,
