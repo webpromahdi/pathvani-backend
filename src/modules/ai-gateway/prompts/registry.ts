@@ -13,8 +13,6 @@ import {
 	cvAnalysisOutputSchema,
 	type DiagnosticQuestionSetOutput,
 	diagnosticQuestionSetOutputSchema,
-	type DiagnosticSkillGapOutput,
-	diagnosticSkillGapOutputSchema,
 	type DiagnosticSkillGapV2Output,
 	diagnosticSkillGapV2OutputSchema,
 	type MissionEvaluationOutput,
@@ -230,9 +228,14 @@ export const PROMPT_REGISTRY: {
 				)
 				.join("\n\n");
 			const unanswered = input.unansweredQuestions
-				.map((q) => `Q${q.questionNumber} [questionId=${q.questionId}, areaId=${q.areaId}]`)
+				.map(
+					(q) =>
+						`Q${q.questionNumber} [questionId=${q.questionId}, areaId=${q.areaId}]`,
+				)
 				.join(", ");
-			parts.push(`Answered Diagnostic Responses:\n${formattedResponses || "None"}`);
+			parts.push(
+				`Answered Diagnostic Responses:\n${formattedResponses || "None"}`,
+			);
 			if (unanswered) {
 				parts.push(`Unanswered Questions (NOT ASSESSED): ${unanswered}`);
 			}
@@ -245,13 +248,31 @@ export const PROMPT_REGISTRY: {
 			if (input.answeredQuestions.length === 0) {
 				return {
 					overallScore: null,
-					summary: "No answers were submitted, so this diagnostic provides no assessed baseline.",
+					summary:
+						"No answers were submitted, so this diagnostic provides no assessed baseline.",
 					questionEvaluations: [],
 					findings: {
-						strengths: { headline: "No assessed strengths", detail: "No questions were answered.", questionNumbers: [] },
-						needsImprovement: { headline: "No weakness ranking", detail: "Unanswered questions are not treated as incorrect.", questionNumbers: [] },
-						missingConcept: { headline: "No missing concepts inferred", detail: "No submitted evidence is available.", questionNumbers: [] },
-						communication: { headline: "No communication findings", detail: "No written answers were available for observable communication review.", questionNumbers: [] },
+						strengths: {
+							headline: "No assessed strengths",
+							detail: "No questions were answered.",
+							questionNumbers: [],
+						},
+						needsImprovement: {
+							headline: "No weakness ranking",
+							detail: "Unanswered questions are not treated as incorrect.",
+							questionNumbers: [],
+						},
+						missingConcept: {
+							headline: "No missing concepts inferred",
+							detail: "No submitted evidence is available.",
+							questionNumbers: [],
+						},
+						communication: {
+							headline: "No communication findings",
+							detail:
+								"No written answers were available for observable communication review.",
+							questionNumbers: [],
+						},
 					},
 					priorities: [],
 					skillSeedScores: {},
@@ -270,18 +291,29 @@ export const PROMPT_REGISTRY: {
 					score: overlap.score,
 					correctlyExplained: overlap.matched,
 					missingOrIncorrect: overlap.missing,
-					strengthNote: overlap.matched[0] ? `Addressed ${overlap.matched[0]}.` : null,
-					improvementNote: overlap.missing[0] ? `Strengthen ${overlap.missing[0]}.` : null,
-					communicationNote: question.learnerAnswer.trim().length >= 80
-						? "The submitted response is sufficiently detailed for a clear explanation."
-						: "The submitted response could be more structured and include a concrete example.",
+					strengthNote: overlap.matched[0]
+						? `Addressed ${overlap.matched[0]}.`
+						: null,
+					improvementNote: overlap.missing[0]
+						? `Strengthen ${overlap.missing[0]}.`
+						: null,
+					communicationNote:
+						question.learnerAnswer.trim().length >= 80
+							? "The submitted response is sufficiently detailed for a clear explanation."
+							: "The submitted response could be more structured and include a concrete example.",
 					referenceExplanation: question.referenceAnswer,
 				};
 			});
 			const totalCount = questionEvaluations.length;
 			const baseScore = Math.min(
 				92,
-				Math.max(0, Math.round(questionEvaluations.reduce((sum, q) => sum + q.score, 0) / totalCount)),
+				Math.max(
+					0,
+					Math.round(
+						questionEvaluations.reduce((sum, q) => sum + q.score, 0) /
+							totalCount,
+					),
+				),
 			);
 
 			const skillSeedScores: Record<string, number> = {};
@@ -289,11 +321,14 @@ export const PROMPT_REGISTRY: {
 				skillSeedScores[question.skillNodeId] =
 					skillSeedScores[question.skillNodeId] === undefined
 						? question.score
-						: Math.round(((skillSeedScores[question.skillNodeId] ?? 0) + question.score) / 2);
+						: Math.round(
+								((skillSeedScores[question.skillNodeId] ?? 0) +
+									question.score) /
+									2,
+							);
 			}
 
 			const topSkills = rootSkills.slice(0, 2).map((s) => s.name);
-			const focusSkills = rootSkills.slice(2, 5).map((s) => s.name);
 
 			return {
 				overallScore: baseScore,
@@ -301,23 +336,35 @@ export const PROMPT_REGISTRY: {
 				questionEvaluations,
 				findings: {
 					strengths: {
-						headline: topSkills.length > 0 ? `Foundational familiarity in ${topSkills.join(", ")}` : "Initial technical strengths",
+						headline:
+							topSkills.length > 0
+								? `Foundational familiarity in ${topSkills.join(", ")}`
+								: "Initial technical strengths",
 						detail: "Based on concepts demonstrated in submitted answers.",
-						questionNumbers: questionEvaluations.filter((q) => q.score >= 66.67).map((q) => q.questionNumber),
+						questionNumbers: questionEvaluations
+							.filter((q) => q.score >= 66.67)
+							.map((q) => q.questionNumber),
 					},
 					needsImprovement: {
 						headline: "Deeper evidence is needed",
-						detail: "Strengthen explanations with concrete examples and trade-offs.",
-						questionNumbers: questionEvaluations.filter((q) => q.score < 66.67).map((q) => q.questionNumber),
+						detail:
+							"Strengthen explanations with concrete examples and trade-offs.",
+						questionNumbers: questionEvaluations
+							.filter((q) => q.score < 66.67)
+							.map((q) => q.questionNumber),
 					},
 					missingConcept: {
 						headline: "Concept gaps observed",
-						detail: "Missing concepts were inferred only from submitted answers.",
-						questionNumbers: questionEvaluations.filter((q) => q.missingOrIncorrect.length > 0).map((q) => q.questionNumber),
+						detail:
+							"Missing concepts were inferred only from submitted answers.",
+						questionNumbers: questionEvaluations
+							.filter((q) => q.missingOrIncorrect.length > 0)
+							.map((q) => q.questionNumber),
 					},
 					communication: {
 						headline: "Written communication",
-						detail: "Comments are based only on observable structure and explanatory detail.",
+						detail:
+							"Comments are based only on observable structure and explanatory detail.",
 						questionNumbers: questionEvaluations.map((q) => q.questionNumber),
 					},
 				},
@@ -328,9 +375,11 @@ export const PROMPT_REGISTRY: {
 						skillNodeId: q.skillNodeId,
 						areaId: q.areaId,
 						title: `Improve ${q.areaId}`,
-						whatToImprove: q.missingOrIncorrect.join(", ") || "Technical explanation",
+						whatToImprove:
+							q.missingOrIncorrect.join(", ") || "Technical explanation",
 						whyItMatters: "This concept is foundational for the target role.",
-						practiceNext: "Complete a focused Career Quest mission and explain the concept with a concrete example.",
+						practiceNext:
+							"Complete a focused Career Quest mission and explain the concept with a concrete example.",
 						questionNumbers: [q.questionNumber],
 					})),
 				skillSeedScores,

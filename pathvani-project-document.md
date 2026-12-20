@@ -130,14 +130,15 @@ Pathvani follows a B2C business model for candidates, supported by B2B recruitme
 The Free Plan allows candidates to:
 
 * Create and verify an account using an email address or phone number.  
-* Select a target Career Track.  
-* Upload a CV or resume.  
-* Complete an initial technical skills assessment.  
-* Receive an AI-generated skill-gap report.  
-* View their initial skill profile.  
-* Receive an overview of their recommended preparation journey.
+* Search for and select a target Career Track, with the option to switch tracks before starting the diagnostic assessment.  
+* Complete their candidate profile and upload a temporary CV or resume.  
+* View their My Career Track overview, including role-specific assessment coverage and expected diagnostic deliverables.  
+* Complete an initial technical skills assessment, with automatic progress saving and pre-submission review.  
+* Receive a persisted AI-generated skill-gap report.  
+* View their initial Skill Map.  
+* Receive ranked recommended preparation priorities and an overview of their recommended preparation journey.
 
-Each free learner receives one diagnostic assessment and one skill-gap report.
+Each free learner receives one diagnostic assessment and one skill-gap report across the platform. Once submitted, responses cannot be edited or retaken under the Free Plan; if analysis fails due to a technical issue, analysis can be retried using the saved submission without consuming another free attempt.
 
 The Free Plan does not provide access to Career Quest, Peer-to-Peer Mock Interviews, personalized weekly preparation, AI coaching or professional mentor-led Mock Interviews.
 
@@ -304,7 +305,9 @@ Passport viewers do not require an account.
 
 The candidate follows a structured career preparation journey.
 
-**Select Career Track → Diagnose → Obtain Preparation Access → Personalized Weekly Plan → Career Quest and Peer-to-Peer Mock Interviews → Earn Readiness Points → Unlock Professional Mock Interviews → Complete Expert Assessments → Receive Readiness Passport → Unlock Verified Jobs → Apply for Employment**
+**Select Career Track → Complete Profile and Upload CV → Diagnose → Obtain Preparation Access → Personalized Weekly Plan → Career Quest and Peer-to-Peer Mock Interviews → Earn Readiness Points → Unlock Professional Mock Interviews → Complete Expert Assessments → Receive Readiness Passport → Unlock Verified Jobs → Apply for Employment**
+
+Before obtaining paid preparation access, the candidate searches for and selects a target Career Track (changeable until the diagnostic assessment begins), completes their candidate profile and uploads a temporary CV, reviews their My Career Track overview and completes one free diagnostic assessment with progress saving and pre-submission review to receive an AI skill-gap report, initial Skill Map and ranked preparation priorities.
 
 Career Quest and Peer-to-Peer Mock Interviews operate in parallel throughout the preparation period.
 
@@ -341,11 +344,11 @@ Scoring weights and requirements are defined centrally through Pathvani's scorin
 
 ## **Feature 2: Diagnose — Skills Assessment and Gap Analysis**
 
-The Diagnose feature determines the candidate's current preparation level.
+The Diagnose feature determines the candidate's current preparation level through the My Career Track onboarding and free diagnostic assessment workflow.
 
 ### **Step 1: Career Track Selection**
 
-The candidate selects the professional role they intend to pursue.
+The candidate searches for and selects the professional role they intend to pursue, viewing a brief overview before confirming their choice.
 
 For example:
 
@@ -355,48 +358,61 @@ For example:
 * Network Engineer.  
 * Embedded Systems Engineer.
 
+The candidate may change their selected Career Track at any time before starting the diagnostic assessment. Once the assessment begins, the Career Track is locked for that diagnostic attempt.
+
 ### **Step 2: Candidate Information**
 
-The candidate provides relevant information, including:
+The candidate provides relevant background information, including:
 
 * Educational background.  
 * Existing technical skills.  
 * Previous training.  
 * Work or project experience.  
 * Target role.  
-* CV or resume.
+* Temporary CV or resume (PDF or DOCX).
+
+Candidate profile details save automatically as a draft until completed. Uploaded CV files remain private to the learner, can be replaced or removed and are subject to automatic retention expiry and deletion.
+
+Once the Career Track, candidate profile and CV are completed, the candidate views the My Career Track overview, which displays onboarding completion status, role-specific assessment coverage areas, expected diagnostic deliverables (Skill-Gap Report, Initial Skill Map and Recommended Preparation Priorities), remaining free diagnostic entitlement and the next available action. Completing both the candidate profile and CV upload is required before starting the diagnostic assessment.
 
 ### **Step 3: Diagnostic Assessment**
 
-The candidate completes a technical assessment based on the selected Career Track.
+Before starting, the candidate reviews role-specific test instructions, coverage areas, question formats, estimated duration (untimed) and free attempt rules. Questions are grounded in the selected Career Track's approved, versioned Role Knowledge Pack and Scoring Guide; reference answers and scoring rubrics are never exposed to the candidate.
+
+The candidate completes a technical assessment based on the selected Career Track, primarily through role-specific written responses.
 
 Assessment questions may include:
 
 * Fundamental technical concepts.  
-* Multiple-choice questions.  
 * Short written explanations.  
 * Conceptual comparisons.  
 * Technical reasoning.  
 * Basic problem-solving.  
-* Role-specific scenarios.
+* Role-specific scenarios.  
+* Multiple-choice questions, where configured.
+
+During the assessment, answers save automatically and the candidate can skip questions, flag questions for review, navigate across questions or save and exit to resume later. Before final submission, the candidate reviews a summary of answered, unanswered and flagged questions and may edit responses before confirming. Submitting with unanswered questions is permitted. Once submitted, responses are final and cannot be edited or retaken under the Free Plan.
 
 ### **Step 4: AI Skill-Gap Analysis**
 
-AI compares the candidate's demonstrated knowledge with the Career Track requirements.
+AI evaluates the candidate's submitted answers against the selected Career Track's approved Role Knowledge Pack and Scoring Guide, accepting technically valid explanations rather than requiring exact wording. Unanswered or skipped questions are treated strictly as not assessed rather than incorrect or zero-scoring. If analysis fails due to a technical issue, the saved submission is preserved and analysis can be retried without consuming another free attempt.
 
-The system identifies:
+The resulting persisted Skill-Gap Report identifies:
 
-* Existing strengths.  
-* Weak technical concepts.  
+* Existing strengths, supported by answer-specific evidence.  
+* Weak technical concepts needing improvement.  
 * Missing knowledge.  
-* Communication weaknesses observable in submitted answers.  
-* Recommended preparation priorities.
+* Communication weaknesses strictly observable in submitted written answers (never emotion recognition, facial analysis or personality inference).  
+* Clear notices for any areas left unassessed due to skipped questions.  
+* Ranked recommended preparation priorities explaining what to improve, why each topic matters for the Career Track and concrete next practice steps, excluding unassessed areas from weakness rankings.
 
 ### **Step 5: Initial Skill Map**
 
-The diagnostic results generate the candidate's initial Skill Map and seed the Mastery component of the Readiness Score.
+The diagnostic results generate the candidate's initial Skill Map—covering both role-specific assessment areas and the Career Track skill hierarchy using the platform's skill statuses (Not assessed, Needs improvement, Developing, Proficient and Mastered)—and seed the Mastery component of the Readiness Score for assessed skills only. Unassessed skills remain marked as Not assessed and do not receive zero-score entries.
 
-The diagnostic result is an initial estimate, not a professionally verified assessment.
+The diagnostic result is an initial estimate, not a professionally verified assessment. Diagnostic evidence alone cannot award Mastered status (which requires subsequent independent practice or professional assessment), does not award XP and leaves the Mentor component pending.
+
+After completion, candidates can review their Skill-Gap Report, Initial Skill Map and Recommended Preparation Priorities and return to My Career Track to view their completed status and revisit results at any time.
 
 ---
 

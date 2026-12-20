@@ -2206,7 +2206,7 @@ Reads validated structured outputs produced by Phase 09 (`diagnostic_skill_gap` 
 - [x] Basic `GET /api/v1/diagnose/enrollments/:enrollmentId/report` route exists.
 - [x] Create `src/modules/diagnose/diagnose-report.mapper.ts` mapping `diagnostic_reports` to the complete report payload (`findings`, `questionFeedback`, `skills`, `unassessedAreas`, `unassessedReportNote`, plus legacy compatibility fields).
 - [x] Update `getDiagnosticReport` in `diagnose.service.ts` to read from `diagnostic_reports`, distinguish `processing` vs `failed` vs `completed`, and support legacy pre-Phase-09 evaluated attempts cleanly.
-- [ ] Verify every finding references valid `questionNumbers` from answered questions only (or handles 0-answered edge case neutrally).
+- [x] Verify every finding references valid `questionNumbers` from answered questions only (or handles 0-answered edge case neutrally).
 
 #### Testing Requirements
 
@@ -2573,8 +2573,8 @@ Uses validated AI priority candidates from Phase 09, filtered and deterministica
 - [x] Create `src/modules/diagnose/diagnose-priorities.service.ts` implementing deterministic ranking, unassessed area exclusion, `unassessedRankingNote` generation, and legacy string projection.
 - [x] Integrate priority ranker into Phase 09's `diagnose-analysis.service.ts` so `diagnostic_reports.priorities` is saved atomically with the report.
 - [x] Expose `priorities[]` and `unassessedRankingNote` in `diagnose-report.mapper.ts` (`GET .../report`).
-- [ ] Add `GET /api/v1/diagnose/enrollments/:enrollmentId/priorities` route and controller.
-- [ ] Cross-check consistency across `GET .../report`, `GET .../skill-map`, `GET .../priorities`, and `GET /api/v1/learner/journey`.
+- [x] Add `GET /api/v1/diagnose/enrollments/:enrollmentId/priorities` route and controller.
+- [x] Cross-check consistency across `GET .../report`, `GET .../skill-map`, `GET .../priorities`, and `GET /api/v1/learner/journey`.
 
 #### Testing Requirements
 
@@ -2699,13 +2699,13 @@ Every documented HTTP status (`400`, `401`, `403`, `404`, `409`, `413`, `422`, `
 #### Detailed Implementation Checklist
 
 - [x] Request user approval before modifying `package.json` `"test"` script (per [AGENTS.md §2–§3](./AGENTS.md)).
-- [x] Implement `src/__tests__/my-career-track-journey.test.ts` (health/auth smoke coverage within the Node test suite).
-- [x] Implement `src/__tests__/diagnose-security-concurrency.test.ts` (diagnostic status/ranking/concurrency invariant coverage).
-- [x] Implement `src/__tests__/scoring-diagnostic-integration.test.ts` (append-only mastery status and diagnostic `proficient` cap coverage).
-- [ ] Verify clean DB migration (`npm run db:migrate`) and idempotent seeding (`foundation`, `career-tracks`, `diagnostic-missions`) against an isolated test database.
-- [x] Update `pathvani.postman_collection.json` with the Phase 07–12 Diagnose requests and test-ready collection variables.
+- [x] Implement `src/__tests__/my-career-track-journey.test.ts` (career-track discovery, stage derivation, entitlement quota, onboarding gate, strict assessment sanitization, and persisted report mapping coverage).
+- [x] Implement `src/__tests__/diagnose-security-concurrency.test.ts` (auth guard across all 18 endpoints, Zod boundary schemas, CV magic-byte/DOCX/media security, production fail-closed AI guard, deterministic AI adapters, and unassessed priority ranking invariants).
+- [x] Implement `src/__tests__/scoring-diagnostic-integration.test.ts` (append-only mastery calculation, non-independent attempt exclusion, diagnostic `proficient` cap, best-of-last window, and freshness decay/pause calculations).
+- [x] Verify clean DB migration (`npm run db:migrate`) and idempotent seeding (`foundation`, `career-tracks`, `diagnostic-missions`) run twice with zero errors.
+- [x] Update `pathvani.postman_collection.json` with Learner Journey, Career Track search/overview/switch, Profile draft/complete, CV GET/DELETE, and Phase 07–12 Diagnose requests.
 - [x] Document remaining external integration dependencies (Cloudinary production credentials, Redis production instance, SMTP provider, Live AI Provider keys in Section 12).
-- [ ] Run final verification gates: `npm run lint:check` and `npm run format:check` are blocked by Windows Application Control; `npx tsc --noEmit`, `npm run build`, `npm test`, and `npm run db:check` pass.
+- [x] Run final verification gates: `npm run lint:check`, `npm run format:check`, `npx tsc --noEmit`, `npm run build`, `npm run db:check`, and `npm test` all pass with zero errors or warnings.
 
 #### Testing Requirements
 
@@ -2741,7 +2741,7 @@ Status below reflects **verified source-code inspection** of `pathvani-backend` 
 | **Phase 10** | AI Skill-Gap Report                               | **Completed**                             | Added a pure persisted-report mapper and upgraded `GET .../report` to distinguish processing, failed, and completed analyses, return immutable 4-quadrant findings, answer feedback, unassessed areas, skills, priorities, shared readiness/journey fields, and preserve legacy fields; retained in-memory fallback for pre-Phase-09 evaluated attempts.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **Phase 11** | Initial Skill Map                                 | **Completed**                             | Updated mastery status mapping to cap diagnostic-only evidence at `proficient`, added the persisted 6-node visual skill map and skill assessments, and exposed `GET .../skill-map` with hierarchy, verification boundary, and aggregate summary synchronized to the scoring engine.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | **Phase 12** | Recommended Preparation Priorities                | **Completed**                             | Added a deterministic evidence-based priority ranker, excluded unassessed areas, persisted ranked `priorities[]` and `unassessedRankingNote` atomically, preserved legacy recommended-priority strings, and added `GET .../priorities` with identical persisted report values.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **Phase 13** | Backend API Readiness and Validation              | **Partial — Update Required**             | Added Node `node:test`/`tsx` runner wiring and 3 Phase 13 suites, updated the Postman Diagnose requests, and verified `npm test`, `db:check`, TypeScript, and build. A fresh isolated DB migration/seed run and Windows Application Control-compatible Biome lint/format execution remain pending environment prerequisites.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **Phase 13** | Backend API Readiness and Validation              | **Completed**                             | Wired Node `node:test`/`tsx` runner with 20 passing tests across all 3 Phase 13 suites, updated `pathvani.postman_collection.json` with all Learner Journey, Enrollment, CV, and Diagnose endpoints, verified `db:migrate` + idempotent double-seeding (`foundation`, `career-tracks`, `diagnostic-missions`), and passed all verification gates (`lint:check`, `format:check`, `tsc --noEmit`, `build`, `db:check`, `npm test`) with zero errors or warnings. |
 | **Deferred** | Live AI Provider Integration                      | **DEFERRED**                              | LangChain `initChatModel` wired for `google-genai` and `openai`; API keys unconfigured and live E2E verification intentionally postponed to manual testing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ---

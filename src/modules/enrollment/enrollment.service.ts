@@ -526,7 +526,11 @@ export async function switchEnrollmentCareerTrack(
 
 			const current = lockedRows[0];
 			if (!current) {
-				throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+				throw new AppError(
+					404,
+					"ENROLLMENT_NOT_FOUND",
+					"Enrollment not found.",
+				);
 			}
 
 			if (current.accessTier === "paid_pass") {
@@ -825,7 +829,12 @@ export async function completeIntakeProfile(
 				422,
 				"VALIDATION_ERROR",
 				"Add at least one technical skill.",
-				[{ path: "technicalSkills", message: "Add at least one technical skill" }],
+				[
+					{
+						path: "technicalSkills",
+						message: "Add at least one technical skill",
+					},
+				],
 			);
 		}
 
@@ -847,7 +856,10 @@ export async function completeIntakeProfile(
 		];
 
 		for (const [key, value] of optionalStringInputs) {
-			if (value === null || (typeof value === "string" && value.trim().length === 0)) {
+			if (
+				value === null ||
+				(typeof value === "string" && value.trim().length === 0)
+			) {
 				clearedFields.add(key);
 			}
 			assignOptionalStringField(mergedRaw, key, value);
@@ -964,7 +976,10 @@ export async function updateIntakeProfile(
 		];
 
 		for (const [key, value] of optionalStringInputs) {
-			if (value === null || (typeof value === "string" && value.trim().length === 0)) {
+			if (
+				value === null ||
+				(typeof value === "string" && value.trim().length === 0)
+			) {
 				clearedFields.add(key);
 			}
 			assignOptionalStringField(mergedRaw, key, value);

@@ -4,10 +4,7 @@ import type {
 	SkillNode,
 } from "../../db/schema/career-track.js";
 import type { DiagnosticReport } from "../../db/schema/diagnose.js";
-import type {
-	CvAssetJson,
-	Enrollment,
-} from "../../db/schema/enrollment.js";
+import type { CvAssetJson, Enrollment } from "../../db/schema/enrollment.js";
 import type { MissionAttempt } from "../../db/schema/quest-mission.js";
 
 export interface MappedDiagnosticReport {
@@ -110,7 +107,6 @@ export function mapPersistedDiagnosticReport(params: {
 		attempt,
 		enrollment,
 		careerTrack,
-		activePack,
 		rootSkills,
 		initialSkillMap,
 	} = params;
@@ -179,9 +175,12 @@ export function mapPersistedDiagnosticReport(params: {
 	const legacySkillGapReport = {
 		strengths: legacy?.strengths ?? [findings.strengths.detail],
 		weakConcepts: legacy?.weakConcepts ?? [findings.needsImprovement.detail],
-		missingKnowledge: legacy?.missingKnowledge ?? [findings.missingConcept.detail],
-		communicationNotes:
-			legacy?.communicationNotes ?? [findings.communication.detail],
+		missingKnowledge: legacy?.missingKnowledge ?? [
+			findings.missingConcept.detail,
+		],
+		communicationNotes: legacy?.communicationNotes ?? [
+			findings.communication.detail,
+		],
 		recommendedPriorities:
 			legacy?.recommendedPriorities ??
 			report.priorities.map((priority) => priority.title),
@@ -250,17 +249,13 @@ export function mapPersistedDiagnosticReport(params: {
 		recommendedJourney: params.recommendedJourney,
 		cvAsset: params.cvAsset,
 		evaluation: {
-			strength:
-				evaluation?.strength ??
-				findings.strengths.detail,
+			strength: evaluation?.strength ?? findings.strengths.detail,
 			improvementPoint:
-				evaluation?.improvementPoint ??
-				findings.needsImprovement.detail,
+				evaluation?.improvementPoint ?? findings.needsImprovement.detail,
 			correctlyExplained: evaluation?.correctlyExplained ?? [],
 			missingOrIncorrect: evaluation?.missingOrIncorrect ?? [],
 			referenceExplanation:
-				evaluation?.referenceExplanation ??
-				findings.missingConcept.detail,
+				evaluation?.referenceExplanation ?? findings.missingConcept.detail,
 			recommendedAction: evaluation?.recommendedAction,
 		},
 		aiMetadata: {

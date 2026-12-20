@@ -130,7 +130,9 @@ async function getReview(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
 	}
-	const result = await diagnoseService.getDiagnosticReviewSummary(req.enrollment);
+	const result = await diagnoseService.getDiagnosticReviewSummary(
+		req.enrollment,
+	);
 
 	sendResponse(res, {
 		statusCode: 200,
