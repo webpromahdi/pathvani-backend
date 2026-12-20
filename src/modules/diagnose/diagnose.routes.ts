@@ -57,6 +57,14 @@ router.delete(
 	diagnoseController.deleteCv,
 );
 
+router.get(
+	"/enrollments/:enrollmentId/session",
+	requireAuth("learner"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId" }),
+	diagnoseController.getSession,
+);
+
 router.post(
 	"/enrollments/:enrollmentId/start",
 	requireAuth("learner"),

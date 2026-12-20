@@ -56,6 +56,12 @@ import {
 	roundTo2,
 	scoreLedgerService,
 } from "../scoring/index.js";
+import {
+	buildLearnerDiagnosticAssessment,
+	findLatestApprovedDiagnosticMissionForPack,
+	type LearnerDiagnosticAssessment,
+	resolveDiagnosticMissionConfig,
+} from "./diagnose-config.service.js";
 import type {
 	GetCvQuery,
 	SaveDiagnosticDraftBody,
@@ -141,6 +147,33 @@ export interface OnboardingCompletionStatus {
 	cvExpired: boolean;
 	onboardingCompleted: boolean;
 	missingSteps: ErrorDetail[];
+}
+
+export interface LearnerDiagnosticAttemptSummary {
+	id: string;
+	enrollmentId: string;
+	missionId: string;
+	packId: string;
+	attemptNumber: number;
+	status: MissionAttempt["status"];
+	currentStage: string;
+	responses: Record<string, unknown>;
+	flaggedQuestionIds: string[];
+	currentIndex: number;
+	answeredCount: number;
+	flaggedCount: number;
+	totalQuestions: number;
+	version: number;
+	lastSavedAt: Date | null;
+	startedAt: Date;
+	submittedAt: Date | null;
+}
+
+export interface DiagnosticSessionResponse {
+	assessment: LearnerDiagnosticAssessment;
+	attempt: LearnerDiagnosticAttemptSummary | null;
+	onboardingCompleted: boolean;
+	entitlement: FreeDiagnosticEntitlement;
 }
 
 export interface StartDiagnosticResponse {
@@ -259,7 +292,17 @@ function resolveChallengeRootSkill(
 	challengeId: string,
 	missionSkillNodeId: string | null,
 	rootSkills: readonly SkillNode[],
+	explicitSkillNodeId?: string,
 ): SkillNode | null {
+	if (explicitSkillNodeId) {
+		const explicitMatch = rootSkills.find(
+			(skill) => skill.id === explicitSkillNodeId,
+		);
+		if (explicitMatch) {
+			return explicitMatch;
+		}
+	}
+
 	const cleaned = challengeId.replace(/^diag:/i, "").toLowerCase();
 	const exactMatch = rootSkills.find(
 		(skill) => skill.slug.toLowerCase() === cleaned,
@@ -296,6 +339,7 @@ function sanitizeChallengesForLearner(
 			challenge.id,
 			mission.skillNodeId,
 			rootSkills,
+			challenge.skillNodeId,
 		);
 		return {
 			id: challenge.id,
@@ -348,38 +392,6 @@ async function findDiagnosticAttemptForEnrollment(
 		.limit(1);
 
 	return rows[0] ?? null;
-}
-
-async function findApprovedDiagnosticMission(
-	careerTrackId: string,
-	activePackId: string,
-): Promise<QuestMission> {
-	const db = getDb();
-
-	const rows = await db
-		.select()
-		.from(questMissions)
-		.where(
-			and(
-				eq(questMissions.careerTrackId, careerTrackId),
-				eq(questMissions.missionType, "diagnostic"),
-				eq(questMissions.reviewStatus, "approved"),
-			),
-		)
-		.orderBy(desc(questMissions.updatedAt), desc(questMissions.createdAt));
-
-	const activePackMatch = rows.find((row) => row.packId === activePackId);
-	const selected = activePackMatch ?? rows[0];
-
-	if (!selected) {
-		throw new AppError(
-			404,
-			"DIAGNOSTIC_MISSION_NOT_FOUND",
-			"No approved diagnostic assessment is available for this Career Track yet.",
-		);
-	}
-
-	return selected;
 }
 
 async function loadTrackRootSkills(
@@ -920,6 +932,58 @@ export async function deleteDiagnosticCv(
 }
 
 /**
+ * Fetches the sanitized Skill Test session configuration, instructions, questions,
+ * existing attempt snapshot (if any), and free entitlement status without creating
+ * a premature attempt. Enforces `assertOnboardingCompleted` before exposing questions
+ * and pins to the attempt's original `missionId` and `packId` once started.
+ */
+export async function getDiagnosticSession(
+	enrollment: Enrollment,
+): Promise<DiagnosticSessionResponse> {
+	const existing = await findDiagnosticAttemptForEnrollment(enrollment.id);
+
+	assertOnboardingCompleted(enrollment, {
+		hasDiagnosticStarted: Boolean(existing),
+	});
+
+	const [resolvedConfig, diagContext] = await Promise.all([
+		resolveDiagnosticMissionConfig(enrollment, existing?.attempt ?? null),
+		loadEnrollmentDiagnosticContext(enrollment),
+	]);
+
+	const assessment = buildLearnerDiagnosticAssessment(resolvedConfig);
+
+	const attempt: LearnerDiagnosticAttemptSummary | null = existing
+		? {
+				id: existing.attempt.id,
+				enrollmentId: existing.attempt.enrollmentId,
+				missionId: existing.attempt.missionId,
+				packId: existing.attempt.packId,
+				attemptNumber: existing.attempt.attemptNumber,
+				status: existing.attempt.status,
+				currentStage: existing.attempt.currentStage,
+				responses: existing.attempt.responses ?? {},
+				flaggedQuestionIds: existing.attempt.flaggedQuestionIds ?? [],
+				currentIndex: existing.attempt.currentQuestionIndex ?? 0,
+				answeredCount: diagContext.diagnostic.answeredCount,
+				flaggedCount: diagContext.diagnostic.flaggedCount,
+				totalQuestions: assessment.questionCount,
+				version: existing.attempt.version ?? 1,
+				lastSavedAt: existing.attempt.lastSavedAt ?? null,
+				startedAt: existing.attempt.startedAt,
+				submittedAt: existing.attempt.submittedAt ?? null,
+			}
+		: null;
+
+	return {
+		assessment,
+		attempt,
+		onboardingCompleted: true,
+		entitlement: diagContext.entitlement,
+	};
+}
+
+/**
  * Starts or resumes the enrollment's single free Diagnostic Assessment (Doc §5.1 & Feature 2 Step 3).
  * Enforces the 1-free-attempt limit server-side (`409 DIAGNOSTIC_ALREADY_COMPLETED`).
  */
@@ -967,7 +1031,7 @@ export async function startOrResumeDiagnostic(
 	}
 
 	const { activePack } = await getActiveTrackWithPack(enrollment.careerTrackId);
-	const mission = await findApprovedDiagnosticMission(
+	const mission = await findLatestApprovedDiagnosticMissionForPack(
 		enrollment.careerTrackId,
 		activePack.id,
 	);
@@ -1231,6 +1295,7 @@ export async function submitDiagnosticAssessment(
 				challenge.id,
 				mission.skillNodeId,
 				rootSkills,
+				challenge.skillNodeId,
 			);
 			if (matchedSkill) {
 				assessedRootSkillIds.add(matchedSkill.id);
@@ -1592,6 +1657,7 @@ export const diagnoseService = {
 	uploadDiagnosticCv,
 	getDiagnosticCv,
 	deleteDiagnosticCv,
+	getDiagnosticSession,
 	startOrResumeDiagnostic,
 	saveDiagnosticDraft,
 	submitDiagnosticAssessment,

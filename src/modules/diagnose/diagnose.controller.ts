@@ -73,6 +73,20 @@ async function deleteCv(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function getSession(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const result = await diagnoseService.getDiagnosticSession(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic session fetched successfully.",
+		data: result,
+	});
+}
+
 async function startOrResume(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
@@ -143,6 +157,7 @@ export const diagnoseController = {
 	uploadCv,
 	getCv,
 	deleteCv,
+	getSession,
 	startOrResume,
 	saveDraft,
 	submit,
