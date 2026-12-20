@@ -93,8 +93,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{rootUrl}}/",
-							"host": ["{{rootUrl}}"],
-							"path": [""]
+							"host": [
+								"{{rootUrl}}"
+							],
+							"path": [
+								""
+							]
 						},
 						"description": "Checks that the Pathvani backend server is running."
 					},
@@ -126,8 +130,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/register",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "register"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"register"
+							]
 						},
 						"description": "Registers a new Learner and sends a 6-digit email verification OTP (valid for 5 minutes). `phone` is optional; `role` is not accepted (always `learner`)."
 					},
@@ -170,8 +179,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/verify-email",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "verify-email"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"verify-email"
+							]
 						},
 						"description": "Verifies the 6-digit registration OTP, creates the verified Learner account, sets `accessToken` and `refreshToken` httpOnly cookies, and stores `accessToken` in the collection variable."
 					},
@@ -198,8 +212,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/resend-otp",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "resend-otp"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"resend-otp"
+							]
 						},
 						"description": "Sends a fresh 6-digit verification OTP for a pending registration (subject to a 60-second cooldown)."
 					},
@@ -242,8 +261,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/login",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "login"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"login"
+							]
 						},
 						"description": "Logs in via Passport Local + Argon2id, sets `accessToken` and `refreshToken` httpOnly cookies, and stores `accessToken` in the collection variable."
 					},
@@ -272,8 +296,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/auth/refresh-token",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "refresh-token"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"refresh-token"
+							]
 						},
 						"description": "Rotates the `refreshToken` httpOnly cookie and issues a fresh `accessToken`. Reusing an already-rotated refresh token revokes the entire session family."
 					},
@@ -296,8 +325,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/auth/me",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "me"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"me"
+							]
 						},
 						"description": "Protected via Passport JWT (`accessToken` cookie or `Authorization: Bearer {{accessToken}}`). Returns the authenticated user's profile."
 					},
@@ -333,8 +367,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/auth/logout",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "logout"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"logout"
+							]
 						},
 						"description": "Revokes the current device's refresh token session family in Redis and clears auth cookies."
 					},
@@ -370,8 +409,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/auth/logout-all",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "logout-all"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"logout-all"
+							]
 						},
 						"description": "Revokes ALL active refresh token sessions across every device for the authenticated user and clears auth cookies."
 					},
@@ -398,8 +442,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/forgot-password",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "forgot-password"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"forgot-password"
+							]
 						},
 						"description": "Sends a 6-digit password reset OTP (5 min TTL, 60s cooldown) to eligible accounts. Returns a generic 200 OK to prevent email enumeration."
 					},
@@ -439,8 +488,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/reset-password",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "reset-password"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"reset-password"
+							]
 						},
 						"description": "Verifies the 6-digit reset OTP, updates the password with Argon2id, revokes all active sessions, and sends a confirmation email."
 					},
@@ -490,8 +544,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/change-password",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "change-password"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"change-password"
+							]
 						},
 						"description": "Protected. Requires `currentPassword` for normal accounts; optional for accounts with `mustChangePassword: true` (admin-provisioned Mentors). Revokes all active sessions."
 					},
@@ -534,8 +593,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/accept-invite",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "accept-invite"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"accept-invite"
+							]
 						},
 						"description": "Activates a Platform Admin–invited account (`status: pending_invite`), validates the hashed invite token + expiry, sets the password with Argon2id, and issues auth cookies."
 					},
@@ -548,8 +612,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/auth/google",
-							"host": ["{{baseUrl}}"],
-							"path": ["auth", "google"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"google"
+							]
 						},
 						"description": "Open `http://localhost:5000/api/v1/auth/google` in a browser (not Postman) to complete the Google OAuth 2.0 redirect flow. Sets `accessToken` and `refreshToken` httpOnly cookies and redirects to `FRONTEND_URL/auth/google/callback?status=success`."
 					},
@@ -577,8 +646,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/audit-logs?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["audit-logs"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"audit-logs"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -651,8 +724,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/configurations/active",
-							"host": ["{{baseUrl}}"],
-							"path": ["configurations", "active"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"configurations",
+								"active"
+							],
 							"query": [
 								{
 									"key": "configType",
@@ -687,8 +765,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/configurations?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["configurations"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"configurations"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -750,8 +832,12 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/configurations",
-							"host": ["{{baseUrl}}"],
-							"path": ["configurations"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"configurations"
+							]
 						},
 						"description": "Platform Admin only. Atomically deactivates the prior active version, publishes `version + 1` as active, and writes an audit log entry. Supported `configType` values: `scoring_weights`, `unlock_thresholds`, `xp_caps`, `subscription_plans`, `ai_limits`, `freshness_rules`, `pause_limits`, `practice_credits`."
 					},
@@ -793,8 +879,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/users/me",
-							"host": ["{{baseUrl}}"],
-							"path": ["users", "me"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"users",
+								"me"
+							]
 						},
 						"description": "Authenticated (any role). Updates own `fullName`, `phone`, and `profile` JSON fields. Privileged fields like `role` and `status` are rejected."
 					},
@@ -833,8 +924,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/users?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["users"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"users"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -912,8 +1007,12 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/users",
-							"host": ["{{baseUrl}}"],
-							"path": ["users"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"users"
+							]
 						},
 						"description": "Platform Admin only. Provisions a `mentor`, `recruiter`, or `platform_admin` account in `pending_invite` status, emails a 7-day invite link (activated via `POST /api/v1/auth/accept-invite`), and writes an audit log entry. Stores `userId`."
 					},
@@ -950,8 +1049,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/users/{{userId}}/status",
-							"host": ["{{baseUrl}}"],
-							"path": ["users", "{{userId}}", "status"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"users",
+								"{{userId}}",
+								"status"
+							]
 						},
 						"description": "Platform Admin only. Transitions user status (`active`, `suspended`, `deleted`), revokes all active Redis sessions on suspend/delete, protects self and last active admin, and records an audit log entry."
 					},
@@ -995,8 +1100,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -1024,6 +1133,46 @@
 							]
 						},
 						"description": "Public (optional auth). Returns paginated active Career Tracks with active pack summary and node counts (`skills`, `topics`, `concepts`, `requiredCheckpoints`). `includeInactive=true` is honored for `platform_admin` only."
+					},
+					"response": []
+				},
+				{
+					"name": "1b. Search Career Tracks — Onboarding Step 01 (Public)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/career-tracks?q=backend&requireQuery=true&selectableOnly=true&page=1&limit=20",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks"
+							],
+							"query": [
+								{
+									"key": "q",
+									"value": "backend"
+								},
+								{
+									"key": "requireQuery",
+									"value": "true"
+								},
+								{
+									"key": "selectableOnly",
+									"value": "true"
+								},
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								}
+							]
+						},
+						"description": "Search-first Career Track discovery. Returns empty items when q is blank and requireQuery=true."
 					},
 					"response": []
 				},
@@ -1065,8 +1214,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks", "{{careerTrackId}}"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}"
+							]
 						},
 						"description": "Public (optional auth). Returns the Career Track, its active Role Knowledge Pack (including published 4-level Scoring Guide), and its full nested `Skill -> Topic -> Concept` tree."
 					},
@@ -1119,8 +1273,12 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks"
+							]
 						},
 						"description": "Platform Admin only. Creates a new Career Track, records an audit log entry, and stores `careerTrackId`."
 					},
@@ -1157,8 +1315,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks", "{{careerTrackId}}"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}"
+							]
 						},
 						"description": "Platform Admin only. Updates Career Track metadata, compatible track IDs, or active flag. (`activePackId` is managed exclusively via the pack activation endpoint.)"
 					},
@@ -1214,8 +1377,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/skill-nodes",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks", "{{careerTrackId}}", "skill-nodes"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}",
+								"skill-nodes"
+							]
 						},
 						"description": "Platform Admin only. Creates a `skill` (`parentId: null`), `topic` (`parentId: \"{{skillNodeId}}\"`, `isCheckpointRequired` allowed), or `concept` (`parentId: \"{{topicNodeId}}\"`). Auto-saves `skillNodeId` / `topicNodeId`."
 					},
@@ -1252,7 +1421,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/skill-nodes/{{skillNodeId}}",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"career-tracks",
 								"{{careerTrackId}}",
@@ -1281,7 +1452,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/skill-nodes/{{skillNodeId}}",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"career-tracks",
 								"{{careerTrackId}}",
@@ -1326,8 +1499,14 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/packs?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks", "{{careerTrackId}}", "packs"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}",
+								"packs"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -1395,8 +1574,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/packs",
-							"host": ["{{baseUrl}}"],
-							"path": ["career-tracks", "{{careerTrackId}}", "packs"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"career-tracks",
+								"{{careerTrackId}}",
+								"packs"
+							]
 						},
 						"description": "Platform Admin only. Creates a new versioned Role Knowledge Pack in `draft` status and stores `packId`. Any UUIDs passed in `skillWeights` or `mustHaveSkillIds` must belong to root `skill` nodes of this Career Track."
 					},
@@ -1433,7 +1618,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/career-tracks/{{careerTrackId}}/packs/{{packId}}",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"career-tracks",
 								"{{careerTrackId}}",
@@ -1483,8 +1670,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/batches?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["batches"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"batches"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -1562,8 +1753,12 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/batches",
-							"host": ["{{baseUrl}}"],
-							"path": ["batches"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"batches"
+							]
 						},
 						"description": "Platform Admin only. Creates a new Batch for an active Career Track and saves `batchId`."
 					},
@@ -1586,8 +1781,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/batches/{{batchId}}",
-							"host": ["{{baseUrl}}"],
-							"path": ["batches", "{{batchId}}"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"batches",
+								"{{batchId}}"
+							]
 						},
 						"description": "Platform Admin only. Returns Batch details, Career Track summary, readiness monitoring metrics, and enrolled learners."
 					},
@@ -1624,10 +1824,50 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/batches/{{batchId}}",
-							"host": ["{{baseUrl}}"],
-							"path": ["batches", "{{batchId}}"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"batches",
+								"{{batchId}}"
+							]
 						},
 						"description": "Platform Admin only. Updates Batch name, code, capacity, status, or dates with capacity/status consistency checks."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Learner Journey",
+			"description": "Unified learner bootstrap endpoint for My Career Track & Free Diagnose onboarding and diagnostic stages.",
+			"item": [
+				{
+					"name": "1. Get Learner Journey Bootstrap (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/learner/journey",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"learner",
+								"journey"
+							]
+						},
+						"description": "Resolves active enrollment (or null), server-derived stage, Career Track summary, onboarding flags, diagnostic progress, and learner-level free diagnostic entitlement."
 					},
 					"response": []
 				}
@@ -1683,8 +1923,12 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/enrollments",
-							"host": ["{{baseUrl}}"],
-							"path": ["enrollments"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments"
+							]
 						},
 						"description": "Learner only. Enrolls the authenticated learner into an active Career Track (must have an active approved Role Knowledge Pack) on the `free` access tier and saves `enrollmentId`."
 					},
@@ -1723,8 +1967,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/enrollments/me?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["enrollments", "me"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"me"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -1767,8 +2016,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}",
-							"host": ["{{baseUrl}}"],
-							"path": ["enrollments", "{{enrollmentId}}"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}"
+							]
 						},
 						"description": "Learner (own enrollment only) or Platform Admin. Enforces strict user-level ownership isolation via `requireEnrollment`."
 					},
@@ -1805,8 +2059,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/intake-profile",
-							"host": ["{{baseUrl}}"],
-							"path": ["enrollments", "{{enrollmentId}}", "intake-profile"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}",
+								"intake-profile"
+							]
 						},
 						"description": "Learner only (own enrollment). Updates intake profile fields (merges with existing fields; pass `null` for `targetRole` or `goals` to clear them)."
 					},
@@ -1829,8 +2089,12 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/enrollments?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["enrollments"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments"
+							],
 							"query": [
 								{
 									"key": "page",
@@ -1902,10 +2166,179 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/batch",
-							"host": ["{{baseUrl}}"],
-							"path": ["enrollments", "{{enrollmentId}}", "batch"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}",
+								"batch"
+							]
 						},
 						"description": "Platform Admin only. Places an active `paid_pass` enrollment into a Batch. Pass `{ \"autoPlace\": true }` to use automatic open-Batch placement (creating a fallback Batch if needed) or `{ \"batchId\": \"{{batchId}}\" }` for manual assignment/reassignment."
+					},
+					"response": []
+				},
+				{
+					"name": "7. Get Career Track Overview (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/career-track-overview",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}",
+								"career-track-overview"
+							]
+						},
+						"description": "Returns My Career Track Overview: track metadata, onboarding indicators, 6 assessment areas, expected outcomes, free entitlement, and recommended CTA."
+					},
+					"response": []
+				},
+				{
+					"name": "8. Switch Career Track Pre-Diagnostic (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"careerTrackSlug\": \"backend-developer\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/career-track",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}",
+								"career-track"
+							]
+						},
+						"description": "Switches the selected Career Track while on free tier before starting the Skill Test. Returns 409 CAREER_TRACK_LOCKED after diagnostic starts."
+					},
+					"response": []
+				},
+				{
+					"name": "9. Save Intake Profile Draft (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"educationalBackground\": \"BSc in Computer Science\",\n  \"technicalSkills\": [\n    \"TypeScript\",\n    \"Node.js\"\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/intake-profile/draft",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}",
+								"intake-profile",
+								"draft"
+							]
+						},
+						"description": "Debounced autosave for Step 02 candidate profile draft without marking profileCompletedAt."
+					},
+					"response": []
+				},
+				{
+					"name": "10. Complete Intake Profile (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"educationalBackground\": \"BSc in Computer Science & Engineering\",\n  \"technicalSkills\": [\n    \"TypeScript\",\n    \"Node.js\",\n    \"PostgreSQL\",\n    \"Express\"\n  ],\n  \"previousTraining\": \"University database systems lab and REST API workshop.\",\n  \"experience\": \"Built a multi-role campus booking API with Express and PostgreSQL.\",\n  \"weeklyStudyDays\": 5,\n  \"preferredPace\": \"standard\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/enrollments/{{enrollmentId}}/intake-profile",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"enrollments",
+								"{{enrollmentId}}",
+								"intake-profile"
+							]
+						},
+						"description": "Validates required Step 02 fields, clears intakeDraft, sets onboardingState.profileCompletedAt, and syncs candidate profile to users.profile."
 					},
 					"response": []
 				}
@@ -1931,8 +2364,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/ai-gateway/usage",
-							"host": ["{{baseUrl}}"],
-							"path": ["ai-gateway", "usage"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"ai-gateway",
+								"usage"
+							],
 							"query": [
 								{
 									"key": "careerTrackId",
@@ -1962,8 +2400,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/ai-gateway/status",
-							"host": ["{{baseUrl}}"],
-							"path": ["ai-gateway", "status"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"ai-gateway",
+								"status"
+							]
 						},
 						"description": "Platform Admin only. Returns active LangChain provider, tier model mapping (`fast`, `standard`, `reasoning`), LangSmith redaction status, temporary CV storage health, and registered prompt versions."
 					},
@@ -2000,8 +2443,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/ai-gateway/rag-preview",
-							"host": ["{{baseUrl}}"],
-							"path": ["ai-gateway", "rag-preview"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"ai-gateway",
+								"rag-preview"
+							]
 						},
 						"description": "Platform Admin only. Tests DB-only scoped Role Knowledge Pack retrieval for an active Career Track and inspects the token-budgeted context block sent to the LLM."
 					},
@@ -2029,7 +2477,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/readiness?historyLimit=30",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"scoring",
 								"enrollments",
@@ -2064,7 +2514,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/ledger?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"scoring",
 								"enrollments",
@@ -2123,7 +2575,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/progress",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"scoring",
 								"enrollments",
@@ -2166,7 +2620,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/scoring/enrollments/{{enrollmentId}}/recalculate",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"scoring",
 								"enrollments",
@@ -2200,7 +2656,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/status",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"diagnose",
 								"enrollments",
@@ -2240,7 +2698,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/cv",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"diagnose",
 								"enrollments",
@@ -2249,6 +2709,74 @@
 							]
 						},
 						"description": "Learner only (own enrollment). Uploads a temporary CV (PDF, DOCX, or TXT; audio/video rejected), attaches it to `enrollments.cvAsset` with a mandatory expiry timestamp, and removes any previously replaced CV."
+					},
+					"response": []
+				},
+				{
+					"name": "2b. Get Temporary CV Metadata / Signed URL (Learner / Admin)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/cv?includeDownloadUrl=true",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"cv"
+							],
+							"query": [
+								{
+									"key": "includeDownloadUrl",
+									"value": "true"
+								}
+							]
+						},
+						"description": "Returns temporary CV metadata (fileName, fileSize, mimeType, expiresAt) and an optional short-lived private signed download URL."
+					},
+					"response": []
+				},
+				{
+					"name": "2c. Delete Temporary CV (Learner)",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/cv",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"cv"
+							]
+						},
+						"description": "Deletes the temporary CV from storage and Redis cache. Resets onboardingState.cvUploadedAt only if diagnostic has not yet started."
 					},
 					"response": []
 				},
@@ -2269,7 +2797,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/start",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"diagnose",
 								"enrollments",
@@ -2312,7 +2842,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/draft",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"diagnose",
 								"enrollments",
@@ -2355,7 +2887,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/submit",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"diagnose",
 								"enrollments",
@@ -2384,7 +2918,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/report",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"diagnose",
 								"enrollments",
@@ -2402,14 +2938,25 @@
 						"auth": {
 							"type": "bearer",
 							"bearer": [
-								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
 							]
 						},
 						"method": "GET",
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/session",
-							"host": ["{{baseUrl}}"],
-							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "session"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"session"
+							]
 						},
 						"description": "Returns the sanitized pinned Skill Test session with no reference answers or rubrics."
 					},
@@ -2421,14 +2968,25 @@
 						"auth": {
 							"type": "bearer",
 							"bearer": [
-								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
 							]
 						},
 						"method": "GET",
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/review",
-							"host": ["{{baseUrl}}"],
-							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "review"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"review"
+							]
 						}
 					},
 					"response": []
@@ -2439,14 +2997,25 @@
 						"auth": {
 							"type": "bearer",
 							"bearer": [
-								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
 							]
 						},
 						"method": "GET",
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/analysis-status",
-							"host": ["{{baseUrl}}"],
-							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "analysis-status"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"analysis-status"
+							]
 						}
 					},
 					"response": []
@@ -2457,14 +3026,25 @@
 						"auth": {
 							"type": "bearer",
 							"bearer": [
-								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
 							]
 						},
 						"method": "POST",
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/retry-analysis",
-							"host": ["{{baseUrl}}"],
-							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "retry-analysis"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"retry-analysis"
+							]
 						}
 					},
 					"response": []
@@ -2475,14 +3055,25 @@
 						"auth": {
 							"type": "bearer",
 							"bearer": [
-								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
 							]
 						},
 						"method": "GET",
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/skill-map",
-							"host": ["{{baseUrl}}"],
-							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "skill-map"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"skill-map"
+							]
 						}
 					},
 					"response": []
@@ -2493,14 +3084,25 @@
 						"auth": {
 							"type": "bearer",
 							"bearer": [
-								{"key": "token", "value": "{{accessToken}}", "type": "string"}
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
 							]
 						},
 						"method": "GET",
 						"url": {
 							"raw": "{{baseUrl}}/diagnose/enrollments/{{enrollmentId}}/priorities",
-							"host": ["{{baseUrl}}"],
-							"path": ["diagnose", "enrollments", "{{enrollmentId}}", "priorities"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"diagnose",
+								"enrollments",
+								"{{enrollmentId}}",
+								"priorities"
+							]
 						}
 					},
 					"response": []
@@ -2517,8 +3119,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/payments/plans",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "plans"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"plans"
+							],
 							"query": [
 								{
 									"key": "careerTrackId",
@@ -2581,8 +3188,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/checkout",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "checkout"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"checkout"
+							]
 						},
 						"description": "Learner only (own enrollment). Initiates a one-time 3-Month Pass checkout using versioned `subscription_plans` pricing (no auto-renewal). Uses SSLCommerz v4 when `SSL_COMMERZ_STORE_ID` and `SSL_COMMERZ_STORE_PASSWORD` are configured, otherwise falls back to the sandbox adapter. Auto-saves `paymentId`, `providerRef`, and `sandboxVerificationToken`."
 					},
@@ -2638,8 +3250,13 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/checkout",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "checkout"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"checkout"
+							]
 						},
 						"description": "Learner only (own enrollment). Always routes through the deterministic local Sandbox adapter (`manual_sandbox`) for offline/demo testing. Auto-saves `paymentId`, `providerRef`, and `sandboxVerificationToken`."
 					},
@@ -2676,8 +3293,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/{{paymentId}}/verify",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "{{paymentId}}", "verify"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"{{paymentId}}",
+								"verify"
+							]
 						},
 						"description": "Learner (own payment) or Platform Admin. For SSLCommerz payments, reconciles server-to-server against SSLCommerz Order Validation / Transaction Query API (`valId` optional). For sandbox payments, verifies `sandboxToken` and settles atomically: activates 3-Month Pass (`accessTier = paid_pass`), auto-places learner in an open Batch (or auto-creates one), and re-evaluates eligibility gates. Idempotent on replay."
 					},
@@ -2700,7 +3323,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/payments/enrollments/{{enrollmentId}}/subscription",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"payments",
 								"enrollments",
@@ -2729,17 +3354,32 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/payments/me?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "me"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"me"
+							],
 							"query": [
-								{ "key": "page", "value": "1" },
-								{ "key": "limit", "value": "20" },
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
 								{
 									"key": "enrollmentId",
 									"value": "{{enrollmentId}}",
 									"disabled": true
 								},
-								{ "key": "status", "value": "completed", "disabled": true },
+								{
+									"key": "status",
+									"value": "completed",
+									"disabled": true
+								},
 								{
 									"key": "paymentType",
 									"value": "pass_purchase",
@@ -2768,8 +3408,13 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/payments/{{paymentId}}",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "{{paymentId}}"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"{{paymentId}}"
+							]
 						},
 						"description": "Learner (own payment) or Platform Admin. Returns sanitized payment record plus live refund eligibility."
 					},
@@ -2806,8 +3451,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/{{paymentId}}/refund-request",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "{{paymentId}}", "refund-request"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"{{paymentId}}",
+								"refund-request"
+							]
 						},
 						"description": "Learner only (own completed `pass_purchase`). Enforces Doc §5.1 cutoff (`completedProInterviews < refundCutoffCompletedProInterviews`, unless `serviceFailureClaim: true` for Admin review)."
 					},
@@ -2830,14 +3481,36 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/payments?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments"],
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments"
+							],
 							"query": [
-								{ "key": "page", "value": "1" },
-								{ "key": "limit", "value": "20" },
-								{ "key": "status", "value": "completed", "disabled": true },
-								{ "key": "provider", "value": "bkash", "disabled": true },
-								{ "key": "search", "value": "PVN-", "disabled": true }
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "status",
+									"value": "completed",
+									"disabled": true
+								},
+								{
+									"key": "provider",
+									"value": "bkash",
+									"disabled": true
+								},
+								{
+									"key": "search",
+									"value": "PVN-",
+									"disabled": true
+								}
 							]
 						},
 						"description": "Platform Admin only. Paginated directory of all platform payments with filtering and search."
@@ -2875,8 +3548,14 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/{{paymentId}}/refund",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "{{paymentId}}", "refund"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"{{paymentId}}",
+								"refund"
+							]
 						},
 						"description": "Platform Admin only. Approves or rejects a refund. On approval, invokes SSLCommerz Refund API (or sandbox refund), records a `pass_refund` entry, marks the original payment `refunded`, optionally expires active pass with Doc §7.17 score preservation, and writes an audit log."
 					},
@@ -2913,7 +3592,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/enrollments/{{enrollmentId}}/extend",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"payments",
 								"enrollments",
@@ -2942,7 +3623,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/payments/enrollments/{{enrollmentId}}/sync-expiry",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"payments",
 								"enrollments",
@@ -2967,15 +3650,33 @@
 						"body": {
 							"mode": "urlencoded",
 							"urlencoded": [
-								{ "key": "tran_id", "value": "{{providerRef}}", "type": "text" },
-								{ "key": "val_id", "value": "SSL_VAL_ID_FROM_GATEWAY", "type": "text" },
-								{ "key": "status", "value": "VALID", "type": "text" }
+								{
+									"key": "tran_id",
+									"value": "{{providerRef}}",
+									"type": "text"
+								},
+								{
+									"key": "val_id",
+									"value": "SSL_VAL_ID_FROM_GATEWAY",
+									"type": "text"
+								},
+								{
+									"key": "status",
+									"value": "VALID",
+									"type": "text"
+								}
 							]
 						},
 						"url": {
 							"raw": "{{baseUrl}}/payments/sslcommerz/ipn",
-							"host": ["{{baseUrl}}"],
-							"path": ["payments", "sslcommerz", "ipn"]
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"payments",
+								"sslcommerz",
+								"ipn"
+							]
 						},
 						"description": "SSLCommerz server-to-server IPN webhook endpoint. Always cross-verifies `val_id`, `tran_id`, `currency`, and exact integer poisha amount with SSLCommerz Order Validation API before idempotently activating the 3-Month Pass and placing the learner in an open Batch."
 					},
@@ -3034,7 +3735,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/generate",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3063,7 +3766,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/current",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3092,7 +3797,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/weeks/1",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3122,7 +3829,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/days?startDate=2026-12-14&endDate=2026-12-27",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3180,7 +3889,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/schedule",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3218,7 +3929,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/activity",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3247,7 +3960,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/pauses/summary",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3286,7 +4001,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/pauses",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3315,7 +4032,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/pauses/2026-12-23",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3369,7 +4088,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/extended-pauses",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3398,7 +4119,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/enrollments/{{enrollmentId}}/extended-pauses?page=1&limit=20",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"enrollments",
@@ -3442,7 +4165,9 @@
 						"header": [],
 						"url": {
 							"raw": "{{baseUrl}}/sprints/admin/extended-pauses?status=open&page=1&limit=20",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"admin",
@@ -3498,7 +4223,9 @@
 						},
 						"url": {
 							"raw": "{{baseUrl}}/sprints/admin/extended-pauses/{{pauseReviewRequestId}}/review",
-							"host": ["{{baseUrl}}"],
+							"host": [
+								"{{baseUrl}}"
+							],
 							"path": [
 								"sprints",
 								"admin",

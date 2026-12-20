@@ -1,4 +1,7 @@
-import type { RoleKnowledgePack, SkillNode } from "../../db/schema/career-track.js";
+import type {
+	RoleKnowledgePack,
+	SkillNode,
+} from "../../db/schema/career-track.js";
 import type {
 	DiagnosticFindingJson,
 	DiagnosticPriorityJson,
@@ -34,7 +37,10 @@ export interface RankDiagnosticPrioritiesInput {
 
 export function rankDiagnosticPriorities(
 	input: RankDiagnosticPrioritiesInput,
-): { priorities: DiagnosticPriorityJson[]; unassessedRankingNote: string | null } {
+): {
+	priorities: DiagnosticPriorityJson[];
+	unassessedRankingNote: string | null;
+} {
 	if (input.answeredCount === 0) {
 		return {
 			priorities: [],
@@ -56,13 +62,15 @@ export function rankDiagnosticPriorities(
 	);
 
 	const alignmentNumbers = new Set([
-		...input.findings?.needsImprovement.questionNumbers ?? [],
-		...input.findings?.missingConcept.questionNumbers ?? [],
-		...input.findings?.communication.questionNumbers ?? [],
+		...(input.findings?.needsImprovement.questionNumbers ?? []),
+		...(input.findings?.missingConcept.questionNumbers ?? []),
+		...(input.findings?.communication.questionNumbers ?? []),
 	]);
 	const mustHaveIds = new Set(
 		input.activePack?.mustHaveSkillIds ??
-			input.rootSkills.filter((skill) => skill.isMustHave).map((skill) => skill.id),
+			input.rootSkills
+				.filter((skill) => skill.isMustHave)
+				.map((skill) => skill.id),
 	);
 
 	const scored = input.aiSuggestedPriorities
@@ -80,12 +88,13 @@ export function rankDiagnosticPriorities(
 			const scores = relatedFeedback
 				.map((feedback) => feedback.score)
 				.filter((score): score is number => score !== null);
-			const lowestScore =
-				scores.length > 0 ? Math.min(...scores) : 100;
+			const lowestScore = scores.length > 0 ? Math.min(...scores) : 100;
 			const weaknessScore = 100 - lowestScore;
-			const weight = input.activePack?.skillWeights?.[priority.skillNodeId] ?? 0;
-			const essentialityBoost =
-				mustHaveIds.has(priority.skillNodeId) ? 25 : weight * 0.15;
+			const weight =
+				input.activePack?.skillWeights?.[priority.skillNodeId] ?? 0;
+			const essentialityBoost = mustHaveIds.has(priority.skillNodeId)
+				? 25
+				: weight * 0.15;
 			const alignmentBoost = priority.questionNumbers.some((number) =>
 				alignmentNumbers.has(number),
 			)
@@ -93,7 +102,8 @@ export function rankDiagnosticPriorities(
 				: 0;
 			return {
 				priority,
-				compositeScore: weaknessScore * 0.65 + essentialityBoost + alignmentBoost,
+				compositeScore:
+					weaknessScore * 0.65 + essentialityBoost + alignmentBoost,
 			};
 		})
 		.sort(
@@ -159,11 +169,11 @@ export function rankDiagnosticPriorities(
 	}
 
 	const areas = input.unassessedAreas.map((area) => {
-		const questionText =
-			area.questionNumbers.length === 1
-				? `question ${area.questionNumbers[0]}`
-				: `questions ${area.questionNumbers.join(" and ")}`;
-		return `${area.areaTitle} was left out of this ranking because ${questionText} was unanswered`;
+		const isSingle = area.questionNumbers.length === 1;
+		const questionText = isSingle
+			? `question ${area.questionNumbers[0]}`
+			: `questions ${area.questionNumbers.join(" and ")}`;
+		return `${area.areaTitle} was left out of this ranking because ${questionText} ${isSingle ? "was" : "were"} unanswered`;
 	});
 
 	return {
@@ -172,9 +182,7 @@ export function rankDiagnosticPriorities(
 	};
 }
 
-export async function getDiagnosticPriorities(
-	enrollment: Enrollment,
-): Promise<{
+export async function getDiagnosticPriorities(enrollment: Enrollment): Promise<{
 	enrollmentId: string;
 	attemptId: string;
 	reportId: string;

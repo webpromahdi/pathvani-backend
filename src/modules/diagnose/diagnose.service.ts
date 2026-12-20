@@ -1,9 +1,10 @@
 import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
-import { users } from "../../db/schema/auth.js";
 import {
 	type CareerTrack,
 	type RoleKnowledgePack,
+	roleKnowledgePacks,
 	type SkillNode,
 	skillNodes,
 } from "../../db/schema/career-track.js";
@@ -21,7 +22,6 @@ import {
 } from "../../db/schema/enrollment.js";
 import {
 	type AttemptEvaluationJson,
-	attemptEvaluationJsonSchema,
 	type MissionAttempt,
 	missionAttempts,
 	type QuestMission,
@@ -34,17 +34,12 @@ import {
 	DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
 	deleteCachedCvText,
 	extractRedactedCvText,
-	getCachedCvText,
 	isCvAssetExpired,
 } from "../../lib/storage/index.js";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError, type ErrorDetail } from "../../utils/app-error.js";
-import { aiGatewayService } from "../ai-gateway/ai-gateway.service.js";
-import type { DiagnosticSkillGapInput } from "../ai-gateway/prompts/registry.js";
 import { recordAuditLog } from "../audit-log/audit-log.service.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
-import { getActiveConfiguration } from "../configuration/configuration.service.js";
-import { DEFAULT_CONFIGURATION_PAYLOADS } from "../configuration/configuration.validation.js";
 import { normalizeOnboardingState } from "../enrollment/enrollment.service.js";
 import {
 	type DiagnosticLifecycleStatus,
@@ -52,29 +47,26 @@ import {
 	loadEnrollmentDiagnosticContext,
 } from "../enrollment/learner-journey.service.js";
 import {
-	clamp,
 	getEnrollmentReadiness,
 	parseNumeric,
-	recalculateEnrollmentScoring,
 	roundTo2,
-	scoreLedgerService,
 } from "../scoring/index.js";
+import { runDiagnosticAnalysis } from "./diagnose-analysis.service.js";
 import {
 	buildLearnerDiagnosticAssessment,
 	findLatestApprovedDiagnosticMissionForPack,
 	type LearnerDiagnosticAssessment,
 	resolveDiagnosticMissionConfig,
 } from "./diagnose-config.service.js";
+import {
+	type MappedDiagnosticReport,
+	mapPersistedDiagnosticReport,
+} from "./diagnose-report.mapper.js";
 import type {
 	GetCvQuery,
 	SaveDiagnosticDraftBody,
 	SubmitDiagnosticBody,
 } from "./diagnose.validation.js";
-import { runDiagnosticAnalysis } from "./diagnose-analysis.service.js";
-import {
-	mapPersistedDiagnosticReport,
-	type MappedDiagnosticReport,
-} from "./diagnose-report.mapper.js";
 
 const INITIAL_ESTIMATE_DISCLAIMER =
 	"This diagnostic result is an initial baseline estimate used to seed your Skill Map and Mastery starting point. It is not a professionally verified assessment or Readiness Passport.";
@@ -216,6 +208,7 @@ export interface StartDiagnosticResponse {
 		version: number;
 		startedAt: Date;
 	};
+	assessment: LearnerDiagnosticAssessment;
 	mission: {
 		id: string;
 		title: string;
@@ -269,15 +262,16 @@ export interface DiagnosticReviewSummary {
 }
 
 export interface ProcessingDiagnosticSubmission {
-	status: "processing" | "completed";
+	status: "processing" | "completed" | "failed";
 	attemptId: string;
 	reportId: string;
-	analysisStatus: "processing" | "completed";
-	analysisStage: "answers_received";
+	analysisStatus: DiagnosticReport["analysisStatus"];
+	analysisStage: string;
 	answeredCount: number;
 	totalQuestions: number;
-	retryEligible: false;
-	reportAvailable: false;
+	retryEligible: boolean;
+	reportAvailable: boolean;
+	generatorMode?: DiagnosticReport["generatorMode"];
 }
 
 export interface DiagnosticSkillSeedItem {
@@ -418,21 +412,6 @@ function sanitizeChallengesForLearner(
 			skillName: matchedSkill?.name ?? null,
 		};
 	});
-}
-
-function extractStringResponses(
-	raw: Record<string, unknown> | null | undefined,
-): Record<string, string> {
-	if (!raw || typeof raw !== "object") {
-		return {};
-	}
-	const result: Record<string, string> = {};
-	for (const [key, value] of Object.entries(raw)) {
-		if (typeof value === "string") {
-			result[key] = value;
-		}
-	}
-	return result;
 }
 
 function normalizeCanonicalResponses(
@@ -635,64 +614,6 @@ export function assertOnboardingCompleted(
 		);
 	}
 	return status;
-}
-
-function buildIntakeSummaryText(
-	enrollment: Enrollment,
-	userProfile: {
-		headline?: string;
-		education?: string;
-		experienceSummary?: string;
-		existingSkills?: string[];
-		previousTraining?: string;
-	},
-): string | undefined {
-	const parts: string[] = [];
-	const intake = enrollment.intakeProfile;
-
-	if (intake?.targetRole) {
-		parts.push(`Target Role: ${intake.targetRole}`);
-	}
-	if (intake?.weeklyStudyDays) {
-		parts.push(
-			`Weekly Study Schedule: ${intake.weeklyStudyDays} days/week (${intake.preferredPace ?? "standard"} pace)`,
-		);
-	}
-	const skills =
-		intake?.technicalSkills && intake.technicalSkills.length > 0
-			? intake.technicalSkills
-			: (intake?.selfReportedSkills ?? []);
-	if (skills.length > 0) {
-		parts.push(`Self-Reported Skills: ${skills.join(", ")}`);
-	}
-	if (intake?.goals) {
-		parts.push(`Goals: ${intake.goals}`);
-	}
-	const education = intake?.educationalBackground ?? userProfile.education;
-	if (education) {
-		parts.push(`Education: ${education}`);
-	}
-	const experience = intake?.experience ?? userProfile.experienceSummary;
-	if (experience) {
-		parts.push(`Experience: ${experience}`);
-	}
-	const previousTraining =
-		intake?.previousTraining ?? userProfile.previousTraining;
-	if (previousTraining) {
-		parts.push(`Previous Training: ${previousTraining}`);
-	}
-	if (
-		userProfile.existingSkills &&
-		userProfile.existingSkills.length > 0 &&
-		skills.length === 0
-	) {
-		parts.push(`Profile Skills: ${userProfile.existingSkills.join(", ")}`);
-	}
-	if (enrollment.cvAsset) {
-		parts.push(`Attached CV File: ${enrollment.cvAsset.fileName}`);
-	}
-
-	return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
 function buildRecommendedJourney(params: {
@@ -1111,11 +1032,10 @@ export async function getDiagnosticSession(
 export async function startOrResumeDiagnostic(
 	enrollment: Enrollment,
 ): Promise<StartDiagnosticResponse> {
-	assertOnboardingCompleted(enrollment);
 	const rootSkills = await loadTrackRootSkills(enrollment.careerTrackId);
 	const db = getDb();
 
-	return db.transaction(async (tx) => {
+	const txResult = await db.transaction(async (tx) => {
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtext(${enrollment.userId}))`,
 		);
@@ -1138,6 +1058,10 @@ export async function startOrResumeDiagnostic(
 			.for("update");
 		const existing = existingRows[0] ?? null;
 
+		assertOnboardingCompleted(enrollment, {
+			hasDiagnosticStarted: Boolean(existing),
+		});
+
 		if (existing) {
 			if (existing.attempt.status !== "in_progress") {
 				throw new AppError(
@@ -1148,34 +1072,9 @@ export async function startOrResumeDiagnostic(
 			}
 
 			return {
-				resumed: true,
-				attempt: {
-					id: existing.attempt.id,
-					enrollmentId: existing.attempt.enrollmentId,
-					missionId: existing.attempt.missionId,
-					packId: existing.attempt.packId,
-					attemptNumber: existing.attempt.attemptNumber,
-					status: existing.attempt.status,
-					currentStage: existing.attempt.currentStage,
-					responses: normalizeCanonicalResponses(existing.attempt.responses),
-					savedState: existing.attempt.savedState ?? {},
-					flaggedQuestionIds: existing.attempt.flaggedQuestionIds ?? [],
-					currentIndex: existing.attempt.currentQuestionIndex ?? 0,
-					lastSavedAt: existing.attempt.lastSavedAt ?? null,
-					version: existing.attempt.version ?? 1,
-					startedAt: existing.attempt.startedAt,
-				},
-				mission: {
-					id: existing.mission.id,
-					title: existing.mission.title,
-					difficulty: existing.mission.difficulty,
-					contentVersion: existing.mission.contentVersion,
-					missionBrief: existing.mission.content.missionBrief,
-					totalChallenges: existing.mission.content.challenges.length,
-					maxPoints: parseNumeric(existing.mission.maxPoints),
-					challenges: sanitizeChallengesForLearner(existing.mission, rootSkills),
-				},
-				hasCvAttached: enrollment.cvAsset !== null,
+				resumed: true as const,
+				attempt: existing.attempt,
+				mission: existing.mission,
 			};
 		}
 
@@ -1183,9 +1082,14 @@ export async function startOrResumeDiagnostic(
 			const quotaRows = await tx
 				.select({ id: missionAttempts.id })
 				.from(missionAttempts)
+				.innerJoin(
+					questMissions,
+					eq(missionAttempts.missionId, questMissions.id),
+				)
 				.where(
 					and(
 						eq(missionAttempts.userId, enrollment.userId),
+						eq(questMissions.missionType, "diagnostic"),
 						ne(missionAttempts.enrollmentId, enrollment.id),
 						or(
 							eq(missionAttempts.status, "submitted"),
@@ -1248,34 +1152,9 @@ export async function startOrResumeDiagnostic(
 			}
 
 			return {
-				resumed: false,
-				attempt: {
-					id: createdAttempt.id,
-					enrollmentId: createdAttempt.enrollmentId,
-					missionId: createdAttempt.missionId,
-					packId: createdAttempt.packId,
-					attemptNumber: createdAttempt.attemptNumber,
-					status: createdAttempt.status,
-					currentStage: createdAttempt.currentStage,
-					responses: {},
-					savedState: {},
-					flaggedQuestionIds: [],
-					currentIndex: 0,
-					lastSavedAt: now,
-					version: 1,
-					startedAt: createdAttempt.startedAt,
-				},
-				mission: {
-					id: mission.id,
-					title: mission.title,
-					difficulty: mission.difficulty,
-					contentVersion: mission.contentVersion,
-					missionBrief: mission.content.missionBrief,
-					totalChallenges: mission.content.challenges.length,
-					maxPoints: parseNumeric(mission.maxPoints),
-					challenges: sanitizeChallengesForLearner(mission, rootSkills),
-				},
-				hasCvAttached: enrollment.cvAsset !== null,
+				resumed: false as const,
+				attempt: createdAttempt,
+				mission,
 			};
 		} catch (error) {
 			if (isPgUniqueViolation(error)) {
@@ -1288,6 +1167,44 @@ export async function startOrResumeDiagnostic(
 			throw error;
 		}
 	});
+
+	const resolvedConfig = await resolveDiagnosticMissionConfig(
+		enrollment,
+		txResult.attempt,
+	);
+	const assessment = buildLearnerDiagnosticAssessment(resolvedConfig);
+
+	return {
+		resumed: txResult.resumed,
+		attempt: {
+			id: txResult.attempt.id,
+			enrollmentId: txResult.attempt.enrollmentId,
+			missionId: txResult.attempt.missionId,
+			packId: txResult.attempt.packId,
+			attemptNumber: txResult.attempt.attemptNumber,
+			status: txResult.attempt.status,
+			currentStage: txResult.attempt.currentStage,
+			responses: normalizeCanonicalResponses(txResult.attempt.responses),
+			savedState: txResult.attempt.savedState ?? {},
+			flaggedQuestionIds: txResult.attempt.flaggedQuestionIds ?? [],
+			currentIndex: txResult.attempt.currentQuestionIndex ?? 0,
+			lastSavedAt: txResult.attempt.lastSavedAt ?? null,
+			version: txResult.attempt.version ?? 1,
+			startedAt: txResult.attempt.startedAt,
+		},
+		assessment,
+		mission: {
+			id: txResult.mission.id,
+			title: txResult.mission.title,
+			difficulty: txResult.mission.difficulty,
+			contentVersion: txResult.mission.contentVersion,
+			missionBrief: txResult.mission.content.missionBrief,
+			totalChallenges: txResult.mission.content.challenges.length,
+			maxPoints: parseNumeric(txResult.mission.maxPoints),
+			challenges: sanitizeChallengesForLearner(txResult.mission, rootSkills),
+		},
+		hasCvAttached: enrollment.cvAsset !== null,
+	};
 }
 
 /**
@@ -1366,7 +1283,9 @@ export async function saveDiagnosticDraft(
 		}
 	}
 
-	const mergedResponses = normalizeCanonicalResponses(existing.attempt.responses);
+	const mergedResponses = normalizeCanonicalResponses(
+		existing.attempt.responses,
+	);
 	for (const [key, value] of Object.entries(input.responses ?? {})) {
 		if (typeof value === "string") {
 			if (value.trim().length === 0) {
@@ -1418,7 +1337,9 @@ export async function saveDiagnosticDraft(
 		);
 	}
 	const flaggedQuestionIds = Array.from(
-		new Set(input.flaggedQuestionIds ?? existing.attempt.flaggedQuestionIds ?? []),
+		new Set(
+			input.flaggedQuestionIds ?? existing.attempt.flaggedQuestionIds ?? [],
+		),
 	);
 
 	const lastSavedAt = new Date();
@@ -1526,8 +1447,7 @@ export async function getDiagnosticReviewSummary(
 			const answer = responses[challenge.id];
 			let answerPreview: string | null = null;
 			if (answer) {
-				const rawText =
-					answer.type === "text" ? answer.text : answer.optionId;
+				const rawText = answer.type === "text" ? answer.text : answer.optionId;
 				answerPreview =
 					rawText.length > 120 ? `${rawText.slice(0, 117)}...` : rawText;
 			}
@@ -1542,7 +1462,9 @@ export async function getDiagnosticReviewSummary(
 			};
 		},
 	);
-	const answeredCount = questions.filter((question) => question.answered).length;
+	const answeredCount = questions.filter(
+		(question) => question.answered,
+	).length;
 	const flaggedCount = questions.filter((question) => question.flagged).length;
 
 	return {
@@ -1588,7 +1510,12 @@ export async function submitDiagnosticAssessment(
 			409,
 			"DIAGNOSTIC_ALREADY_COMPLETED",
 			"This diagnostic assessment has already been submitted.",
-			[{ path: "report", message: "A completed diagnostic report is available." }],
+			[
+				{
+					path: "report",
+					message: "A completed diagnostic report is available.",
+				},
+			],
 		);
 	}
 	if (existing.attempt.status === "submitted") {
@@ -1606,15 +1533,16 @@ export async function submitDiagnosticAssessment(
 		}
 		if (report[0]) {
 			return {
-				status: "processing",
+				status: report[0].analysisStatus,
 				attemptId: existing.attempt.id,
 				reportId: report[0].id,
-				analysisStatus: "processing",
-				analysisStage: "answers_received",
+				analysisStatus: report[0].analysisStatus,
+				analysisStage: report[0].analysisStage,
 				answeredCount: report[0].answeredCount,
 				totalQuestions: report[0].totalQuestions,
 				retryEligible: false,
-				reportAvailable: false,
+				reportAvailable: report[0].analysisStatus === "completed",
+				generatorMode: report[0].generatorMode,
 			};
 		}
 		throw new AppError(
@@ -1656,7 +1584,9 @@ export async function submitDiagnosticAssessment(
 		);
 	}
 
-	const finalResponses = normalizeCanonicalResponses(existing.attempt.responses);
+	const finalResponses = normalizeCanonicalResponses(
+		existing.attempt.responses,
+	);
 	for (const [id, value] of Object.entries(input.responses ?? {})) {
 		if (typeof value === "string") {
 			if (value.trim()) {
@@ -1690,7 +1620,9 @@ export async function submitDiagnosticAssessment(
 	}
 
 	const flaggedQuestionIds = Array.from(
-		new Set(input.flaggedQuestionIds ?? existing.attempt.flaggedQuestionIds ?? []),
+		new Set(
+			input.flaggedQuestionIds ?? existing.attempt.flaggedQuestionIds ?? [],
+		),
 	);
 	const answeredCount = existing.mission.content.challenges.filter(
 		(challenge) => finalResponses[challenge.id] !== undefined,
@@ -1703,35 +1635,47 @@ export async function submitDiagnosticAssessment(
 		.filter((number): number is number => number !== null);
 
 	const db = getDb();
-	const { activePack } = await getActiveTrackWithPack(
-		enrollment.careerTrackId,
-	);
+	const pinnedPackRows = await db
+		.select({ version: roleKnowledgePacks.version })
+		.from(roleKnowledgePacks)
+		.where(eq(roleKnowledgePacks.id, existing.attempt.packId))
+		.limit(1);
+	const pinnedPackVersion =
+		pinnedPackRows[0]?.version ??
+		(await getActiveTrackWithPack(enrollment.careerTrackId)).activePack.version;
 
 	const submitted = await db.transaction(async (tx) => {
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtext(${enrollment.userId}))`,
 		);
 
-		const quotaRows = await tx
-			.select({ id: missionAttempts.id })
-			.from(missionAttempts)
-			.where(
-				and(
-					eq(missionAttempts.userId, enrollment.userId),
-					ne(missionAttempts.enrollmentId, enrollment.id),
-					or(
-						eq(missionAttempts.status, "submitted"),
-						eq(missionAttempts.status, "evaluated"),
+		if (enrollment.accessTier === "free") {
+			const quotaRows = await tx
+				.select({ id: missionAttempts.id })
+				.from(missionAttempts)
+				.innerJoin(
+					questMissions,
+					eq(missionAttempts.missionId, questMissions.id),
+				)
+				.where(
+					and(
+						eq(missionAttempts.userId, enrollment.userId),
+						eq(questMissions.missionType, "diagnostic"),
+						ne(missionAttempts.enrollmentId, enrollment.id),
+						or(
+							eq(missionAttempts.status, "submitted"),
+							eq(missionAttempts.status, "evaluated"),
+						),
 					),
-				),
-			)
-			.limit(1);
-		if (quotaRows.length > 0) {
-			throw new AppError(
-				403,
-				"FREE_DIAGNOSTIC_ENTITLEMENT_EXHAUSTED",
-				"This learner has already used the one free diagnostic attempt.",
-			);
+				)
+				.limit(1);
+			if (quotaRows.length > 0) {
+				throw new AppError(
+					403,
+					"FREE_DIAGNOSTIC_ENTITLEMENT_EXHAUSTED",
+					"This learner has already used the one free diagnostic attempt.",
+				);
+			}
 		}
 
 		const now = new Date();
@@ -1769,9 +1713,9 @@ export async function submitDiagnosticAssessment(
 				careerTrackId: enrollment.careerTrackId,
 				attemptId: existing.attempt.id,
 				packId: existing.attempt.packId,
-				packVersion: activePack.version,
+				packVersion: pinnedPackVersion,
 				scoringGuideRef: existing.mission.content.scoringGuideRef ?? null,
-				promptVersion: "1.0.0",
+				promptVersion: "2.0.0",
 				analysisStatus: "processing",
 				analysisStage: "answers_received",
 				analysisAttempts: 1,
@@ -1794,453 +1738,27 @@ export async function submitDiagnosticAssessment(
 		);
 	}
 
+	const allowCvTextOverride = getEnvConfig().NODE_ENV !== "production";
 	const analyzed = await runDiagnosticAnalysis({
 		enrollment,
 		attemptId: existing.attempt.id,
 		reportId: submitted.id,
+		...(allowCvTextOverride && input.cvText
+			? { cvTextOverride: input.cvText }
+			: {}),
 	});
 
 	return {
-		status: analyzed.analysisStatus === "completed" ? "completed" : "processing",
+		status: analyzed.analysisStatus,
 		attemptId: existing.attempt.id,
 		reportId: submitted.id,
-		analysisStatus:
-			analyzed.analysisStatus === "completed" ? "completed" : "processing",
-		analysisStage: "answers_received",
+		analysisStatus: analyzed.analysisStatus,
+		analysisStage: analyzed.analysisStage,
 		answeredCount,
 		totalQuestions,
-		retryEligible: false,
-		reportAvailable: false,
-	};
-}
-
-/**
- * Submits the learner's diagnostic assessment, generates the AI Skill-Gap Report via
- * the AI Gateway (Zod-validated + grounded in the active Role Knowledge Pack), appends
- * per-skill `diagnostic` Score Ledger entries, and seeds the initial Skill Map & Mastery
- * via Stage 5's `recalculateEnrollmentScoring` (Doc §5.1, Feature 2 Steps 3–5).
- */
-export async function submitDiagnosticAssessmentLegacy(
-	enrollment: Enrollment,
-	input: SubmitDiagnosticBody,
-): Promise<DiagnosticReportResponse> {
-	const existing = await findDiagnosticAttemptForEnrollment(enrollment.id);
-	if (!existing) {
-		throw new AppError(
-			404,
-			"DIAGNOSTIC_NOT_STARTED",
-			"No diagnostic assessment in progress. Start the diagnostic assessment first.",
-		);
-	}
-	if (existing.attempt.status !== "in_progress") {
-		throw new AppError(
-			409,
-			"DIAGNOSTIC_ALREADY_COMPLETED",
-			"You have already completed the diagnostic assessment for this enrollment. View your Skill-Gap Report instead.",
-		);
-	}
-
-	const { attempt, mission } = existing;
-	const validChallengeIds = new Set(
-		mission.content.challenges.map((c) => c.id),
-	);
-
-	if (input.responses) {
-		const invalidKeys = Object.keys(input.responses).filter(
-			(key) => !validChallengeIds.has(key),
-		);
-		if (invalidKeys.length > 0) {
-			throw new AppError(
-				422,
-				"INVALID_CHALLENGE_ID",
-				"One or more response keys do not match challenges in this diagnostic assessment.",
-				invalidKeys.map((key) => ({
-					path: `responses.${key}`,
-					message: `Unknown diagnostic challenge ID "${key}".`,
-				})),
-			);
-		}
-	}
-
-	const canonicalResponses = normalizeCanonicalResponses(attempt.responses);
-	for (const [id, value] of Object.entries(input.responses ?? {})) {
-		if (typeof value === "string") {
-			if (value.trim()) {
-				canonicalResponses[id] = {
-					questionId: id,
-					type: "text",
-					text: value.trim(),
-				};
-			} else {
-				delete canonicalResponses[id];
-			}
-		} else if (value.type === "text") {
-			if (value.text.trim()) {
-				canonicalResponses[id] = {
-					questionId: id,
-					type: "text",
-					text: value.text.trim(),
-				};
-			} else {
-				delete canonicalResponses[id];
-			}
-		} else if (value.optionId.trim()) {
-			canonicalResponses[id] = {
-				questionId: id,
-				type: "single_choice",
-				optionId: value.optionId.trim(),
-			};
-		}
-	}
-	const finalResponses: Record<string, string> = {};
-	for (const [id, response] of Object.entries(canonicalResponses)) {
-		finalResponses[id] =
-			response.type === "text" ? response.text : response.optionId;
-	}
-
-	const missingDetails: ErrorDetail[] = [];
-	for (const challenge of mission.content.challenges) {
-		const answer = finalResponses[challenge.id];
-		if (!answer || answer.trim().length === 0) {
-			missingDetails.push({
-				path: `responses.${challenge.id}`,
-				message: `An answer is required for challenge "${challenge.id}".`,
-			});
-		}
-	}
-
-	if (missingDetails.length > 0) {
-		throw new AppError(
-			422,
-			"INCOMPLETE_DIAGNOSTIC_RESPONSES",
-			"Please answer all diagnostic assessment questions before submitting.",
-			missingDetails,
-		);
-	}
-
-	const db = getDb();
-	const [{ careerTrack, activePack }, rootSkills, userRows] = await Promise.all(
-		[
-			getActiveTrackWithPack(enrollment.careerTrackId),
-			loadTrackRootSkills(enrollment.careerTrackId),
-			db
-				.select({ profile: users.profile })
-				.from(users)
-				.where(eq(users.id, enrollment.userId))
-				.limit(1),
-		],
-	);
-
-	const rootSkillById = new Map<string, SkillNode>(
-		rootSkills.map((skill) => [skill.id, skill]),
-	);
-	const assessedRootSkillIds = new Set<string>();
-
-	const answeredQuestions: DiagnosticSkillGapInput["answeredQuestions"] =
-		mission.content.challenges.flatMap((challenge, index) => {
-			const matchedSkill = resolveChallengeRootSkill(
-				challenge.id,
-				mission.skillNodeId,
-				rootSkills,
-				challenge.skillNodeId,
-			);
-			if (matchedSkill) {
-				assessedRootSkillIds.add(matchedSkill.id);
-			}
-			const learnerAnswer = finalResponses[challenge.id];
-			if (!matchedSkill || !learnerAnswer?.trim()) return [];
-			return [{
-				questionId: challenge.id,
-				questionNumber: index + 1,
-				skillNodeId: matchedSkill.id,
-				areaId: challenge.areaId ?? "general",
-				topic: challenge.topic ?? challenge.prompt,
-				prompt: challenge.prompt,
-				learnerAnswer,
-				referenceAnswer: challenge.referenceAnswer,
-				requiredConcepts: challenge.requiredConcepts,
-				commonMisconceptions: challenge.commonMisconceptions,
-			}];
-		});
-
-	const redisCachedCvText = await getCachedCvText(
-		enrollment.id,
-		enrollment.cvAsset?.extractedTextCacheKey,
-	);
-	const legacyCachedCvText =
-		typeof attempt.savedState?.extractedCvText === "string"
-			? attempt.savedState.extractedCvText
-			: undefined;
-	const cachedCvText = redisCachedCvText ?? legacyCachedCvText;
-
-	const aiInput: DiagnosticSkillGapInput = {
-		careerTrackTitle: careerTrack.name,
-		intakeSummary: buildIntakeSummaryText(
-			enrollment,
-			userRows[0]?.profile ?? {},
-		),
-		cvText: input.cvText ?? cachedCvText,
-		assessmentAreas:
-			mission.content.assessmentAreas?.map((area) => ({
-				id: area.id,
-				skillNodeId: area.skillNodeId ?? null,
-				title: area.title,
-				description: area.description,
-			})) ?? [],
-		answeredQuestions,
-		unansweredQuestions: mission.content.challenges
-			.map((challenge, index) =>
-				answeredQuestions.some((question) => question.questionId === challenge.id)
-					? null
-					: {
-							questionId: challenge.id,
-							questionNumber: index + 1,
-							skillNodeId: challenge.skillNodeId ?? null,
-							areaId: challenge.areaId ?? "general",
-							topic: challenge.topic ?? challenge.prompt,
-						},
-			)
-			.filter((question) => question !== null),
-	};
-
-	const aiResult = await aiGatewayService.executeWorkflow({
-		workflow: "diagnostic_skill_gap",
-		actorUserId: enrollment.userId,
-		careerTrackId: enrollment.careerTrackId,
-		enrollmentId: enrollment.id,
-		input: aiInput,
-		ragOptions: {
-			skillNodeIds: rootSkills.map((s) => s.id),
-			maxSkillNodes: 50,
-			maxMissions: 3,
-		},
-	});
-
-	// Mandatory server-side validation before writing any Score Ledger rows (AGENTS.md §1)
-	const legacyV1Shape = {
-		score: aiResult.data.overallScore ?? 0,
-		correctlyExplained:
-			aiResult.data.correctlyExplained ??
-			aiResult.data.questionEvaluations.flatMap((item) =>
-				item.correctlyExplained,
-			),
-		missingOrIncorrect:
-			aiResult.data.missingOrIncorrect ??
-			aiResult.data.questionEvaluations.flatMap((item) =>
-				item.missingOrIncorrect,
-			),
-		strength:
-			aiResult.data.strength ?? aiResult.data.findings.strengths.detail,
-		improvementPoint:
-			aiResult.data.improvementPoint ??
-			aiResult.data.findings.needsImprovement.detail,
-		referenceExplanation:
-			aiResult.data.referenceExplanation ??
-			aiResult.data.findings.missingConcept.detail,
-		recommendedAction: aiResult.data.priorities[0]?.practiceNext,
-		skillGapReport: {
-			strengths:
-				aiResult.data.strengths ?? [aiResult.data.findings.strengths.detail],
-			weakConcepts:
-				aiResult.data.weakConcepts ??
-				[aiResult.data.findings.needsImprovement.detail],
-			missingKnowledge:
-				aiResult.data.missingKnowledge ??
-				[aiResult.data.findings.missingConcept.detail],
-			communicationNotes:
-				aiResult.data.communicationNotes ??
-				[aiResult.data.findings.communication.detail],
-			recommendedPriorities:
-				aiResult.data.recommendedPriorities ??
-				aiResult.data.priorities.map((priority) => priority.title),
-			skillSeedScores: aiResult.data.skillSeedScores,
-		},
-	};
-	const parsedEvaluation = attemptEvaluationJsonSchema.safeParse(legacyV1Shape);
-	if (!parsedEvaluation.success || !parsedEvaluation.data.skillGapReport) {
-		throw new AppError(
-			502,
-			"AI_OUTPUT_VALIDATION_FAILED",
-			"Diagnostic AI evaluation failed server-side validation.",
-		);
-	}
-
-	const overallScore = roundTo2(clamp(parsedEvaluation.data.score, 0, 100));
-	const sanitizedSeedScores: Record<string, number> = {};
-
-	for (const [skillId, rawScore] of Object.entries(
-		parsedEvaluation.data.skillGapReport.skillSeedScores,
-	)) {
-		if (!rootSkillById.has(skillId)) {
-			continue;
-		}
-		sanitizedSeedScores[skillId] = roundTo2(clamp(rawScore, 0, 100));
-	}
-
-	// Ensure every root skill assessed in the diagnostic mission receives a valid baseline seed score
-	const targetSkillIdsToEnsure =
-		assessedRootSkillIds.size > 0
-			? Array.from(assessedRootSkillIds)
-			: rootSkills.map((s) => s.id);
-
-	for (const skillId of targetSkillIdsToEnsure) {
-		if (sanitizedSeedScores[skillId] === undefined) {
-			sanitizedSeedScores[skillId] = overallScore;
-		}
-	}
-
-	const validatedSkillGapReport = {
-		...parsedEvaluation.data.skillGapReport,
-		skillSeedScores: sanitizedSeedScores,
-	};
-
-	const validatedEvaluation: AttemptEvaluationJson = {
-		...parsedEvaluation.data,
-		score: overallScore,
-		skillGapReport: validatedSkillGapReport,
-	};
-
-	const [scoringWeightsConfig, freshnessRulesConfig] = await Promise.all([
-		getActiveConfiguration("scoring_weights", enrollment.careerTrackId),
-		getActiveConfiguration("freshness_rules", enrollment.careerTrackId).catch(
-			() => null,
-		),
-	]);
-
-	const passMin =
-		freshnessRulesConfig?.payload.restoreOnPassScoreMin ??
-		DEFAULT_CONFIGURATION_PAYLOADS.freshness_rules.restoreOnPassScoreMin;
-
-	const submittedAt = new Date();
-
-	// Atomic transaction: finalize attempt, write append-only diagnostic Score Ledger entries,
-	// and recalculate Enrollment Skill Map & Readiness caches sequentially on tx.
-	const recalcResult = await db.transaction(async (tx) => {
-		const finalizedRows = await tx
-			.update(missionAttempts)
-			.set({
-				status: "evaluated",
-				currentStage: "completed",
-				packId: aiResult.metadata.packId,
-				responses: finalResponses,
-				isIndependent: true,
-				isScoringEligible: true,
-				score: overallScore.toFixed(2),
-				passed: overallScore >= passMin,
-				xpAwarded: 0,
-				aiEvaluation: validatedEvaluation,
-				submittedAt,
-			})
-			.where(
-				and(
-					eq(missionAttempts.id, attempt.id),
-					eq(missionAttempts.status, "in_progress"),
-				),
-			)
-			.returning({ id: missionAttempts.id });
-
-		if (!finalizedRows[0]) {
-			throw new AppError(
-				409,
-				"DIAGNOSTIC_ALREADY_COMPLETED",
-				"This diagnostic assessment has already been submitted.",
-			);
-		}
-
-		for (const [skillNodeId, seedScore] of Object.entries(
-			sanitizedSeedScores,
-		)) {
-			const skillName = rootSkillById.get(skillNodeId)?.name ?? "Track Skill";
-			await scoreLedgerService.appendLedgerEntry(
-				{
-					enrollmentId: enrollment.id,
-					userId: enrollment.userId,
-					careerTrackId: enrollment.careerTrackId,
-					configId: scoringWeightsConfig.id,
-					packId: aiResult.metadata.packId,
-					skillNodeId,
-					eventType: "diagnostic",
-					missionAttemptId: attempt.id,
-					normalizedScore: seedScore,
-					pointsDelta: 0,
-					evidence: {
-						summary: `Initial diagnostic baseline estimate for ${skillName} (${seedScore}%).`,
-						packVersion: aiResult.metadata.packVersion,
-						calculationInputs: {
-							source: "diagnose",
-							isInitialEstimate: true,
-							overallDiagnosticScore: overallScore,
-							promptVersion: aiResult.metadata.promptVersion,
-							provider: aiResult.metadata.provider,
-						},
-					},
-				},
-				tx,
-			);
-		}
-
-		return recalculateEnrollmentScoring(enrollment.id, {
-			asOfDate: submittedAt,
-			dbOrTx: tx,
-		});
-	});
-
-	const initialSkillMap = buildInitialSkillMapItems(
-		rootSkills,
-		activePack,
-		sanitizedSeedScores,
-		recalcResult.snapshot.mastery.skills,
-	);
-
-	const requiredCheckpointsRemaining =
-		recalcResult.snapshot.mastery.missingCheckpointTopicIds.length;
-
-	return {
-		enrollmentId: enrollment.id,
-		attemptId: attempt.id,
-		careerTrack: {
-			id: careerTrack.id,
-			name: careerTrack.name,
-			slug: careerTrack.slug,
-			packId: aiResult.metadata.packId,
-			packVersion: aiResult.metadata.packVersion,
-		},
-		isInitialEstimate: true,
-		disclaimer: INITIAL_ESTIMATE_DISCLAIMER,
-		overallScore,
-		submittedAt,
-		evaluation: {
-			strength: validatedEvaluation.strength,
-			improvementPoint: validatedEvaluation.improvementPoint,
-			correctlyExplained: validatedEvaluation.correctlyExplained,
-			missingOrIncorrect: validatedEvaluation.missingOrIncorrect,
-			referenceExplanation: validatedEvaluation.referenceExplanation,
-			recommendedAction: validatedEvaluation.recommendedAction,
-		},
-		skillGapReport: validatedSkillGapReport,
-		initialSkillMap,
-		readinessBaseline: {
-			overallMastery: roundTo2(recalcResult.snapshot.mastery.overallMastery),
-			preMentorScore: recalcResult.snapshot.scores.preMentorScore,
-			preMentorMaxPoints: recalcResult.snapshot.scores.preMentorMaxPoints,
-			readinessScore: recalcResult.snapshot.scores.readinessScore,
-			mentorStatus: recalcResult.snapshot.mentor.status,
-		},
-		recommendedJourney: buildRecommendedJourney({
-			enrollment,
-			careerTrack,
-			initialSkillMap,
-			requiredCheckpointsRemaining,
-			aiPriorities: validatedSkillGapReport.recommendedPriorities,
-		}),
-		cvAsset: enrollment.cvAsset ?? null,
-		aiMetadata: {
-			provider: aiResult.metadata.provider,
-			model: aiResult.metadata.model,
-			promptVersion: aiResult.metadata.promptVersion,
-			packId: aiResult.metadata.packId,
-			packVersion: aiResult.metadata.packVersion,
-		},
+		retryEligible: analyzed.analysisStatus === "failed",
+		reportAvailable: analyzed.analysisStatus === "completed",
+		generatorMode: analyzed.generatorMode,
 	};
 }
 
@@ -2315,13 +1833,13 @@ export async function getDiagnosticReport(
 		if (persisted?.analysisStatus === "completed") {
 			// Continue below: persisted completion is authoritative even if attempt status is stale.
 		} else {
-		throw new AppError(
-			404,
-			"DIAGNOSTIC_REPORT_NOT_FOUND",
-			existing?.attempt.status === "in_progress"
-				? "Your diagnostic assessment is still in progress. Submit it to generate your Skill-Gap Report."
-				: "No completed diagnostic report found for this enrollment.",
-		);
+			throw new AppError(
+				404,
+				"DIAGNOSTIC_REPORT_NOT_FOUND",
+				existing?.attempt.status === "in_progress"
+					? "Your diagnostic assessment is still in progress. Submit it to generate your Skill-Gap Report."
+					: "No completed diagnostic report found for this enrollment.",
+			);
 		}
 	}
 
@@ -2332,9 +1850,7 @@ export async function getDiagnosticReport(
 				.where(eq(missionAttempts.id, persisted.attemptId))
 				.limit(1)
 		: [];
-	const attempt =
-		existing?.attempt ??
-		attemptRows[0];
+	const attempt = existing?.attempt ?? attemptRows[0];
 	if (!attempt) {
 		throw new AppError(
 			404,

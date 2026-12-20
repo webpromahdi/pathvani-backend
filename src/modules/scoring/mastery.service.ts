@@ -610,11 +610,9 @@ export function calculateMasteryAndFreshness(
 				event.eventType !== undefined &&
 				event.eventType !== "diagnostic",
 		);
-		const status = mapMasteryScoreToStatus(
-			effectiveMastery,
-			assessmentsCount,
-			{ hasNonDiagnosticEvidence },
-		);
+		const status = mapMasteryScoreToStatus(effectiveMastery, assessmentsCount, {
+			hasNonDiagnosticEvidence,
+		});
 
 		const skillTopics = topicCheckpoints.filter(
 			(topic) => topic.parentSkillNodeId === skill.id,

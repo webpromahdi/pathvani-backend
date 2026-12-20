@@ -226,6 +226,11 @@ export function countAnsweredDiagnosticResponses(
 			if (typeof record.text === "string" && record.text.trim().length > 0) {
 				answered += 1;
 			} else if (
+				typeof record.optionId === "string" &&
+				record.optionId.trim().length > 0
+			) {
+				answered += 1;
+			} else if (
 				typeof record.value === "string" &&
 				record.value.trim().length > 0
 			) {

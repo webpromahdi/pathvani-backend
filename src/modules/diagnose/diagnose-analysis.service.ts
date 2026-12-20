@@ -1,26 +1,29 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
+import { users } from "../../db/schema/auth.js";
 import {
 	type DiagnosticReport,
 	diagnosticReports,
 } from "../../db/schema/diagnose.js";
-import { users } from "../../db/schema/auth.js";
-import { missionAttempts, questMissions } from "../../db/schema/quest-mission.js";
-import { skillNodes } from "../../db/schema/career-track.js";
+import type { Enrollment } from "../../db/schema/enrollment.js";
+import {
+	missionAttempts,
+	questMissions,
+} from "../../db/schema/quest-mission.js";
+import { resolveAiConfig } from "../../lib/ai/ai-model.factory.js";
 import { getCachedCvText } from "../../lib/storage/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { aiGatewayService } from "../ai-gateway/ai-gateway.service.js";
 import type { DiagnosticSkillGapInput } from "../ai-gateway/prompts/registry.js";
 import { recordAuditLog } from "../audit-log/audit-log.service.js";
-import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
-import type { Enrollment } from "../../db/schema/enrollment.js";
 import {
 	recalculateEnrollmentScoring,
 	roundTo2,
 	scoreLedgerService,
 } from "../scoring/index.js";
 import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
+import { resolveDiagnosticMissionConfig } from "./diagnose-config.service.js";
 import { rankDiagnosticPriorities } from "./diagnose-priorities.service.js";
 
 function buildIntakeSummaryText(
@@ -37,7 +40,9 @@ function buildIntakeSummaryText(
 			: null,
 		intake.experience ? `Experience: ${intake.experience}` : null,
 		typeof profile.city === "string" ? `City: ${profile.city}` : null,
-	].filter((value): value is string => value !== null).join("; ");
+	]
+		.filter((value): value is string => value !== null)
+		.join("; ");
 }
 
 export interface DiagnosticAnalysisStatusView {
@@ -74,8 +79,8 @@ export async function getDiagnosticAnalysisStatus(
 	if (!row) {
 		throw new AppError(
 			404,
-			"DIAGNOSTIC_NOT_STARTED",
-			"No diagnostic analysis report was found.",
+			"DIAGNOSTIC_NOT_SUBMITTED",
+			"No submitted diagnostic analysis was found.",
 		);
 	}
 
@@ -102,11 +107,32 @@ export async function getDiagnosticAnalysisStatus(
 	};
 }
 
+function sanitizeFindingQuestionNumbers(
+	rawNumbers: readonly number[],
+	validAnsweredNumbers: ReadonlySet<number>,
+): number[] {
+	return Array.from(
+		new Set(rawNumbers.filter((num) => validAnsweredNumbers.has(num))),
+	).sort((a, b) => a - b);
+}
+
+function formatQuestionNumbersList(numbers: readonly number[]): string {
+	if (numbers.length === 1) {
+		return `question ${numbers[0]}`;
+	}
+	if (numbers.length === 2) {
+		return `questions ${numbers[0]} and ${numbers[1]}`;
+	}
+	return `questions ${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
+}
+
 export async function runDiagnosticAnalysis(params: {
 	enrollment: Enrollment;
 	attemptId: string;
 	reportId: string;
 	isRetry?: boolean;
+	alreadyPreparedRetry?: boolean;
+	cvTextOverride?: string;
 }): Promise<DiagnosticReport> {
 	const db = getDb();
 	const reportRows = await db
@@ -121,10 +147,14 @@ export async function runDiagnosticAnalysis(params: {
 		.limit(1);
 	const report = reportRows[0];
 	if (!report) {
-		throw new AppError(404, "DIAGNOSTIC_NOT_STARTED", "Diagnostic report not found.");
+		throw new AppError(
+			404,
+			"DIAGNOSTIC_NOT_STARTED",
+			"Diagnostic report not found.",
+		);
 	}
 
-	if (params.isRetry) {
+	if (params.isRetry && !params.alreadyPreparedRetry) {
 		await db
 			.update(diagnosticReports)
 			.set({
@@ -135,7 +165,7 @@ export async function runDiagnosticAnalysis(params: {
 				lastErrorMessage: null,
 			})
 			.where(eq(diagnosticReports.id, report.id));
-	} else {
+	} else if (!params.alreadyPreparedRetry) {
 		await db
 			.update(diagnosticReports)
 			.set({ analysisStage: "evaluating_responses" })
@@ -161,31 +191,30 @@ export async function runDiagnosticAnalysis(params: {
 			);
 		}
 
-		const [{ activePack }, rootSkills, userRows] = await Promise.all([
-			getActiveTrackWithPack(params.enrollment.careerTrackId),
-			db
-				.select()
-				.from(skillNodes)
-				.where(eq(skillNodes.careerTrackId, params.enrollment.careerTrackId)),
+		const [resolvedConfig, userRows] = await Promise.all([
+			resolveDiagnosticMissionConfig(params.enrollment, current.attempt),
 			db
 				.select({ profile: users.profile })
 				.from(users)
 				.where(eq(users.id, params.enrollment.userId))
 				.limit(1),
 		]);
-		const rootSkillIds = new Set(
-			rootSkills
-				.filter((skill) => skill.nodeType === "skill" && skill.parentId === null)
-				.map((skill) => skill.id),
-		);
+		const {
+			careerTrack,
+			pack: pinnedPack,
+			rootSkills,
+			assessmentAreas,
+			challengeMappings,
+		} = resolvedConfig;
+		const rootSkillIds = new Set(rootSkills.map((skill) => skill.id));
 		const responses =
 			current.attempt.responses && typeof current.attempt.responses === "object"
 				? current.attempt.responses
 				: {};
-		const challenges = current.mission.content.challenges;
-		const answeredQuestions = challenges
-			.map((challenge, index) => {
-				const value = responses[challenge.id];
+
+		const answeredQuestions = challengeMappings
+			.map((mapping) => {
+				const value = responses[mapping.challenge.id];
 				let answer = "";
 				if (typeof value === "string") answer = value;
 				else if (value && typeof value === "object") {
@@ -196,118 +225,179 @@ export async function runDiagnosticAnalysis(params: {
 					}
 				}
 				if (!answer.trim()) return null;
+				if (!mapping.skillNodeId || !rootSkillIds.has(mapping.skillNodeId)) {
+					return null;
+				}
 				return {
-					questionId: challenge.id,
-					questionNumber: index + 1,
-					skillNodeId: challenge.skillNodeId ?? "",
-					areaId: challenge.areaId ?? "general",
-					topic: challenge.topic ?? challenge.prompt,
-					prompt: challenge.prompt,
+					questionId: mapping.challenge.id,
+					questionNumber: mapping.questionNumber,
+					skillNodeId: mapping.skillNodeId,
+					areaId: mapping.areaId,
+					topic: mapping.topic,
+					prompt: mapping.challenge.prompt,
 					learnerAnswer: answer,
-					referenceAnswer: challenge.referenceAnswer,
-					requiredConcepts: challenge.requiredConcepts,
-					commonMisconceptions: challenge.commonMisconceptions,
+					referenceAnswer: mapping.challenge.referenceAnswer,
+					requiredConcepts: mapping.challenge.requiredConcepts,
+					commonMisconceptions: mapping.challenge.commonMisconceptions,
 				};
 			})
 			.filter(
-				(
-					question,
-				): question is NonNullable<typeof question> =>
-					question !== null &&
-					typeof question.skillNodeId === "string" &&
-					rootSkillIds.has(question.skillNodeId),
+				(question): question is NonNullable<typeof question> =>
+					question !== null,
 			);
 		const answeredIds = new Set(
 			answeredQuestions.map((question) => question.questionId),
 		);
-		const unansweredQuestions = challenges
-			.map((challenge, index) =>
-				answeredIds.has(challenge.id)
+		const answeredQuestionNumberSet = new Set(
+			answeredQuestions.map((question) => question.questionNumber),
+		);
+		const unansweredQuestions = challengeMappings
+			.map((mapping) =>
+				answeredIds.has(mapping.challenge.id)
 					? null
 					: {
-							questionId: challenge.id,
-							questionNumber: index + 1,
-							skillNodeId: challenge.skillNodeId ?? null,
-							areaId: challenge.areaId ?? "general",
-							topic: challenge.topic ?? challenge.prompt,
+							questionId: mapping.challenge.id,
+							questionNumber: mapping.questionNumber,
+							skillNodeId: mapping.skillNodeId,
+							areaId: mapping.areaId,
+							topic: mapping.topic,
 						},
 			)
-			.filter((question) => question !== null);
+			.filter(
+				(question): question is NonNullable<typeof question> =>
+					question !== null,
+			);
 
-		const cvText = await getCachedCvText(
-			params.enrollment.id,
-			params.enrollment.cvAsset?.extractedTextCacheKey,
-		);
-		const aiInput: DiagnosticSkillGapInput = {
-			careerTrackTitle: params.enrollment.careerTrackId,
-			intakeSummary: buildIntakeSummaryText(
-				params.enrollment,
-				userRows[0]?.profile ?? {},
-			),
-			cvText: cvText ?? undefined,
-			assessmentAreas:
-				current.mission.content.assessmentAreas?.map((area) => ({
+		let aiData: Awaited<
+			ReturnType<
+				typeof aiGatewayService.executeWorkflow<"diagnostic_skill_gap">
+			>
+		>["data"];
+		let aiMetadata: {
+			generatorMode: DiagnosticReport["generatorMode"];
+			provider: string | null;
+			model: string | null;
+			promptVersion: string;
+		};
+
+		// Phase 09 Zero-Answers Fast Path: bypass LLM & learner quota when 0 answers submitted
+		if (answeredQuestions.length === 0) {
+			let generatorMode: DiagnosticReport["generatorMode"] =
+				"dev_deterministic_adapter";
+			try {
+				generatorMode = resolveAiConfig().generatorMode;
+			} catch {
+				generatorMode = "live_ai";
+			}
+			aiData = {
+				overallScore: null,
+				summary:
+					"No answers were submitted, so this diagnostic provides no assessed baseline yet. Unanswered questions are not treated as incorrect.",
+				questionEvaluations: [],
+				findings: {
+					strengths: {
+						headline: "No assessed strengths yet",
+						detail:
+							"No questions were answered, so no technical strengths were evaluated.",
+						questionNumbers: [],
+					},
+					needsImprovement: {
+						headline: "No weakness ranking",
+						detail:
+							"Unanswered questions are recorded as unassessed and are not treated as incorrect.",
+						questionNumbers: [],
+					},
+					missingConcept: {
+						headline: "No missing concepts inferred",
+						detail:
+							"No submitted responses were available to identify concept gaps.",
+						questionNumbers: [],
+					},
+					communication: {
+						headline: "No communication review",
+						detail:
+							"No written answers were submitted for observable communication review.",
+						questionNumbers: [],
+					},
+				},
+				priorities: [],
+				skillSeedScores: {},
+			};
+			aiMetadata = {
+				generatorMode,
+				provider: null,
+				model: null,
+				promptVersion: "2.0.0",
+			};
+		} else {
+			const cachedCvText = await getCachedCvText(
+				params.enrollment.id,
+				params.enrollment.cvAsset?.extractedTextCacheKey,
+			);
+			const effectiveCvText =
+				params.cvTextOverride ?? cachedCvText ?? undefined;
+			const aiInput: DiagnosticSkillGapInput = {
+				careerTrackTitle: careerTrack.name,
+				intakeSummary: buildIntakeSummaryText(
+					params.enrollment,
+					userRows[0]?.profile ?? {},
+				),
+				cvText: effectiveCvText,
+				assessmentAreas: assessmentAreas.map((area) => ({
 					id: area.id,
 					skillNodeId: area.skillNodeId ?? null,
 					title: area.title,
 					description: area.description,
-				})) ?? [],
-			answeredQuestions,
-			unansweredQuestions,
-		};
+				})),
+				answeredQuestions,
+				unansweredQuestions,
+			};
 
-		const aiResult = await aiGatewayService.executeWorkflow({
-			workflow: "diagnostic_skill_gap",
-			actorUserId: params.enrollment.userId,
-			careerTrackId: params.enrollment.careerTrackId,
-			enrollmentId: params.enrollment.id,
-			input: aiInput,
-			ragOptions: {
-				skillNodeIds: Array.from(rootSkillIds),
-				maxSkillNodes: 50,
-				maxMissions: 3,
-			},
-			bypassCache: true,
-		});
+			const aiResult = await aiGatewayService.executeWorkflow({
+				workflow: "diagnostic_skill_gap",
+				actorUserId: params.enrollment.userId,
+				careerTrackId: params.enrollment.careerTrackId,
+				enrollmentId: params.enrollment.id,
+				input: aiInput,
+				ragOptions: {
+					skillNodeIds: Array.from(rootSkillIds),
+					maxSkillNodes: 50,
+					maxMissions: 3,
+				},
+				bypassCache: true,
+			});
+			aiData = aiResult.data;
+			aiMetadata = {
+				generatorMode: aiResult.metadata.generatorMode,
+				provider: aiResult.metadata.provider,
+				model: aiResult.metadata.model,
+				promptVersion: aiResult.metadata.promptVersion,
+			};
+		}
 
 		const sanitizedScores: Record<string, number> = {};
-		for (const [skillId, score] of Object.entries(
-			aiResult.data.skillSeedScores,
-		)) {
-			if (rootSkillIds.has(skillId) && answeredQuestions.some((q) => q.skillNodeId === skillId)) {
+		for (const [skillId, score] of Object.entries(aiData.skillSeedScores)) {
+			if (
+				rootSkillIds.has(skillId) &&
+				answeredQuestions.some((q) => q.skillNodeId === skillId)
+			) {
 				sanitizedScores[skillId] = roundTo2(Math.max(0, Math.min(100, score)));
 			}
 		}
-		const questionEvaluations = aiResult.data.questionEvaluations.filter(
+		const questionEvaluations = aiData.questionEvaluations.filter(
 			(evaluation) => answeredIds.has(evaluation.questionId),
 		);
-		const assessmentAreas =
-			current.mission.content.assessmentAreas ??
-			rootSkills
-				.filter((skill) => rootSkillIds.has(skill.id))
-				.slice(0, 6)
-				.map((skill) => ({
-					id: skill.assessmentAreaKey ?? skill.slug,
-					title: skill.name,
-					description: skill.description ?? "",
-					icon: skill.icon ?? "code",
-					skillNodeId: skill.id,
-				}));
 		const skillMapNodes = assessmentAreas.slice(0, 6).map((area) => {
-			const matching = challenges
-				.map((challenge, index) => ({ challenge, questionNumber: index + 1 }))
-				.filter(
-					({ challenge }) =>
-						challenge.areaId === area.id ||
-						(area.skillNodeId &&
-							challenge.skillNodeId === area.skillNodeId),
-				);
-			const answeredQuestionNumbers = matching
-				.filter(({ challenge }) => answeredIds.has(challenge.id))
-				.map(({ questionNumber }) => questionNumber);
-			const questionNumbers = matching.map(
-				({ questionNumber }) => questionNumber,
+			const matching = challengeMappings.filter(
+				(mapping) =>
+					mapping.areaId === area.id ||
+					(area.skillNodeId !== null &&
+						mapping.skillNodeId === area.skillNodeId),
 			);
+			const answeredQuestionNumbers = matching
+				.filter((mapping) => answeredIds.has(mapping.challenge.id))
+				.map((mapping) => mapping.questionNumber);
+			const questionNumbers = matching.map((mapping) => mapping.questionNumber);
 			const answeredSet = new Set(answeredQuestionNumbers);
 			const unassessedQuestionNumbers = questionNumbers.filter(
 				(number) => !answeredSet.has(number),
@@ -342,50 +432,47 @@ export async function runDiagnosticAnalysis(params: {
 				unassessedQuestionNumbers,
 			};
 		});
-		const skillAssessments = rootSkills
-			.filter((skill) => rootSkillIds.has(skill.id))
-			.map((skill) => {
-				const score = sanitizedScores[skill.id];
-				const answeredQuestionCount = answeredQuestions
-					.filter((question) => question.skillNodeId === skill.id).length;
-				const status =
-					score === undefined
-						? ("not_assessed" as const)
-						: mapMasteryScoreToStatus(score, answeredQuestionCount, {
-								hasNonDiagnosticEvidence: false,
-							});
-				return {
-					skillNodeId: skill.id,
-					slug: skill.slug,
-					name: skill.name,
-					areaId:
-						skill.assessmentAreaKey ??
-						skillMapNodes.find((node) => node.skillNodeId === skill.id)?.areaId ??
-						"general",
-					weight: skill.weight
-						? Number(skill.weight)
-						: 0,
-					isMustHave: skill.isMustHave,
-					status,
-					seededScore: score ?? null,
-					answeredQuestions: answeredQuestionCount,
-					totalQuestions: challenges.filter(
-						(challenge) => challenge.skillNodeId === skill.id,
-					).length,
-					conceptNotes: [],
-				};
-			});
-		const persistedQuestionFeedback = challenges.map((challenge, index) => {
+		const skillAssessments = rootSkills.map((skill) => {
+			const score = sanitizedScores[skill.id];
+			const answeredQuestionCount = answeredQuestions.filter(
+				(question) => question.skillNodeId === skill.id,
+			).length;
+			const status =
+				score === undefined
+					? ("not_assessed" as const)
+					: mapMasteryScoreToStatus(score, answeredQuestionCount, {
+							hasNonDiagnosticEvidence: false,
+						});
+			return {
+				skillNodeId: skill.id,
+				slug: skill.slug,
+				name: skill.name,
+				areaId:
+					skill.assessmentAreaKey ??
+					skillMapNodes.find((node) => node.skillNodeId === skill.id)?.areaId ??
+					"general",
+				weight: skill.weight ? Number(skill.weight) : 0,
+				isMustHave: skill.isMustHave,
+				status,
+				seededScore: score ?? null,
+				answeredQuestions: answeredQuestionCount,
+				totalQuestions: challengeMappings.filter(
+					(mapping) => mapping.skillNodeId === skill.id,
+				).length,
+				conceptNotes: [],
+			};
+		});
+		const persistedQuestionFeedback = challengeMappings.map((mapping) => {
 			const evaluation = questionEvaluations.find(
-				(item) => item.questionId === challenge.id,
+				(item) => item.questionId === mapping.challenge.id,
 			);
 			if (!evaluation) {
 				return {
-					questionNumber: index + 1,
-					questionId: challenge.id,
-					topic: challenge.topic ?? challenge.prompt,
-					skillNodeId: challenge.skillNodeId ?? null,
-					areaId: challenge.areaId ?? "general",
+					questionNumber: mapping.questionNumber,
+					questionId: mapping.challenge.id,
+					topic: mapping.topic,
+					skillNodeId: mapping.skillNodeId,
+					areaId: mapping.areaId,
 					status: "unassessed" as const,
 					score: null,
 					correctlyExplained: [],
@@ -398,9 +485,9 @@ export async function runDiagnosticAnalysis(params: {
 				};
 			}
 			return {
-				questionNumber: evaluation.questionNumber,
+				questionNumber: mapping.questionNumber,
 				questionId: evaluation.questionId,
-				topic: challenge.topic ?? challenge.prompt,
+				topic: mapping.topic,
 				skillNodeId: evaluation.skillNodeId,
 				areaId: evaluation.areaId,
 				status: "assessed" as const,
@@ -414,70 +501,100 @@ export async function runDiagnosticAnalysis(params: {
 			};
 		});
 		const overallScore =
-			aiResult.data.overallScore === null
+			aiData.overallScore === null
 				? null
-				: roundTo2(Math.max(0, Math.min(100, aiResult.data.overallScore)));
+				: roundTo2(Math.max(0, Math.min(100, aiData.overallScore)));
 		const persistedFindings = {
 			strengths: {
 				kind: "strengths" as const,
 				label: "Your strengths",
-				headline: aiResult.data.findings.strengths.headline,
-				detail: aiResult.data.findings.strengths.detail,
-				questionNumbers: aiResult.data.findings.strengths.questionNumbers,
+				headline: aiData.findings.strengths.headline,
+				detail: aiData.findings.strengths.detail,
+				questionNumbers: sanitizeFindingQuestionNumbers(
+					aiData.findings.strengths.questionNumbers,
+					answeredQuestionNumberSet,
+				),
 			},
 			needsImprovement: {
 				kind: "needs_improvement" as const,
 				label: "Needs improvement",
-				headline: aiResult.data.findings.needsImprovement.headline,
-				detail: aiResult.data.findings.needsImprovement.detail,
-				questionNumbers: aiResult.data.findings.needsImprovement.questionNumbers,
+				headline: aiData.findings.needsImprovement.headline,
+				detail: aiData.findings.needsImprovement.detail,
+				questionNumbers: sanitizeFindingQuestionNumbers(
+					aiData.findings.needsImprovement.questionNumbers,
+					answeredQuestionNumberSet,
+				),
 			},
 			missingConcept: {
 				kind: "missing_concept" as const,
 				label: "Missing concept",
-				headline: aiResult.data.findings.missingConcept.headline,
-				detail: aiResult.data.findings.missingConcept.detail,
-				questionNumbers: aiResult.data.findings.missingConcept.questionNumbers,
+				headline: aiData.findings.missingConcept.headline,
+				detail: aiData.findings.missingConcept.detail,
+				questionNumbers: sanitizeFindingQuestionNumbers(
+					aiData.findings.missingConcept.questionNumbers,
+					answeredQuestionNumberSet,
+				),
 			},
 			communication: {
 				kind: "communication" as const,
 				label: "Communication",
-				headline: aiResult.data.findings.communication.headline,
-				detail: aiResult.data.findings.communication.detail,
-				questionNumbers: aiResult.data.findings.communication.questionNumbers,
+				headline: aiData.findings.communication.headline,
+				detail: aiData.findings.communication.detail,
+				questionNumbers: sanitizeFindingQuestionNumbers(
+					aiData.findings.communication.questionNumbers,
+					answeredQuestionNumberSet,
+				),
 			},
 		};
+		// Only areas with 0 answered questions are unassessed areas (prevents contradicting ranked priorities)
 		const persistedUnassessedAreas = skillMapNodes
-			.filter((node) => node.unassessedQuestionNumbers.length > 0)
+			.filter(
+				(node) =>
+					node.answeredQuestionNumbers.length === 0 &&
+					node.unassessedQuestionNumbers.length > 0,
+			)
 			.map((node) => ({
 				areaId: node.areaId,
 				areaTitle: node.title,
 				skillNodeId: node.skillNodeId,
 				questionNumbers: node.unassessedQuestionNumbers,
 			}));
+		const unassessedReportNote =
+			answeredQuestions.length === 0
+				? "All diagnostic questions were left unanswered, so no areas were assessed."
+				: persistedUnassessedAreas.length > 0
+					? `${persistedUnassessedAreas
+							.map(
+								(area) =>
+									`${area.areaTitle} was not assessed because ${formatQuestionNumbersList(area.questionNumbers)} ${area.questionNumbers.length === 1 ? "was" : "were"} skipped`,
+							)
+							.join("; ")}.`
+					: unansweredQuestions.length > 0
+						? `${unansweredQuestions.length} diagnostic question${unansweredQuestions.length === 1 ? " was" : "s were"} left unanswered and ${unansweredQuestions.length === 1 ? "was" : "were"} not assessed.`
+						: null;
+
 		const ranked = rankDiagnosticPriorities({
-			answeredCount: report.answeredCount,
+			answeredCount: answeredQuestions.length,
 			questionFeedback: persistedQuestionFeedback,
 			findings: persistedFindings,
 			skillMapNodes,
 			unassessedAreas: persistedUnassessedAreas,
-			activePack,
+			activePack: pinnedPack,
 			rootSkills,
-			aiSuggestedPriorities: aiResult.data.priorities,
+			aiSuggestedPriorities: aiData.priorities,
 		});
 		const legacyStrengths =
-			aiResult.data.strengths ?? aiResult.data.findings.strengths.detail;
+			aiData.strengths ?? aiData.findings.strengths.detail;
 		const legacyWeak =
-			aiResult.data.weakConcepts ?? aiResult.data.findings.needsImprovement.detail;
+			aiData.weakConcepts ?? aiData.findings.needsImprovement.detail;
 		const legacyMissing =
-			aiResult.data.missingKnowledge ?? aiResult.data.findings.missingConcept.detail;
-		const legacyCommunication =
-			aiResult.data.communicationNotes ??
-			[aiResult.data.findings.communication.detail];
-		const legacyPriorities =
-			ranked.priorities.map(
-				(priority) => `${priority.title}: ${priority.practiceNext}`,
-			);
+			aiData.missingKnowledge ?? aiData.findings.missingConcept.detail;
+		const legacyCommunication = aiData.communicationNotes ?? [
+			aiData.findings.communication.detail,
+		];
+		const legacyPriorities = ranked.priorities.map(
+			(priority) => `${priority.title}: ${priority.practiceNext}`,
+		);
 
 		const scoringConfig = await getActiveConfiguration(
 			"scoring_weights",
@@ -492,7 +609,11 @@ export async function runDiagnosticAnalysis(params: {
 				.for("update");
 			const locked = lockedRows[0];
 			if (!locked) {
-				throw new AppError(404, "DIAGNOSTIC_NOT_STARTED", "Diagnostic report not found.");
+				throw new AppError(
+					404,
+					"DIAGNOSTIC_NOT_STARTED",
+					"Diagnostic report not found.",
+				);
 			}
 			if (locked.analysisStatus === "completed" || locked.ledgerSeededAt) {
 				return locked;
@@ -503,30 +624,25 @@ export async function runDiagnosticAnalysis(params: {
 				.set({
 					analysisStatus: "completed",
 					analysisStage: "completed",
-					generatorMode: aiResult.metadata.generatorMode,
-					aiProvider: aiResult.metadata.provider,
-					aiModel: aiResult.metadata.model,
-					promptVersion: aiResult.metadata.promptVersion,
+					generatorMode: aiMetadata.generatorMode,
+					aiProvider: aiMetadata.provider,
+					aiModel: aiMetadata.model,
+					promptVersion: aiMetadata.promptVersion,
 					overallScore: overallScore?.toFixed(2) ?? null,
-					summary: aiResult.data.summary,
+					summary: aiData.summary,
 					findings: persistedFindings,
 					questionFeedback: persistedQuestionFeedback,
 					skillAssessments,
 					skillMapNodes,
 					unassessedAreas: persistedUnassessedAreas,
-					unassessedReportNote:
-						unansweredQuestions.length > 0
-							? `${unansweredQuestions.length} diagnostic question${unansweredQuestions.length === 1 ? " was" : "s were"} not answered and were not assessed.`
-							: null,
+					unassessedReportNote,
 					unassessedRankingNote: ranked.unassessedRankingNote,
 					priorities: ranked.priorities,
 					legacySkillGapReport: {
 						strengths: Array.isArray(legacyStrengths)
 							? legacyStrengths
 							: [legacyStrengths],
-						weakConcepts: Array.isArray(legacyWeak)
-							? legacyWeak
-							: [legacyWeak],
+						weakConcepts: Array.isArray(legacyWeak) ? legacyWeak : [legacyWeak],
 						missingKnowledge: Array.isArray(legacyMissing)
 							? legacyMissing
 							: [legacyMissing],
@@ -549,15 +665,15 @@ export async function runDiagnosticAnalysis(params: {
 					passed: false,
 					aiEvaluation: {
 						score: overallScore ?? 0,
-						correctlyExplained: aiResult.data.correctlyExplained ?? [],
-						missingOrIncorrect: aiResult.data.missingOrIncorrect ?? [],
-						strength: aiResult.data.strength ?? aiResult.data.findings.strengths.detail,
+						correctlyExplained: aiData.correctlyExplained ?? [],
+						missingOrIncorrect: aiData.missingOrIncorrect ?? [],
+						strength: aiData.strength ?? aiData.findings.strengths.detail,
 						improvementPoint:
-							aiResult.data.improvementPoint ??
-							aiResult.data.findings.needsImprovement.detail,
+							aiData.improvementPoint ??
+							aiData.findings.needsImprovement.detail,
 						referenceExplanation:
-							aiResult.data.referenceExplanation ??
-							aiResult.data.findings.missingConcept.detail,
+							aiData.referenceExplanation ??
+							aiData.findings.missingConcept.detail,
 						recommendedAction: legacyPriorities[0],
 						skillGapReport: {
 							strengths: Array.isArray(legacyStrengths)
@@ -596,7 +712,7 @@ export async function runDiagnosticAnalysis(params: {
 							calculationInputs: {
 								source: "diagnose",
 								isInitialEstimate: true,
-								generatorMode: aiResult.metadata.generatorMode,
+								generatorMode: aiMetadata.generatorMode,
 							},
 						},
 					},
@@ -607,27 +723,35 @@ export async function runDiagnosticAnalysis(params: {
 				asOfDate: now,
 				dbOrTx: tx,
 			});
-			return (await tx
-				.select()
-				.from(diagnosticReports)
-				.where(eq(diagnosticReports.id, report.id))
-				.limit(1))[0];
+			return (
+				await tx
+					.select()
+					.from(diagnosticReports)
+					.where(eq(diagnosticReports.id, report.id))
+					.limit(1)
+			)[0];
 		});
 
 		if (!finalized) {
-			throw new AppError(500, "DIAGNOSTIC_ANALYSIS_FAILED", "Diagnostic report could not be finalized.");
+			throw new AppError(
+				500,
+				"DIAGNOSTIC_ANALYSIS_FAILED",
+				"Diagnostic report could not be finalized.",
+			);
 		}
 		return finalized;
 	} catch (error) {
 		const rawMessage =
 			error instanceof Error ? error.message : "Diagnostic analysis failed.";
 		const safeMessage =
-			rawMessage.length > 300 ? rawMessage.slice(0, 297) + "..." : rawMessage;
+			rawMessage.length > 300 ? `${rawMessage.slice(0, 297)}...` : rawMessage;
+		const errorCode =
+			error instanceof AppError ? error.code : "DIAGNOSTIC_ANALYSIS_FAILED";
 		await db
 			.update(diagnosticReports)
 			.set({
 				analysisStatus: "failed",
-				lastErrorCode: "DIAGNOSTIC_ANALYSIS_FAILED",
+				lastErrorCode: errorCode,
 				lastErrorMessage: safeMessage,
 			})
 			.where(eq(diagnosticReports.id, report.id));
@@ -640,7 +764,7 @@ export async function runDiagnosticAnalysis(params: {
 			metadata: {
 				reportId: report.id,
 				attemptId: params.attemptId,
-				errorCode: "DIAGNOSTIC_ANALYSIS_FAILED",
+				errorCode,
 			},
 		});
 		if (error instanceof AppError) throw error;
@@ -657,34 +781,72 @@ export async function retryDiagnosticAnalysis(
 	enrollment: Enrollment,
 ): Promise<DiagnosticReport> {
 	const db = getDb();
-	const rows = await db
-		.select()
-		.from(diagnosticReports)
-		.where(eq(diagnosticReports.enrollmentId, enrollment.id))
-		.limit(1)
-		.for("update");
-	const report = rows[0];
-	if (!report) {
-		throw new AppError(404, "DIAGNOSTIC_NOT_STARTED", "No submitted diagnostic was found.");
-	}
-	if (report.analysisStatus === "completed") {
-		throw new AppError(
-			409,
-			"ANALYSIS_ALREADY_COMPLETED",
-			"Diagnostic analysis has already completed.",
-		);
-	}
-	if (report.analysisStatus === "processing") {
-		throw new AppError(
-			409,
-			"ANALYSIS_IN_PROGRESS",
-			"Diagnostic analysis is currently processing.",
-		);
-	}
+	const prepared = await db.transaction(async (tx) => {
+		const rows = await tx
+			.select({
+				report: diagnosticReports,
+				attempt: missionAttempts,
+			})
+			.from(diagnosticReports)
+			.innerJoin(
+				missionAttempts,
+				eq(diagnosticReports.attemptId, missionAttempts.id),
+			)
+			.where(eq(diagnosticReports.enrollmentId, enrollment.id))
+			.limit(1)
+			.for("update");
+		const row = rows[0];
+		if (!row) {
+			throw new AppError(
+				404,
+				"DIAGNOSTIC_NOT_SUBMITTED",
+				"No submitted diagnostic was found.",
+			);
+		}
+		if (row.report.analysisStatus === "completed") {
+			throw new AppError(
+				409,
+				"ANALYSIS_ALREADY_COMPLETED",
+				"Diagnostic analysis has already completed.",
+			);
+		}
+		if (row.report.analysisStatus === "processing") {
+			throw new AppError(
+				409,
+				"ANALYSIS_IN_PROGRESS",
+				"Diagnostic analysis is currently processing.",
+			);
+		}
+		if (row.attempt.status !== "submitted") {
+			throw new AppError(
+				409,
+				"ANALYSIS_ALREADY_COMPLETED",
+				"Only submitted diagnostic attempts with failed analysis can be retried.",
+			);
+		}
+
+		await tx
+			.update(diagnosticReports)
+			.set({
+				analysisStatus: "processing",
+				analysisStage: "evaluating_responses",
+				analysisAttempts: row.report.analysisAttempts + 1,
+				lastErrorCode: null,
+				lastErrorMessage: null,
+			})
+			.where(eq(diagnosticReports.id, row.report.id));
+
+		return {
+			reportId: row.report.id,
+			attemptId: row.report.attemptId,
+		};
+	});
+
 	return runDiagnosticAnalysis({
 		enrollment,
-		attemptId: report.attemptId,
-		reportId: report.id,
+		attemptId: prepared.attemptId,
+		reportId: prepared.reportId,
 		isRetry: true,
+		alreadyPreparedRetry: true,
 	});
 }

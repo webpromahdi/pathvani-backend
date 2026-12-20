@@ -196,7 +196,8 @@ export function deriveTrackAssessmentAreas(
 			skillNodeId: node.id,
 			title: node.name,
 			description:
-				node.description ?? `Core concepts and practical skills in ${node.name}.`,
+				node.description ??
+				`Core concepts and practical skills in ${node.name}.`,
 			icon: node.icon ?? "code",
 		}));
 

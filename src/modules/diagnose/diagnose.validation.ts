@@ -51,10 +51,7 @@ export const saveDiagnosticDraftBodySchema = z
 		responses: z
 			.record(z.string().min(1).max(120), diagnosticResponseValueSchema)
 			.optional(),
-		flaggedQuestionIds: z
-			.array(z.string().min(1).max(120))
-			.max(200)
-			.optional(),
+		flaggedQuestionIds: z.array(z.string().min(1).max(120)).max(200).optional(),
 		currentIndex: z.number().int().min(0).optional(),
 		currentStage: z.enum(["brief", "challenge", "review"]).optional(),
 		savedState: z.record(z.string(), z.unknown()).optional(),
@@ -79,10 +76,7 @@ export const submitDiagnosticBodySchema = z
 		responses: z
 			.record(z.string().min(1).max(120), diagnosticResponseValueSchema)
 			.optional(),
-		flaggedQuestionIds: z
-			.array(z.string().min(1).max(120))
-			.max(200)
-			.optional(),
+		flaggedQuestionIds: z.array(z.string().min(1).max(120)).max(200).optional(),
 		confirmFinalSubmission: z.boolean().optional(),
 		cvText: z
 			.string()
