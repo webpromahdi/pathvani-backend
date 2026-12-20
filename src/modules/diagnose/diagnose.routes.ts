@@ -132,6 +132,14 @@ router.get(
 	diagnoseController.getSkillMap,
 );
 
+router.get(
+	"/enrollments/:enrollmentId/priorities",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	diagnoseController.getPriorities,
+);
+
 router.post(
 	"/enrollments/:enrollmentId/retry-analysis",
 	requireAuth("learner"),

@@ -21,6 +21,7 @@ import {
 	scoreLedgerService,
 } from "../scoring/index.js";
 import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
+import { rankDiagnosticPriorities } from "./diagnose-priorities.service.js";
 
 function buildIntakeSummaryText(
 	enrollment: Enrollment,
@@ -416,6 +417,54 @@ export async function runDiagnosticAnalysis(params: {
 			aiResult.data.overallScore === null
 				? null
 				: roundTo2(Math.max(0, Math.min(100, aiResult.data.overallScore)));
+		const persistedFindings = {
+			strengths: {
+				kind: "strengths" as const,
+				label: "Your strengths",
+				headline: aiResult.data.findings.strengths.headline,
+				detail: aiResult.data.findings.strengths.detail,
+				questionNumbers: aiResult.data.findings.strengths.questionNumbers,
+			},
+			needsImprovement: {
+				kind: "needs_improvement" as const,
+				label: "Needs improvement",
+				headline: aiResult.data.findings.needsImprovement.headline,
+				detail: aiResult.data.findings.needsImprovement.detail,
+				questionNumbers: aiResult.data.findings.needsImprovement.questionNumbers,
+			},
+			missingConcept: {
+				kind: "missing_concept" as const,
+				label: "Missing concept",
+				headline: aiResult.data.findings.missingConcept.headline,
+				detail: aiResult.data.findings.missingConcept.detail,
+				questionNumbers: aiResult.data.findings.missingConcept.questionNumbers,
+			},
+			communication: {
+				kind: "communication" as const,
+				label: "Communication",
+				headline: aiResult.data.findings.communication.headline,
+				detail: aiResult.data.findings.communication.detail,
+				questionNumbers: aiResult.data.findings.communication.questionNumbers,
+			},
+		};
+		const persistedUnassessedAreas = skillMapNodes
+			.filter((node) => node.unassessedQuestionNumbers.length > 0)
+			.map((node) => ({
+				areaId: node.areaId,
+				areaTitle: node.title,
+				skillNodeId: node.skillNodeId,
+				questionNumbers: node.unassessedQuestionNumbers,
+			}));
+		const ranked = rankDiagnosticPriorities({
+			answeredCount: report.answeredCount,
+			questionFeedback: persistedQuestionFeedback,
+			findings: persistedFindings,
+			skillMapNodes,
+			unassessedAreas: persistedUnassessedAreas,
+			activePack,
+			rootSkills,
+			aiSuggestedPriorities: aiResult.data.priorities,
+		});
 		const legacyStrengths =
 			aiResult.data.strengths ?? aiResult.data.findings.strengths.detail;
 		const legacyWeak =
@@ -426,8 +475,9 @@ export async function runDiagnosticAnalysis(params: {
 			aiResult.data.communicationNotes ??
 			[aiResult.data.findings.communication.detail];
 		const legacyPriorities =
-			aiResult.data.recommendedPriorities ??
-			aiResult.data.priorities.map((priority) => priority.title);
+			ranked.priorities.map(
+				(priority) => `${priority.title}: ${priority.practiceNext}`,
+			);
 
 		const scoringConfig = await getActiveConfiguration(
 			"scoring_weights",
@@ -459,67 +509,17 @@ export async function runDiagnosticAnalysis(params: {
 					promptVersion: aiResult.metadata.promptVersion,
 					overallScore: overallScore?.toFixed(2) ?? null,
 					summary: aiResult.data.summary,
-					findings: {
-						strengths: {
-							kind: "strengths",
-							label: "Strengths",
-							headline: aiResult.data.findings.strengths.headline,
-							detail: aiResult.data.findings.strengths.detail,
-							questionNumbers: aiResult.data.findings.strengths.questionNumbers,
-						},
-						needsImprovement: {
-							kind: "needs_improvement",
-							label: "Needs Improvement",
-							headline: aiResult.data.findings.needsImprovement.headline,
-							detail: aiResult.data.findings.needsImprovement.detail,
-							questionNumbers: aiResult.data.findings.needsImprovement.questionNumbers,
-						},
-						missingConcept: {
-							kind: "missing_concept",
-							label: "Missing Concept",
-							headline: aiResult.data.findings.missingConcept.headline,
-							detail: aiResult.data.findings.missingConcept.detail,
-							questionNumbers: aiResult.data.findings.missingConcept.questionNumbers,
-						},
-						communication: {
-							kind: "communication",
-							label: "Communication",
-							headline: aiResult.data.findings.communication.headline,
-							detail: aiResult.data.findings.communication.detail,
-							questionNumbers: aiResult.data.findings.communication.questionNumbers,
-						},
-					},
+					findings: persistedFindings,
 					questionFeedback: persistedQuestionFeedback,
 					skillAssessments,
 					skillMapNodes,
-					unassessedAreas: skillMapNodes
-						.filter((node) => node.unassessedQuestionNumbers.length > 0)
-						.map((node) => ({
-							areaId: node.areaId,
-							areaTitle: node.title,
-							skillNodeId: node.skillNodeId,
-							questionNumbers: node.unassessedQuestionNumbers,
-						})),
+					unassessedAreas: persistedUnassessedAreas,
 					unassessedReportNote:
 						unansweredQuestions.length > 0
 							? `${unansweredQuestions.length} diagnostic question${unansweredQuestions.length === 1 ? " was" : "s were"} not answered and were not assessed.`
 							: null,
-					unassessedRankingNote:
-						unansweredQuestions.length > 0
-							? "Unanswered areas were excluded from weakness rankings."
-							: null,
-					priorities: aiResult.data.priorities.map((priority, index) => ({
-						id: `diagnostic-priority-${index + 1}`,
-						rank: index + 1,
-						skillNodeId: priority.skillNodeId,
-						areaId: priority.areaId,
-						title: priority.title,
-						whatToImprove: priority.whatToImprove,
-						whyItMatters: priority.whyItMatters,
-						practiceNext: priority.practiceNext,
-						questionNumbers: priority.questionNumbers,
-						isMustHave: false,
-					})),
+					unassessedRankingNote: ranked.unassessedRankingNote,
+					priorities: ranked.priorities,
 					legacySkillGapReport: {
 						strengths: Array.isArray(legacyStrengths)
 							? legacyStrengths
