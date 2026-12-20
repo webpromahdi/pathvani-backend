@@ -77,8 +77,13 @@ export const saveDiagnosticDraftBodySchema = z
 export const submitDiagnosticBodySchema = z
 	.object({
 		responses: z
-			.record(z.string().min(1).max(120), responseValueSchema)
+			.record(z.string().min(1).max(120), diagnosticResponseValueSchema)
 			.optional(),
+		flaggedQuestionIds: z
+			.array(z.string().min(1).max(120))
+			.max(200)
+			.optional(),
+		confirmFinalSubmission: z.boolean().optional(),
 		cvText: z
 			.string()
 			.trim()
