@@ -8,15 +8,19 @@ import { getActiveConfiguration } from "../../modules/configuration/configuratio
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../../modules/configuration/configuration.validation.js";
 import { AppError } from "../../utils/app-error.js";
 import { CloudinaryStorageAdapter } from "./cloudinary.adapter.js";
+import { deleteCachedCvText, isValidDocxZip } from "./cv-text-extractor.js";
 import { SandboxStorageAdapter } from "./sandbox-storage.adapter.js";
 import {
 	ALLOWED_CV_MIME_TYPES,
 	type AllowedCvMimeType,
 	CV_MIME_TO_EXTENSION,
 	type CvRetentionPurpose,
+	DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
 	DEFAULT_DIAGNOSTIC_CV_RETENTION_HOURS,
 	type FileStorageAdapter,
 	MAX_CV_FILE_SIZE_BYTES,
+	type SignedDownloadUrlOptions,
+	type SignedDownloadUrlResult,
 	type StorageDeleteResult,
 	type StorageHealthInfo,
 	type UploadCvRequest,
@@ -103,23 +107,13 @@ function validateFileMagicBytes(
 			buffer[1] === 0x4b &&
 			buffer[2] === 0x03 &&
 			buffer[3] === 0x04;
-		if (!isZip) {
+		if (!isZip || !isValidDocxZip(buffer)) {
 			throw new AppError(
 				422,
 				"INVALID_CV_FILE_CONTENT",
-				"Uploaded DOCX file signature is invalid.",
+				"Uploaded DOCX file signature or archive structure is invalid.",
 			);
 		}
-		return;
-	}
-
-	// text/plain: reject binary files containing NUL bytes
-	if (buffer.includes(0x00)) {
-		throw new AppError(
-			422,
-			"INVALID_CV_FILE_CONTENT",
-			"Uploaded text CV contains invalid binary data.",
-		);
 	}
 }
 
@@ -149,7 +143,7 @@ export function validateCvBuffer(input: {
 		throw new AppError(
 			422,
 			"UNSUPPORTED_FILE_TYPE",
-			"Only PDF, DOCX, and plain-text (.txt) CV files are allowed.",
+			"Only PDF (.pdf) and DOCX (.docx) CV files are allowed.",
 		);
 	}
 
@@ -239,6 +233,26 @@ export async function uploadTemporaryCv(
 	});
 }
 
+export function isCvAssetExpired(
+	cvAsset: Pick<CvAssetJson, "expiresAt">,
+	now: Date = new Date(),
+): boolean {
+	const expiresAtMs = Date.parse(cvAsset.expiresAt);
+	if (!Number.isFinite(expiresAtMs)) {
+		return true;
+	}
+	return expiresAtMs <= now.getTime();
+}
+
+export async function getSignedCvDownloadUrl(
+	publicId: string,
+	ttlSeconds: number = DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
+	options?: SignedDownloadUrlOptions,
+): Promise<SignedDownloadUrlResult> {
+	const adapter = getFileStorageAdapter();
+	return adapter.getSignedDownloadUrl(publicId, ttlSeconds, options);
+}
+
 export async function deleteTemporaryCv(
 	publicId: string,
 ): Promise<StorageDeleteResult> {
@@ -248,7 +262,7 @@ export async function deleteTemporaryCv(
 
 /**
  * Finds all enrollment CV assets whose mandatory `expiresAt` timestamp has elapsed,
- * deletes them from object storage, and clears `enrollments.cvAsset`.
+ * deletes them from object storage, clears cached extracted text, and clears `enrollments.cvAsset`.
  * Designed to be called directly by Stage 16's scheduled background job.
  */
 export async function cleanupExpiredCvAssets(
@@ -278,6 +292,7 @@ export async function cleanupExpiredCvAssets(
 		}
 		try {
 			await adapter.deleteFile(row.cvAsset.cloudinaryPublicId);
+			await deleteCachedCvText(row.id, row.cvAsset.extractedTextCacheKey);
 			await db
 				.update(enrollments)
 				.set({ cvAsset: null })
@@ -303,8 +318,10 @@ export const cvStorageService = {
 	getFileStorageAdapter,
 	getStorageHealth,
 	validateCvBuffer,
+	isCvAssetExpired,
 	resolveCvExpiryDate,
 	uploadTemporaryCv,
+	getSignedCvDownloadUrl,
 	deleteTemporaryCv,
 	cleanupExpiredCvAssets,
 	sandboxAdapter,

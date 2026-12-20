@@ -3,6 +3,7 @@ import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { diagnoseService } from "./diagnose.service.js";
 import type {
+	GetCvQuery,
 	SaveDiagnosticDraftBody,
 	SubmitDiagnosticBody,
 } from "./diagnose.validation.js";
@@ -36,6 +37,38 @@ async function uploadCv(req: Request, res: Response): Promise<void> {
 		message: result.replacedPreviousCv
 			? "CV replaced and attached to enrollment successfully."
 			: "CV uploaded and attached to enrollment successfully.",
+		data: result,
+	});
+}
+
+async function getCv(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const query = (res.locals.validatedQuery as GetCvQuery | undefined) ?? {
+		includeDownloadUrl: false,
+	};
+
+	const result = await diagnoseService.getDiagnosticCv(req.enrollment, query);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "CV metadata fetched successfully.",
+		data: result,
+	});
+}
+
+async function deleteCv(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const result = await diagnoseService.deleteDiagnosticCv(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "CV removed from enrollment successfully.",
 		data: result,
 	});
 }
@@ -108,6 +141,8 @@ async function getReport(req: Request, res: Response): Promise<void> {
 export const diagnoseController = {
 	getStatus,
 	uploadCv,
+	getCv,
+	deleteCv,
 	startOrResume,
 	saveDraft,
 	submit,

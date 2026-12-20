@@ -2,11 +2,13 @@ import type { CvAssetJson } from "../../db/schema/enrollment.js";
 
 export const MAX_CV_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const DEFAULT_DIAGNOSTIC_CV_RETENTION_HOURS = 24;
+export const DEFAULT_CV_SIGNED_URL_TTL_SECONDS = 300; // 5 minutes
+export const MIN_CV_SIGNED_URL_TTL_SECONDS = 30;
+export const MAX_CV_SIGNED_URL_TTL_SECONDS = 3600;
 
 export const ALLOWED_CV_MIME_TYPES = [
 	"application/pdf",
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-	"text/plain",
 ] as const;
 
 export type AllowedCvMimeType = (typeof ALLOWED_CV_MIME_TYPES)[number];
@@ -15,7 +17,6 @@ export const CV_MIME_TO_EXTENSION: Record<AllowedCvMimeType, string> = {
 	"application/pdf": ".pdf",
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":
 		".docx",
-	"text/plain": ".txt",
 };
 
 /**
@@ -48,6 +49,16 @@ export interface PreparedCvUpload {
 	expiresAt: Date;
 }
 
+export interface SignedDownloadUrlOptions {
+	fileName?: string;
+	accessMode?: CvAssetJson["accessMode"];
+}
+
+export interface SignedDownloadUrlResult {
+	url: string;
+	expiresAt: string;
+}
+
 export interface StorageDeleteResult {
 	deleted: boolean;
 	publicId: string;
@@ -62,6 +73,11 @@ export interface StorageHealthInfo {
 export interface FileStorageAdapter {
 	readonly providerName: StorageProviderName;
 	uploadCv(input: PreparedCvUpload): Promise<CvAssetJson>;
+	getSignedDownloadUrl(
+		publicId: string,
+		ttlSeconds?: number,
+		options?: SignedDownloadUrlOptions,
+	): Promise<SignedDownloadUrlResult>;
 	deleteFile(publicId: string): Promise<StorageDeleteResult>;
 	healthCheck(): StorageHealthInfo;
 }

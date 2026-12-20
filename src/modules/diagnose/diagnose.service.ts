@@ -9,8 +9,10 @@ import {
 } from "../../db/schema/career-track.js";
 import {
 	type CvAssetJson,
+	cvAssetJsonSchema,
 	type Enrollment,
 	enrollments,
+	type OnboardingStateJson,
 	onboardingStateJsonSchema,
 } from "../../db/schema/enrollment.js";
 import {
@@ -22,17 +24,24 @@ import {
 	questMissions,
 } from "../../db/schema/quest-mission.js";
 import {
-	compactCvText,
-	redactPiiFromText,
-} from "../../lib/ai/pii-sanitizer.js";
-import { cvStorageService } from "../../lib/storage/index.js";
+	type AllowedCvMimeType,
+	cacheExtractedCvText,
+	cvStorageService,
+	DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
+	deleteCachedCvText,
+	extractRedactedCvText,
+	getCachedCvText,
+	isCvAssetExpired,
+} from "../../lib/storage/index.js";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError, type ErrorDetail } from "../../utils/app-error.js";
 import { aiGatewayService } from "../ai-gateway/ai-gateway.service.js";
 import type { DiagnosticSkillGapInput } from "../ai-gateway/prompts/registry.js";
+import { recordAuditLog } from "../audit-log/audit-log.service.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../configuration/configuration.validation.js";
+import { normalizeOnboardingState } from "../enrollment/enrollment.service.js";
 import {
 	clamp,
 	getEnrollmentReadiness,
@@ -42,6 +51,7 @@ import {
 	scoreLedgerService,
 } from "../scoring/index.js";
 import type {
+	GetCvQuery,
 	SaveDiagnosticDraftBody,
 	SubmitDiagnosticBody,
 } from "./diagnose.validation.js";
@@ -75,11 +85,48 @@ export interface DiagnosticStatusResponse {
 	submittedAt: Date | null;
 }
 
+export interface CvMetadataView {
+	fileName: string;
+	fileSize: number | null;
+	mimeType: string | null;
+	uploadedAt: string;
+	expiresAt: string;
+	accessMode: CvAssetJson["accessMode"] | null;
+	isExpired?: boolean;
+}
+
 export interface UploadDiagnosticCvResponse {
 	enrollmentId: string;
+	cv: CvMetadataView;
 	cvAsset: CvAssetJson;
+	onboardingState: OnboardingStateJson;
 	replacedPreviousCv: boolean;
 	extractedPlainTextCached: boolean;
+}
+
+export interface GetDiagnosticCvResponse {
+	enrollmentId: string;
+	cv: CvMetadataView | null;
+	downloadUrl?: string;
+	downloadUrlExpiresAt?: string;
+	onboardingState: OnboardingStateJson;
+}
+
+export interface DeleteDiagnosticCvResponse {
+	enrollmentId: string;
+	deleted: boolean;
+	removedFileName: string;
+	onboardingState: OnboardingStateJson;
+}
+
+export interface OnboardingCompletionStatus {
+	onboardingState: OnboardingStateJson;
+	careerTrackSelected: boolean;
+	profileComplete: boolean;
+	cvUploaded: boolean;
+	cvExpired: boolean;
+	onboardingCompleted: boolean;
+	missingSteps: ErrorDetail[];
 }
 
 export interface StartDiagnosticResponse {
@@ -345,6 +392,104 @@ export function isProfileCompleted(enrollment: Enrollment): boolean {
 	return Boolean(onboarding.profileCompletedAt);
 }
 
+function toSafeCvMetadata(
+	cvAsset: CvAssetJson,
+	options?: { includeIsExpired?: boolean; now?: Date },
+): CvMetadataView {
+	const metadata: CvMetadataView = {
+		fileName: cvAsset.fileName,
+		fileSize: cvAsset.fileSize ?? null,
+		mimeType: cvAsset.mimeType ?? null,
+		uploadedAt: cvAsset.uploadedAt,
+		expiresAt: cvAsset.expiresAt,
+		accessMode: cvAsset.accessMode ?? null,
+	};
+
+	if (options?.includeIsExpired) {
+		metadata.isExpired = isCvAssetExpired(cvAsset, options.now);
+	}
+
+	return metadata;
+}
+
+/**
+ * Computes authoritative onboarding completion state from PostgreSQL fields
+ * (`careerTrackSelectedAt`, `profileCompletedAt`, `cvUploadedAt`, and non-expired CV
+ * when the diagnostic has not started yet).
+ */
+export function getOnboardingCompletionStatus(
+	enrollment: Enrollment,
+	options?: { hasDiagnosticStarted?: boolean; now?: Date },
+): OnboardingCompletionStatus {
+	const now = options?.now ?? new Date();
+	const hasDiagnosticStarted = options?.hasDiagnosticStarted ?? false;
+	const onboardingState = normalizeOnboardingState(enrollment);
+
+	const careerTrackSelected = Boolean(
+		enrollment.careerTrackId && onboardingState.careerTrackSelectedAt,
+	);
+	const profileComplete = Boolean(onboardingState.profileCompletedAt);
+	const cvExpired = enrollment.cvAsset
+		? isCvAssetExpired(enrollment.cvAsset, now)
+		: false;
+
+	const cvUploaded = hasDiagnosticStarted
+		? Boolean(onboardingState.cvUploadedAt)
+		: Boolean(onboardingState.cvUploadedAt && enrollment.cvAsset && !cvExpired);
+
+	const missingSteps: ErrorDetail[] = [];
+	if (!careerTrackSelected) {
+		missingSteps.push({
+			path: "careerTrack",
+			message: "Select a Career Track before starting the Skill Test.",
+		});
+	}
+	if (!profileComplete) {
+		missingSteps.push({
+			path: "profile",
+			message: "Complete your learner profile before starting the Skill Test.",
+		});
+	}
+	if (!cvUploaded) {
+		missingSteps.push({
+			path: "cv",
+			message: cvExpired
+				? "Your uploaded CV has expired. Please upload a new PDF or DOCX CV before starting."
+				: "Upload your CV (PDF or DOCX) before starting the Skill Test.",
+		});
+	}
+
+	return {
+		onboardingState,
+		careerTrackSelected,
+		profileComplete,
+		cvUploaded,
+		cvExpired,
+		onboardingCompleted: missingSteps.length === 0,
+		missingSteps,
+	};
+}
+
+/**
+ * Reusable domain guard verifying that Career Track selection, Profile completion,
+ * and valid (non-expired) CV upload are all complete prior to Skill Test access.
+ */
+export function assertOnboardingCompleted(
+	enrollment: Enrollment,
+	options?: { hasDiagnosticStarted?: boolean; now?: Date },
+): OnboardingCompletionStatus {
+	const status = getOnboardingCompletionStatus(enrollment, options);
+	if (!status.onboardingCompleted) {
+		throw new AppError(
+			403,
+			"ONBOARDING_INCOMPLETE",
+			"Complete your Career Track, learner profile, and CV upload before starting the Skill Test.",
+			status.missingSteps,
+		);
+	}
+	return status;
+}
+
 function buildIntakeSummaryText(
 	enrollment: Enrollment,
 	userProfile: {
@@ -498,8 +643,9 @@ export async function getDiagnosticStatus(
 }
 
 /**
- * Uploads a temporary CV with mandatory expiry and attaches it to `enrollments.cvAsset`
- * (Doc §5.1, Feature 2 Step 2, §12.2). Replaces and deletes any previously attached temporary CV.
+ * Uploads a temporary CV with mandatory expiry, attaches it to `enrollments.cvAsset`,
+ * updates `onboardingState.cvUploadedAt`, extracts/caches redacted compact text in Redis,
+ * and records a sanitized audit log entry (Doc §5.1, Feature 2 Step 2, §12.1–§12.2, §12.7).
  */
 export async function uploadDiagnosticCv(
 	enrollment: Enrollment,
@@ -509,11 +655,11 @@ export async function uploadDiagnosticCv(
 		throw new AppError(
 			422,
 			"CV_FILE_REQUIRED",
-			"Please upload a CV file (PDF, DOCX, or TXT) under the 'cv' form field.",
+			"Please upload a CV file (PDF or DOCX) under the 'cv' form field.",
 		);
 	}
 
-	const cvAsset = await cvStorageService.uploadTemporaryCv({
+	const uploadedAsset = await cvStorageService.uploadTemporaryCv({
 		buffer: file.buffer,
 		originalName: file.originalname,
 		mimeType: file.mimetype,
@@ -523,18 +669,82 @@ export async function uploadDiagnosticCv(
 		purpose: "diagnostic_temp",
 	});
 
+	// Best-effort extraction + PII redaction stored only ephemerally in Redis with matching CV TTL
+	let extractedPlainTextCached = false;
+	let finalCvAsset: CvAssetJson = uploadedAsset;
+	const validatedMime = uploadedAsset.mimeType as AllowedCvMimeType | undefined;
+
+	if (validatedMime) {
+		const redactedText = await extractRedactedCvText(
+			file.buffer,
+			validatedMime,
+		);
+		if (redactedText) {
+			const cacheResult = await cacheExtractedCvText(
+				enrollment.id,
+				redactedText,
+				new Date(uploadedAsset.expiresAt),
+			);
+			extractedPlainTextCached = cacheResult.cached;
+			if (cacheResult.cached) {
+				finalCvAsset = cvAssetJsonSchema.parse({
+					...uploadedAsset,
+					extractedTextCacheKey: cacheResult.cacheKey,
+					extractedTextDigest: cacheResult.digest,
+				});
+			}
+		} else {
+			await deleteCachedCvText(
+				enrollment.id,
+				enrollment.cvAsset?.extractedTextCacheKey,
+			);
+		}
+	}
+
 	const previousPublicId = enrollment.cvAsset?.cloudinaryPublicId ?? null;
+	const replacedPreviousCv = Boolean(
+		previousPublicId && previousPublicId !== finalCvAsset.cloudinaryPublicId,
+	);
+
+	const currentOnboarding = normalizeOnboardingState(enrollment);
+	const nextOnboardingState: OnboardingStateJson = {
+		...currentOnboarding,
+		cvUploadedAt: finalCvAsset.uploadedAt,
+	};
+
 	const db = getDb();
+	await db.transaction(async (tx) => {
+		await tx
+			.update(enrollments)
+			.set({
+				cvAsset: finalCvAsset,
+				onboardingState: nextOnboardingState,
+			})
+			.where(eq(enrollments.id, enrollment.id));
 
-	await db
-		.update(enrollments)
-		.set({ cvAsset })
-		.where(eq(enrollments.id, enrollment.id));
+		await recordAuditLog(
+			{
+				category: "security",
+				actorUserId: enrollment.userId,
+				targetType: "enrollment",
+				targetId: enrollment.id,
+				action: replacedPreviousCv ? "cv.replaced" : "cv.uploaded",
+				metadata: {
+					fileName: finalCvAsset.fileName,
+					fileSize: finalCvAsset.fileSize ?? file.buffer.byteLength,
+					mimeType: finalCvAsset.mimeType ?? null,
+					accessMode: finalCvAsset.accessMode ?? null,
+					expiresAt: finalCvAsset.expiresAt,
+					replacedPreviousCv,
+					extractedPlainTextCached,
+				},
+			},
+			tx,
+		);
+	});
 
-	// Best-effort cleanup of replaced temporary CV asset
-	let replacedPreviousCv = false;
-	if (previousPublicId && previousPublicId !== cvAsset.cloudinaryPublicId) {
-		replacedPreviousCv = true;
+	// Best-effort cleanup of replaced temporary CV asset from object storage
+	if (replacedPreviousCv && previousPublicId) {
 		try {
 			await cvStorageService.deleteTemporaryCv(previousPublicId);
 		} catch (error) {
@@ -545,33 +755,151 @@ export async function uploadDiagnosticCv(
 		}
 	}
 
-	// If a plain-text CV is uploaded while an in-progress diagnostic exists, cache redacted compact text
-	let extractedPlainTextCached = false;
-	if (file.mimetype.trim().toLowerCase() === "text/plain") {
-		const rawText = file.buffer.toString("utf8").trim();
-		if (rawText.length >= 10) {
-			const safeText = redactPiiFromText(compactCvText(rawText, 6000));
-			const existing = await findDiagnosticAttemptForEnrollment(enrollment.id);
-			if (existing && existing.attempt.status === "in_progress") {
-				await db
-					.update(missionAttempts)
-					.set({
-						savedState: {
-							...(existing.attempt.savedState ?? {}),
-							extractedCvText: safeText,
-						},
-					})
-					.where(eq(missionAttempts.id, existing.attempt.id));
-				extractedPlainTextCached = true;
-			}
+	return {
+		enrollmentId: enrollment.id,
+		cv: toSafeCvMetadata(finalCvAsset),
+		cvAsset: finalCvAsset,
+		onboardingState: nextOnboardingState,
+		replacedPreviousCv,
+		extractedPlainTextCached,
+	};
+}
+
+/**
+ * Retrieves safe temporary CV metadata for an enrollment and optionally generates
+ * a short-lived private signed download URL (`?includeDownloadUrl=true`).
+ */
+export async function getDiagnosticCv(
+	enrollment: Enrollment,
+	query: GetCvQuery,
+): Promise<GetDiagnosticCvResponse> {
+	const onboardingState = normalizeOnboardingState(enrollment);
+	const cvAsset = enrollment.cvAsset;
+
+	if (!cvAsset) {
+		if (query.includeDownloadUrl) {
+			throw new AppError(
+				404,
+				"CV_NOT_FOUND",
+				"No CV file is attached to this enrollment.",
+			);
 		}
+		return {
+			enrollmentId: enrollment.id,
+			cv: null,
+			onboardingState,
+		};
+	}
+
+	const now = new Date();
+	const expired = isCvAssetExpired(cvAsset, now);
+	if (query.includeDownloadUrl && expired) {
+		throw new AppError(
+			404,
+			"CV_NOT_FOUND",
+			"The attached CV file has expired. Please upload a new CV.",
+		);
+	}
+
+	const cv = toSafeCvMetadata(cvAsset, { includeIsExpired: true, now });
+
+	if (query.includeDownloadUrl) {
+		const signed = await cvStorageService.getSignedCvDownloadUrl(
+			cvAsset.cloudinaryPublicId,
+			DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
+			{
+				fileName: cvAsset.fileName,
+				accessMode: cvAsset.accessMode,
+			},
+		);
+
+		return {
+			enrollmentId: enrollment.id,
+			cv,
+			downloadUrl: signed.url,
+			downloadUrlExpiresAt: signed.expiresAt,
+			onboardingState,
+		};
 	}
 
 	return {
 		enrollmentId: enrollment.id,
-		cvAsset,
-		replacedPreviousCv,
-		extractedPlainTextCached,
+		cv,
+		onboardingState,
+	};
+}
+
+/**
+ * Deletes the enrollment's temporary CV from storage and Redis cache.
+ * Resets `onboardingState.cvUploadedAt` to `null` ONLY if no diagnostic attempt
+ * has started yet so completed onboarding never regresses after test start.
+ */
+export async function deleteDiagnosticCv(
+	enrollment: Enrollment,
+): Promise<DeleteDiagnosticCvResponse> {
+	const removedCv = enrollment.cvAsset;
+	if (!removedCv) {
+		throw new AppError(
+			404,
+			"CV_NOT_FOUND",
+			"No CV file is attached to this enrollment.",
+		);
+	}
+
+	const existingAttempt = await findDiagnosticAttemptForEnrollment(
+		enrollment.id,
+	);
+
+	await cvStorageService.deleteTemporaryCv(removedCv.cloudinaryPublicId);
+	await deleteCachedCvText(enrollment.id, removedCv.extractedTextCacheKey);
+
+	const currentOnboarding = normalizeOnboardingState(enrollment);
+	const hasDiagnosticAttempt = Boolean(existingAttempt);
+	const nextOnboardingState: OnboardingStateJson = hasDiagnosticAttempt
+		? {
+				...currentOnboarding,
+				cvUploadedAt: currentOnboarding.cvUploadedAt ?? removedCv.uploadedAt,
+			}
+		: {
+				...currentOnboarding,
+				cvUploadedAt: null,
+			};
+
+	const db = getDb();
+	await db.transaction(async (tx) => {
+		await tx
+			.update(enrollments)
+			.set({
+				cvAsset: null,
+				onboardingState: nextOnboardingState,
+			})
+			.where(eq(enrollments.id, enrollment.id));
+
+		await recordAuditLog(
+			{
+				category: "security",
+				actorUserId: enrollment.userId,
+				targetType: "enrollment",
+				targetId: enrollment.id,
+				action: "cv.deleted",
+				metadata: {
+					fileName: removedCv.fileName,
+					fileSize: removedCv.fileSize ?? null,
+					mimeType: removedCv.mimeType ?? null,
+					accessMode: removedCv.accessMode ?? null,
+					diagnosticAttemptExists: hasDiagnosticAttempt,
+					onboardingCvReset: !hasDiagnosticAttempt,
+				},
+			},
+			tx,
+		);
+	});
+
+	return {
+		enrollmentId: enrollment.id,
+		deleted: true,
+		removedFileName: removedCv.fileName,
+		onboardingState: nextOnboardingState,
 	};
 }
 
@@ -899,10 +1227,15 @@ export async function submitDiagnosticAssessment(
 			};
 		});
 
-	const cachedCvText =
+	const redisCachedCvText = await getCachedCvText(
+		enrollment.id,
+		enrollment.cvAsset?.extractedTextCacheKey,
+	);
+	const legacyCachedCvText =
 		typeof attempt.savedState?.extractedCvText === "string"
 			? attempt.savedState.extractedCvText
 			: undefined;
+	const cachedCvText = redisCachedCvText ?? legacyCachedCvText;
 
 	const aiInput: DiagnosticSkillGapInput = {
 		intakeSummary: buildIntakeSummaryText(
@@ -1238,7 +1571,11 @@ export async function getDiagnosticReport(
 
 export const diagnoseService = {
 	getDiagnosticStatus,
+	getOnboardingCompletionStatus,
+	assertOnboardingCompleted,
 	uploadDiagnosticCv,
+	getDiagnosticCv,
+	deleteDiagnosticCv,
 	startOrResumeDiagnostic,
 	saveDiagnosticDraft,
 	submitDiagnosticAssessment,
