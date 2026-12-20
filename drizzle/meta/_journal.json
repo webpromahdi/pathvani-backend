@@ -15,6 +15,13 @@
       "when": 1797082765454,
       "tag": "0001_remarkable_meteorite",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797703817595,
+      "tag": "0002_melted_slayback",
+      "breakpoints": true
     }
   ]
 }

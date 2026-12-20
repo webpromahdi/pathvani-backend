@@ -35,9 +35,51 @@ export const intakeProfileJsonSchema = z.object({
 		.default("standard"),
 	selfReportedSkills: z.array(z.string()).default([]),
 	goals: z.string().max(1000).optional(),
+	educationalBackground: z.string().max(160).optional(),
+	educationLevel: z.string().max(80).optional(),
+	institution: z.string().max(200).optional(),
+	fieldOfStudy: z.string().max(160).optional(),
+	currentStatus: z.string().max(80).optional(),
+	technicalSkills: z.array(z.string().max(80)).optional(),
+	previousTraining: z.string().max(600).optional(),
+	experience: z.string().max(1000).optional(),
+	weeklyHours: z.string().max(40).optional(),
+	preferredSchedule: z.string().max(80).optional(),
+	preferredStudyDays: z.array(z.number().int().min(1).max(7)).optional(),
+	preparationPreferences: z.array(z.string().max(120)).optional(),
 });
 
 export type IntakeProfileJson = z.infer<typeof intakeProfileJsonSchema>;
+
+export const intakeDraftJsonSchema = z.object({
+	targetRole: z.string().max(160).optional(),
+	weeklyStudyDays: z.number().int().min(1).max(7).optional(),
+	preferredPace: z.enum(["relaxed", "standard", "intensive"]).optional(),
+	selfReportedSkills: z.array(z.string().max(80)).optional(),
+	goals: z.string().max(1000).optional(),
+	educationalBackground: z.string().max(160).optional(),
+	educationLevel: z.string().max(80).optional(),
+	institution: z.string().max(200).optional(),
+	fieldOfStudy: z.string().max(160).optional(),
+	currentStatus: z.string().max(80).optional(),
+	technicalSkills: z.array(z.string().max(80)).optional(),
+	previousTraining: z.string().max(600).optional(),
+	experience: z.string().max(1000).optional(),
+	weeklyHours: z.string().max(40).optional(),
+	preferredSchedule: z.string().max(80).optional(),
+	preferredStudyDays: z.array(z.number().int().min(1).max(7)).optional(),
+	preparationPreferences: z.array(z.string().max(120)).optional(),
+});
+
+export type IntakeDraftJson = z.infer<typeof intakeDraftJsonSchema>;
+
+export const onboardingStateJsonSchema = z.object({
+	careerTrackSelectedAt: z.string().nullable().default(null),
+	profileCompletedAt: z.string().nullable().default(null),
+	cvUploadedAt: z.string().nullable().default(null),
+});
+
+export type OnboardingStateJson = z.infer<typeof onboardingStateJsonSchema>;
 
 export const skillMapEntryJsonSchema = z.object({
 	status: z.enum([
@@ -80,6 +122,11 @@ export const cvAssetJsonSchema = z.object({
 	cloudinaryPublicId: z.string(),
 	url: z.url(),
 	fileName: z.string(),
+	fileSize: z.number().int().nonnegative().optional(),
+	mimeType: z.string().max(120).optional(),
+	accessMode: z.enum(["authenticated", "sandbox", "public_legacy"]).optional(),
+	extractedTextCacheKey: z.string().max(255).optional(),
+	extractedTextDigest: z.string().max(128).optional(),
 	uploadedAt: z.string(),
 	expiresAt: z.string(),
 });
@@ -108,6 +155,11 @@ export const enrollments = pgTable(
 		status: enrollmentStatusEnum("status").default("active").notNull(),
 		intakeProfile: jsonb("intake_profile")
 			.$type<IntakeProfileJson>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
+		intakeDraft: jsonb("intake_draft").$type<IntakeDraftJson>(),
+		onboardingState: jsonb("onboarding_state")
+			.$type<OnboardingStateJson>()
 			.default(sql`'{}'::jsonb`)
 			.notNull(),
 		// Derived caches rebuilt from append-only score_ledger.

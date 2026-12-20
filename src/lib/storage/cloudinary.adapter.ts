@@ -5,11 +5,16 @@ import {
 	cvAssetJsonSchema,
 } from "../../db/schema/enrollment.js";
 import { AppError } from "../../utils/app-error.js";
-import type {
-	FileStorageAdapter,
-	PreparedCvUpload,
-	StorageDeleteResult,
-	StorageHealthInfo,
+import {
+	DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
+	type FileStorageAdapter,
+	MAX_CV_SIGNED_URL_TTL_SECONDS,
+	MIN_CV_SIGNED_URL_TTL_SECONDS,
+	type PreparedCvUpload,
+	type SignedDownloadUrlOptions,
+	type SignedDownloadUrlResult,
+	type StorageDeleteResult,
+	type StorageHealthInfo,
 } from "./storage.types.js";
 
 interface CloudinaryUploadResponse {
@@ -21,6 +26,17 @@ interface CloudinaryUploadResponse {
 interface CloudinaryDestroyResponse {
 	result?: string;
 	error?: { message?: string };
+}
+
+function clampSignedUrlTtl(ttlSeconds?: number): number {
+	const raw =
+		typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds)
+			? Math.floor(ttlSeconds)
+			: DEFAULT_CV_SIGNED_URL_TTL_SECONDS;
+	return Math.max(
+		MIN_CV_SIGNED_URL_TTL_SECONDS,
+		Math.min(MAX_CV_SIGNED_URL_TTL_SECONDS, raw),
+	);
 }
 
 function signCloudinaryParams(
@@ -83,6 +99,7 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 	async uploadCv(input: PreparedCvUpload): Promise<CvAssetJson> {
 		const { cloudName, apiKey, apiSecret } = getCloudinaryCredentials();
 		const timestamp = String(Math.floor(Date.now() / 1000));
+		const deliveryType = "authenticated";
 		const tags = [
 			"pathvani_cv",
 			`purpose_${input.purpose}`,
@@ -94,6 +111,7 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 			public_id: input.publicId,
 			tags,
 			timestamp,
+			type: deliveryType,
 		};
 		const signature = signCloudinaryParams(paramsToSign, apiSecret);
 
@@ -108,6 +126,7 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 		formData.append("folder", input.folder);
 		formData.append("public_id", input.publicId);
 		formData.append("tags", tags);
+		formData.append("type", deliveryType);
 
 		const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/raw/upload`;
 		const response = await fetch(endpoint, {
@@ -134,17 +153,59 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 			cloudinaryPublicId: payload.public_id,
 			url: payload.secure_url,
 			fileName: input.sanitizedFileName,
+			fileSize: input.buffer.byteLength,
+			mimeType: input.mimeType,
+			accessMode: "authenticated",
 			uploadedAt: input.uploadedAt.toISOString(),
 			expiresAt: input.expiresAt.toISOString(),
 		});
 	}
 
-	async deleteFile(publicId: string): Promise<StorageDeleteResult> {
+	async getSignedDownloadUrl(
+		publicId: string,
+		ttlSeconds: number = DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
+		options?: SignedDownloadUrlOptions,
+	): Promise<SignedDownloadUrlResult> {
+		const { cloudName, apiKey, apiSecret } = getCloudinaryCredentials();
+		const ttl = clampSignedUrlTtl(ttlSeconds);
+		const nowSec = Math.floor(Date.now() / 1000);
+		const expiresAtSec = nowSec + ttl;
+		const deliveryType =
+			options?.accessMode === "public_legacy" ? "upload" : "authenticated";
+
+		const paramsToSign: Record<string, string> = {
+			expires_at: String(expiresAtSec),
+			public_id: publicId,
+			timestamp: String(nowSec),
+			type: deliveryType,
+		};
+		const signature = signCloudinaryParams(paramsToSign, apiSecret);
+
+		const query = new URLSearchParams({
+			api_key: apiKey,
+			expires_at: paramsToSign.expires_at ?? String(expiresAtSec),
+			public_id: publicId,
+			signature,
+			timestamp: paramsToSign.timestamp ?? String(nowSec),
+			type: deliveryType,
+		});
+
+		return {
+			url: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/raw/download?${query.toString()}`,
+			expiresAt: new Date(expiresAtSec * 1000).toISOString(),
+		};
+	}
+
+	private async destroyRawAsset(
+		publicId: string,
+		deliveryType: "authenticated" | "upload",
+	): Promise<string | undefined> {
 		const { cloudName, apiKey, apiSecret } = getCloudinaryCredentials();
 		const timestamp = String(Math.floor(Date.now() / 1000));
 		const paramsToSign: Record<string, string> = {
 			public_id: publicId,
 			timestamp,
+			type: deliveryType,
 		};
 		const signature = signCloudinaryParams(paramsToSign, apiSecret);
 
@@ -152,6 +213,7 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 			public_id: publicId,
 			api_key: apiKey,
 			timestamp,
+			type: deliveryType,
 			signature,
 		});
 
@@ -176,8 +238,26 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 			);
 		}
 
+		return payload.result;
+	}
+
+	async deleteFile(publicId: string): Promise<StorageDeleteResult> {
+		const authResult = await this.destroyRawAsset(publicId, "authenticated");
+		if (authResult === "ok") {
+			return { deleted: true, publicId };
+		}
+
+		// Fall back to legacy public `upload` type for assets uploaded prior to Phase 04.
+		if (authResult === "not found") {
+			const legacyResult = await this.destroyRawAsset(publicId, "upload");
+			return {
+				deleted: legacyResult === "ok" || legacyResult === "not found",
+				publicId,
+			};
+		}
+
 		return {
-			deleted: payload.result === "ok" || payload.result === "not found",
+			deleted: false,
 			publicId,
 		};
 	}

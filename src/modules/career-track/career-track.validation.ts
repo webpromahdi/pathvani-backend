@@ -1,11 +1,16 @@
 import { z } from "zod";
 import {
+	careerTrackMetadataJsonSchema,
 	packProvenanceJsonSchema,
 	packStatusEnum,
 	scoringGuideJsonSchema,
 	skillNodeTypeEnum,
 	skillWeightsJsonSchema,
 } from "../../db/schema/career-track.js";
+
+const UUID_REGEX =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const slugField = z
 	.string("Slug is required")
@@ -14,27 +19,60 @@ const slugField = z
 	.min(2, "Slug must be at least 2 characters long")
 	.max(120, "Slug must be at most 120 characters long")
 	.regex(
-		/^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+		SLUG_REGEX,
 		"Slug must be lowercase kebab-case (letters, numbers, and hyphens only)",
 	);
+
+const iconField = z
+	.string()
+	.trim()
+	.min(1, "Icon must be at least 1 character long")
+	.max(40, "Icon must be at most 40 characters long")
+	.regex(
+		/^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+		"Icon must be lowercase kebab-case (letters, numbers, and hyphens only)",
+	);
+
+const booleanQueryFlag = z
+	.enum(["true", "false"])
+	.transform((value) => value === "true")
+	.optional()
+	.default(false);
 
 export const listCareerTracksQuerySchema = z
 	.object({
 		page: z.coerce.number().int().min(1).default(1),
 		limit: z.coerce.number().int().min(1).max(100).default(20),
 		category: z.string().trim().min(1).max(120).optional(),
-		search: z.string().trim().min(1).max(160).optional(),
-		includeInactive: z
-			.enum(["true", "false"])
-			.transform((value) => value === "true")
-			.optional()
-			.default(false),
+		search: z.string().trim().max(160).optional(),
+		q: z.string().trim().max(160).optional(),
+		requireQuery: booleanQueryFlag,
+		selectableOnly: booleanQueryFlag,
+		includeInactive: booleanQueryFlag,
 	})
 	.strict();
 
 export const careerTrackIdParamsSchema = z
 	.object({
 		id: z.uuid("Invalid career track ID"),
+	})
+	.strict();
+
+export const careerTrackIdOrSlugParamsSchema = z
+	.object({
+		id: z
+			.string("Career track ID or slug is required")
+			.trim()
+			.min(2, "Invalid career track ID or slug")
+			.max(120, "Invalid career track ID or slug")
+			.refine(
+				(value) =>
+					UUID_REGEX.test(value) || SLUG_REGEX.test(value.toLowerCase()),
+				"Invalid career track ID or slug",
+			)
+			.transform((value) =>
+				UUID_REGEX.test(value) ? value : value.toLowerCase(),
+			),
 	})
 	.strict();
 
@@ -62,6 +100,14 @@ export const createCareerTrackSchema = z
 			.trim()
 			.min(10, "Description must be at least 10 characters long")
 			.max(4000, "Description must be at most 4000 characters long"),
+		icon: iconField.default("code"),
+		level: z
+			.string()
+			.trim()
+			.min(2, "Level must be at least 2 characters long")
+			.max(64, "Level must be at most 64 characters long")
+			.default("Entry level"),
+		metadata: careerTrackMetadataJsonSchema.default({}),
 		compatibleTrackIds: z
 			.array(z.uuid("Invalid compatible Career Track ID"))
 			.default([]),
@@ -90,6 +136,14 @@ export const updateCareerTrackSchema = z
 			.min(10, "Description must be at least 10 characters long")
 			.max(4000, "Description must be at most 4000 characters long")
 			.optional(),
+		icon: iconField.optional(),
+		level: z
+			.string()
+			.trim()
+			.min(2, "Level must be at least 2 characters long")
+			.max(64, "Level must be at most 64 characters long")
+			.optional(),
+		metadata: careerTrackMetadataJsonSchema.optional(),
 		compatibleTrackIds: z
 			.array(z.uuid("Invalid compatible Career Track ID"))
 			.optional(),
@@ -102,6 +156,9 @@ export const updateCareerTrackSchema = z
 			data.slug !== undefined ||
 			data.category !== undefined ||
 			data.description !== undefined ||
+			data.icon !== undefined ||
+			data.level !== undefined ||
+			data.metadata !== undefined ||
 			data.compatibleTrackIds !== undefined ||
 			data.isActive !== undefined,
 		{
@@ -123,6 +180,19 @@ export const createSkillNodeSchema = z
 			.string()
 			.trim()
 			.max(2000, "Description must be at most 2000 characters long")
+			.nullable()
+			.optional(),
+		icon: iconField.nullable().optional(),
+		assessmentAreaKey: z
+			.string()
+			.trim()
+			.toLowerCase()
+			.min(2, "assessmentAreaKey must be at least 2 characters long")
+			.max(80, "assessmentAreaKey must be at most 80 characters long")
+			.regex(
+				SLUG_REGEX,
+				"assessmentAreaKey must be lowercase kebab-case (letters, numbers, and hyphens only)",
+			)
 			.nullable()
 			.optional(),
 		sortOrder: z.number().int().min(0).max(10000).default(0),
@@ -177,6 +247,19 @@ export const updateSkillNodeSchema = z
 			.max(2000, "Description must be at most 2000 characters long")
 			.nullable()
 			.optional(),
+		icon: iconField.nullable().optional(),
+		assessmentAreaKey: z
+			.string()
+			.trim()
+			.toLowerCase()
+			.min(2, "assessmentAreaKey must be at least 2 characters long")
+			.max(80, "assessmentAreaKey must be at most 80 characters long")
+			.regex(
+				SLUG_REGEX,
+				"assessmentAreaKey must be lowercase kebab-case (letters, numbers, and hyphens only)",
+			)
+			.nullable()
+			.optional(),
 		sortOrder: z.number().int().min(0).max(10000).optional(),
 		isMustHave: z.boolean().optional(),
 		isCheckpointRequired: z.boolean().optional(),
@@ -188,6 +271,8 @@ export const updateSkillNodeSchema = z
 			data.slug !== undefined ||
 			data.name !== undefined ||
 			data.description !== undefined ||
+			data.icon !== undefined ||
+			data.assessmentAreaKey !== undefined ||
 			data.sortOrder !== undefined ||
 			data.isMustHave !== undefined ||
 			data.isCheckpointRequired !== undefined ||
@@ -289,6 +374,9 @@ export const updatePackSchema = z
 
 export type ListCareerTracksQuery = z.infer<typeof listCareerTracksQuerySchema>;
 export type CareerTrackIdParams = z.infer<typeof careerTrackIdParamsSchema>;
+export type CareerTrackIdOrSlugParams = z.infer<
+	typeof careerTrackIdOrSlugParamsSchema
+>;
 export type CareerTrackTrackIdParams = z.infer<
 	typeof careerTrackTrackIdParamsSchema
 >;

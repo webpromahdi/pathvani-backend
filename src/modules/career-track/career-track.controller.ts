@@ -3,6 +3,7 @@ import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { careerTrackService } from "./career-track.service.js";
 import type {
+	CareerTrackIdOrSlugParams,
 	CareerTrackIdParams,
 	CareerTrackTrackIdParams,
 	CreateCareerTrackInput,
@@ -31,7 +32,7 @@ async function listCareerTracks(req: Request, res: Response): Promise<void> {
 }
 
 async function getCareerTrackById(req: Request, res: Response): Promise<void> {
-	const { id } = req.params as CareerTrackIdParams;
+	const { id } = req.params as CareerTrackIdOrSlugParams;
 	const isAdmin = req.user?.role === "platform_admin";
 	const result = await careerTrackService.getCareerTrackById(id, isAdmin);
 

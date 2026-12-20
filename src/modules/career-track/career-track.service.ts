@@ -4,14 +4,19 @@ import {
 	count,
 	desc,
 	eq,
+	exists,
 	ilike,
 	inArray,
+	isNotNull,
 	or,
 	type SQL,
+	sql,
 } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import {
 	type CareerTrack,
+	type CareerTrackAssessmentAreaJson,
+	careerTrackMetadataJsonSchema,
 	careerTracks,
 	type RoleKnowledgePack,
 	roleKnowledgePacks,
@@ -59,6 +64,10 @@ export interface CareerTrackNodeCounts {
 }
 
 export interface CareerTrackListItem extends CareerTrack {
+	title: CareerTrack["name"];
+	shortDescription: string | null;
+	assessmentHeadline: string;
+	hasActivePack: boolean;
 	activePack: ActivePackSummary | null;
 	counts: CareerTrackNodeCounts;
 }
@@ -70,6 +79,15 @@ export interface ListCareerTracksResult {
 
 export interface CareerTrackDetailResult {
 	careerTrack: CareerTrack;
+	title: CareerTrack["name"];
+	icon: CareerTrack["icon"];
+	level: CareerTrack["level"];
+	shortDescription: string | null;
+	overview: string;
+	responsibilities: string[];
+	technicalSkills: string[];
+	assessmentHeadline: string;
+	assessmentAreas: CareerTrackAssessmentAreaJson[];
 	activePack: ActivePackDetail | null;
 	skillTree: SkillNodeTreeItem[];
 }
@@ -125,8 +143,67 @@ function getUniqueConstraintError(err: unknown): {
 	return { isUnique: code === "23505", constraint };
 }
 
+const UUID_REGEX =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+	return UUID_REGEX.test(value);
+}
+
 function escapeIlikePattern(raw: string): string {
 	return raw.replace(/[\\%_]/g, "\\$&");
+}
+
+export function deriveTrackAssessmentAreas(
+	track: CareerTrack,
+	skillTree: readonly SkillNodeTreeItem[],
+): {
+	assessmentHeadline: string;
+	assessmentAreas: CareerTrackAssessmentAreaJson[];
+} {
+	const parsedMeta = careerTrackMetadataJsonSchema.parse(track.metadata ?? {});
+	const assessmentHeadline =
+		parsedMeta.assessmentHeadline ?? `Check your ${track.name} skills`;
+
+	const rootSkills = skillTree.filter((node) => node.nodeType === "skill");
+	const rootSkillByKey = new Map<string, SkillNodeTreeItem>();
+	for (const root of rootSkills) {
+		rootSkillByKey.set(root.slug, root);
+		if (root.assessmentAreaKey) {
+			rootSkillByKey.set(root.assessmentAreaKey, root);
+		}
+	}
+
+	if (parsedMeta.assessmentAreas && parsedMeta.assessmentAreas.length > 0) {
+		const normalizedAreas: CareerTrackAssessmentAreaJson[] =
+			parsedMeta.assessmentAreas.map((area) => {
+				if (area.skillNodeId) {
+					return area;
+				}
+				const matchedRoot = rootSkillByKey.get(area.id);
+				return matchedRoot ? { ...area, skillNodeId: matchedRoot.id } : area;
+			});
+		return {
+			assessmentHeadline,
+			assessmentAreas: normalizedAreas,
+		};
+	}
+
+	const derivedAreas: CareerTrackAssessmentAreaJson[] = rootSkills
+		.slice(0, 6)
+		.map((node) => ({
+			id: node.assessmentAreaKey ?? node.slug,
+			skillNodeId: node.id,
+			title: node.name,
+			description:
+				node.description ?? `Core concepts and practical skills in ${node.name}.`,
+			icon: node.icon ?? "code",
+		}));
+
+	return {
+		assessmentHeadline,
+		assessmentAreas: derivedAreas,
+	};
 }
 
 export function buildSkillTree(nodes: SkillNode[]): SkillNodeTreeItem[] {
@@ -171,11 +248,37 @@ export async function listCareerTracks(
 	query: ListCareerTracksQuery,
 	isAdmin: boolean,
 ): Promise<ListCareerTracksResult> {
+	const effectiveSearch = (query.search || query.q || "").trim();
+
+	if (query.requireQuery && effectiveSearch.length === 0) {
+		return {
+			items: [],
+			meta: { page: query.page, limit: query.limit, total: 0 },
+		};
+	}
+
 	const db = getDb();
 	const conditions: SQL[] = [];
 
 	if (!isAdmin || !query.includeInactive) {
 		conditions.push(eq(careerTracks.isActive, true));
+	}
+
+	if (query.selectableOnly) {
+		conditions.push(isNotNull(careerTracks.activePackId));
+		conditions.push(
+			exists(
+				db
+					.select({ one: sql`1` })
+					.from(roleKnowledgePacks)
+					.where(
+						and(
+							eq(roleKnowledgePacks.id, careerTracks.activePackId),
+							eq(roleKnowledgePacks.status, "approved"),
+						),
+					),
+			),
+		);
 	}
 
 	if (query.category) {
@@ -184,10 +287,12 @@ export async function listCareerTracks(
 		);
 	}
 
-	if (query.search) {
-		const pattern = `%${escapeIlikePattern(query.search)}%`;
+	if (effectiveSearch.length > 0) {
+		const pattern = `%${escapeIlikePattern(effectiveSearch)}%`;
 		const searchCondition = or(
 			ilike(careerTracks.name, pattern),
+			ilike(careerTracks.category, pattern),
+			ilike(careerTracks.slug, pattern),
 			ilike(careerTracks.description, pattern),
 		);
 		if (searchCondition) {
@@ -276,18 +381,30 @@ export async function listCareerTracks(
 		}
 	}
 
-	const items: CareerTrackListItem[] = tracks.map((track) => ({
-		...track,
-		activePack: track.activePackId
+	const items: CareerTrackListItem[] = tracks.map((track) => {
+		const parsedMeta = careerTrackMetadataJsonSchema.parse(
+			track.metadata ?? {},
+		);
+		const activePack = track.activePackId
 			? (packById.get(track.activePackId) ?? null)
-			: null,
-		counts: countsByTrackId.get(track.id) ?? {
-			skills: 0,
-			topics: 0,
-			concepts: 0,
-			requiredCheckpoints: 0,
-		},
-	}));
+			: null;
+
+		return {
+			...track,
+			title: track.name,
+			shortDescription: parsedMeta.shortDescription ?? null,
+			assessmentHeadline:
+				parsedMeta.assessmentHeadline ?? `Check your ${track.name} skills`,
+			hasActivePack: activePack !== null && activePack.status === "approved",
+			activePack,
+			counts: countsByTrackId.get(track.id) ?? {
+				skills: 0,
+				topics: 0,
+				concepts: 0,
+				requiredCheckpoints: 0,
+			},
+		};
+	});
 
 	return {
 		items,
@@ -300,14 +417,18 @@ export async function listCareerTracks(
 }
 
 export async function getCareerTrackById(
-	id: string,
+	idOrSlug: string,
 	isAdmin: boolean,
 ): Promise<CareerTrackDetailResult> {
 	const db = getDb();
+	const lookupCondition = isUuid(idOrSlug)
+		? eq(careerTracks.id, idOrSlug)
+		: eq(careerTracks.slug, idOrSlug.toLowerCase());
+
 	const rows = await db
 		.select()
 		.from(careerTracks)
-		.where(eq(careerTracks.id, id))
+		.where(lookupCondition)
 		.limit(1);
 
 	const track = rows[0];
@@ -338,8 +459,23 @@ export async function getCareerTrackById(
 			: Promise.resolve([]),
 	]);
 
+	const parsedMeta = careerTrackMetadataJsonSchema.parse(track.metadata ?? {});
+	const { assessmentHeadline, assessmentAreas } = deriveTrackAssessmentAreas(
+		track,
+		skillTree,
+	);
+
 	return {
 		careerTrack: track,
+		title: track.name,
+		icon: track.icon,
+		level: track.level,
+		shortDescription: parsedMeta.shortDescription ?? null,
+		overview: parsedMeta.overview ?? track.description,
+		responsibilities: parsedMeta.responsibilities ?? [],
+		technicalSkills: parsedMeta.technicalSkills ?? [],
+		assessmentHeadline,
+		assessmentAreas,
 		activePack: packRows[0] ?? null,
 		skillTree,
 	};
@@ -376,6 +512,9 @@ export async function createCareerTrack(
 					slug: input.slug,
 					category: input.category,
 					description: input.description,
+					icon: input.icon,
+					level: input.level,
+					metadata: careerTrackMetadataJsonSchema.parse(input.metadata ?? {}),
 					compatibleTrackIds,
 					isActive: input.isActive,
 				})
@@ -457,6 +596,17 @@ export async function updateCareerTrack(
 			}
 			if (input.description !== undefined) {
 				updateValues.description = input.description;
+			}
+			if (input.icon !== undefined) {
+				updateValues.icon = input.icon;
+			}
+			if (input.level !== undefined) {
+				updateValues.level = input.level;
+			}
+			if (input.metadata !== undefined) {
+				updateValues.metadata = careerTrackMetadataJsonSchema.parse(
+					input.metadata,
+				);
 			}
 			if (input.isActive !== undefined) {
 				updateValues.isActive = input.isActive;
@@ -599,6 +749,8 @@ export async function createSkillNode(
 					slug: input.slug,
 					name: input.name,
 					description: input.description ?? null,
+					icon: input.icon ?? null,
+					assessmentAreaKey: input.assessmentAreaKey ?? null,
 					sortOrder: input.sortOrder,
 					isMustHave: input.isMustHave,
 					isCheckpointRequired: input.isCheckpointRequired,
@@ -693,16 +845,29 @@ async function assertSkillIdsBelongToTrack(
 	}
 }
 
-export async function getActiveTrackWithPack(
-	careerTrackId: string,
-): Promise<ActiveTrackWithPack> {
+export async function getActiveTrackWithPackByIdOrSlug(input: {
+	careerTrackId?: string;
+	careerTrackSlug?: string;
+}): Promise<ActiveTrackWithPack> {
 	const db = getDb();
+	const lookupCondition = input.careerTrackId
+		? eq(careerTracks.id, input.careerTrackId)
+		: input.careerTrackSlug
+			? eq(careerTracks.slug, input.careerTrackSlug.toLowerCase())
+			: null;
+
+	if (!lookupCondition) {
+		throw new AppError(
+			422,
+			"VALIDATION_ERROR",
+			"Provide either careerTrackId or careerTrackSlug.",
+		);
+	}
+
 	const trackRows = await db
 		.select()
 		.from(careerTracks)
-		.where(
-			and(eq(careerTracks.id, careerTrackId), eq(careerTracks.isActive, true)),
-		)
+		.where(and(lookupCondition, eq(careerTracks.isActive, true)))
 		.limit(1);
 
 	const careerTrack = trackRows[0];
@@ -743,6 +908,12 @@ export async function getActiveTrackWithPack(
 	}
 
 	return { careerTrack, activePack };
+}
+
+export async function getActiveTrackWithPack(
+	careerTrackId: string,
+): Promise<ActiveTrackWithPack> {
+	return getActiveTrackWithPackByIdOrSlug({ careerTrackId });
 }
 
 export async function getRequiredCheckpointTopics(
@@ -809,6 +980,12 @@ export async function updateSkillNode(
 			}
 			if (input.description !== undefined) {
 				updateValues.description = input.description;
+			}
+			if (input.icon !== undefined) {
+				updateValues.icon = input.icon;
+			}
+			if (input.assessmentAreaKey !== undefined) {
+				updateValues.assessmentAreaKey = input.assessmentAreaKey;
 			}
 			if (input.sortOrder !== undefined) {
 				updateValues.sortOrder = input.sortOrder;
@@ -1327,8 +1504,10 @@ export async function updatePack(
 
 export const careerTrackService = {
 	buildSkillTree,
+	deriveTrackAssessmentAreas,
 	getTrackSkillTree,
 	getActiveTrackWithPack,
+	getActiveTrackWithPackByIdOrSlug,
 	getRequiredCheckpointTopics,
 	listCareerTracks,
 	getCareerTrackById,

@@ -5,10 +5,14 @@ import { validateRequest } from "../../middleware/validate-request.js";
 import { enrollmentController } from "./enrollment.controller.js";
 import {
 	assignEnrollmentBatchSchema,
+	completeIntakeProfileSchema,
 	createEnrollmentSchema,
 	enrollmentIdParamsSchema,
+	enrollmentOverviewParamsSchema,
 	listEnrollmentsAdminQuerySchema,
 	listMyEnrollmentsQuerySchema,
+	saveIntakeDraftSchema,
+	switchEnrollmentCareerTrackSchema,
 	updateIntakeProfileSchema,
 } from "./enrollment.validation.js";
 
@@ -41,6 +45,47 @@ router.get(
 	validateRequest({ params: enrollmentIdParamsSchema }),
 	requireEnrollment({ paramName: "id", allowAdmin: true }),
 	enrollmentController.getEnrollmentById,
+);
+
+router.get(
+	"/:enrollmentId/career-track-overview",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentOverviewParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	enrollmentController.getCareerTrackOverview,
+);
+
+router.patch(
+	"/:id/career-track",
+	requireAuth("learner"),
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: switchEnrollmentCareerTrackSchema,
+	}),
+	requireEnrollment({ paramName: "id" }),
+	enrollmentController.switchCareerTrack,
+);
+
+router.patch(
+	"/:id/intake-profile/draft",
+	requireAuth("learner"),
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: saveIntakeDraftSchema,
+	}),
+	requireEnrollment({ paramName: "id" }),
+	enrollmentController.saveIntakeDraft,
+);
+
+router.put(
+	"/:id/intake-profile",
+	requireAuth("learner"),
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: completeIntakeProfileSchema,
+	}),
+	requireEnrollment({ paramName: "id" }),
+	enrollmentController.completeIntakeProfile,
 );
 
 router.patch(

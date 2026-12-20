@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { difficultyEnum } from "../../db/schema/quest-mission.js";
+import { careerTrackAssessmentAreaJsonSchema } from "../../db/schema/career-track.js";
+import {
+	difficultyEnum,
+	questChallengeJsonSchema,
+} from "../../db/schema/quest-mission.js";
 
 // ============================================================================
 // Structured AI Output Schemas (Server-side validation before persistence/scoring)
@@ -21,6 +25,18 @@ export const diagnosticSkillGapOutputSchema = z.object({
 		recommendedPriorities: z.array(z.string().min(1)).min(1).max(10),
 		skillSeedScores: z.record(z.uuid(), z.number().min(0).max(100)),
 	}),
+});
+
+export const diagnosticQuestionSetOutputSchema = z.object({
+	missionBrief: z.string().min(10).max(1000),
+	estimatedMinutes: z.number().int().min(5).max(120).default(25),
+	timeLimitMinutes: z.number().int().positive().nullable().default(null),
+	instructions: z.array(z.string().min(1).max(300)).min(1).max(8),
+	questionFormats: z.array(z.string().min(1).max(80)).min(1).max(8),
+	assessmentAreas: z.array(careerTrackAssessmentAreaJsonSchema).optional(),
+	challenges: z.array(questChallengeJsonSchema).min(1).max(15),
+	scoringGuideRef: z.string().max(160).optional(),
+	technicalVersion: z.string().max(40).optional(),
 });
 
 export const missionEvaluationOutputSchema = z.object({
@@ -82,6 +98,9 @@ export const cvAnalysisOutputSchema = z.object({
 
 export type DiagnosticSkillGapOutput = z.infer<
 	typeof diagnosticSkillGapOutputSchema
+>;
+export type DiagnosticQuestionSetOutput = z.infer<
+	typeof diagnosticQuestionSetOutputSchema
 >;
 export type MissionEvaluationOutput = z.infer<
 	typeof missionEvaluationOutputSchema

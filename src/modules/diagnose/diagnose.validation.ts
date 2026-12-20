@@ -6,6 +6,15 @@ export const enrollmentIdParamsSchema = z
 	})
 	.strict();
 
+export const getCvQuerySchema = z
+	.object({
+		includeDownloadUrl: z
+			.enum(["true", "false"])
+			.optional()
+			.transform((value) => value === "true"),
+	})
+	.strict();
+
 const responseValueSchema = z
 	.string("Answer must be a string")
 	.trim()
@@ -38,6 +47,7 @@ export const submitDiagnosticBodySchema = z
 	.strict();
 
 export type EnrollmentIdParams = z.infer<typeof enrollmentIdParamsSchema>;
+export type GetCvQuery = z.infer<typeof getCvQuerySchema>;
 export type SaveDiagnosticDraftBody = z.infer<
 	typeof saveDiagnosticDraftBodySchema
 >;

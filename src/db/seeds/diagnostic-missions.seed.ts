@@ -1,307 +1,532 @@
-import { and, eq, isNull } from "drizzle-orm";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { closeDb, getDb } from "../index.js";
-import { careerTracks, skillNodes } from "../schema/career-track.js";
 import {
+	type CareerTrackAssessmentAreaJson,
+	careerTrackMetadataJsonSchema,
+	careerTracks,
+	skillNodes,
+} from "../schema/career-track.js";
+import {
+	type QuestChallengeJson,
 	type QuestMissionContentJson,
 	questMissionContentJsonSchema,
 	questMissions,
 } from "../schema/quest-mission.js";
 
-interface DiagnosticTrackSeedDef {
+const DEFAULT_WRITTEN_RESPONSE_SPEC = {
+	type: "text" as const,
+	placeholder: "Write your answer here...",
+	minWords: 20,
+	maxLength: 2000,
+};
+
+const DEFAULT_INSTRUCTIONS = [
+	"Work on your own, without AI or outside help.",
+	"Your answers save automatically. You can exit and resume.",
+	"Review your answers before you submit.",
+];
+
+export interface DiagnosticChallengeSeedDef
+	extends Omit<QuestChallengeJson, "skillNodeId" | "followUpQuestions"> {
+	skillSlug: string;
+	areaId: string;
+	topic: string;
+	format: NonNullable<QuestChallengeJson["format"]>;
+	followUpQuestions?: string[];
+}
+
+export interface DiagnosticTrackSeedV2Def {
 	trackSlug: string;
 	title: string;
 	contentVersion: string;
-	content: QuestMissionContentJson;
+	missionBrief: string;
+	estimatedMinutes: number;
+	timeLimitMinutes: number | null;
+	scoringGuideRef: string;
+	technicalVersion: string;
+	challenges: readonly DiagnosticChallengeSeedDef[];
 }
 
-const DIAGNOSTIC_SEEDS: readonly DiagnosticTrackSeedDef[] = [
-	{
-		trackSlug: "frontend-developer",
-		title: "Frontend Developer — Initial Skills Diagnostic",
-		contentVersion: "1.0.0",
-		content: {
-			missionBrief:
-				"Complete this baseline diagnostic assessment covering HTML/CSS, JavaScript, React, Next.js, TypeScript, REST APIs, and Git. Your answers seed your initial Skill Map and generate an AI Skill-Gap Report.",
-			challenges: [
-				{
-					id: "diag:html-and-css",
-					challengeType: "conceptual",
-					prompt:
-						"Why should interactive navigation and form controls use semantic HTML elements (<button>, <nav>, <label>) instead of clickable <div> elements, and how does CSS Flexbox differ from CSS Grid for responsive layouts?",
-					referenceAnswer:
-						"Semantic elements provide built-in keyboard navigation, focus handling, and screen-reader roles without fragile manual ARIA/key handlers. Flexbox is one-dimensional (row or column alignment), whereas CSS Grid is two-dimensional (simultaneous rows and columns).",
-					requiredConcepts: [
-						"semantic HTML accessibility",
-						"keyboard navigation",
-						"Flexbox one-dimensional",
-						"CSS Grid two-dimensional",
-					],
-					commonMisconceptions: [
-						"Thinking semantic tags only affect styling",
-						"Using div with onClick as equivalent to button",
-					],
-					followUpQuestions: [],
-					maxPoints: 15,
-				},
-				{
-					id: "diag:javascript",
-					challengeType: "reasoning",
-					prompt:
-						"Explain how JavaScript closures work and describe the execution order between the call stack, microtask queue (Promises), and macrotask queue (setTimeout) in the event loop.",
-					referenceAnswer:
-						"A closure retains access to variables from its lexical outer scope even after the outer function has returned. In the event loop, synchronous call stack code runs first, then all queued microtasks (such as Promise.then callbacks) drain completely before the next macrotask (such as setTimeout) runs.",
-					requiredConcepts: [
-						"lexical scope",
-						"closure retention",
-						"microtask queue before macrotask",
-						"call stack",
-					],
-					commonMisconceptions: [
-						"Assuming setTimeout(..., 0) runs before resolved Promises",
-					],
-					followUpQuestions: [],
-					maxPoints: 20,
-				},
-				{
-					id: "diag:react",
-					challengeType: "debugging",
-					prompt:
-						"A React component fetches user details inside useEffect(() => { fetchUser(userId).then(setUser); }, []). Identify two bugs in this implementation and explain how to fix them.",
-					referenceAnswer:
-						"First, userId is missing from the dependency array, causing stale data when userId changes. Second, there is no cleanup/cancellation (e.g., AbortController or ignore flag), which can cause race conditions or state updates from out-of-order responses when userId changes quickly or the component unmounts.",
-					requiredConcepts: [
-						"missing dependency userId",
-						"stale closure or outdated fetch",
-						"cleanup function or AbortController",
-						"race condition prevention",
-					],
-					commonMisconceptions: [
-						"Suppressing exhaustive-deps instead of adding userId",
-					],
-					followUpQuestions: [],
-					maxPoints: 20,
-				},
-				{
-					id: "diag:nextjs",
-					challengeType: "comparison",
-					prompt:
-						"In Next.js App Router, when should you keep a component as a Server Component versus marking it with 'use client', and what are the trade-offs?",
-					referenceAnswer:
-						"Server Components stay on the server, shrink client JavaScript bundle size, and can directly access backend data/secrets. Client Components ('use client') are needed for browser APIs, React state, effects, and interactive event handlers, at the cost of shipping component JS for hydration.",
-					requiredConcepts: [
-						"Server Components reduce client bundle",
-						"Client Components for state and event handlers",
-						"hydration trade-off",
-					],
-					commonMisconceptions: [
-						"Marking the entire application root with 'use client'",
-					],
-					followUpQuestions: [],
-					maxPoints: 12,
-				},
-				{
-					id: "diag:typescript",
-					challengeType: "mcq",
-					prompt:
-						"Which TypeScript pattern is safest for modeling an async UI state that can be idle, loading, loaded with data, or failed with an error message?",
-					options: [
-						"A) Single interface with all optional fields and type assertions (as)",
-						"B) Discriminated union keyed by a literal status field (e.g. 'idle' | 'loading' | 'success' | 'error')",
-						"C) Record<string, any> for flexible runtime mutation",
-						"D) Separate unrelated boolean flags without narrowing",
-					],
-					referenceAnswer:
-						"B) A discriminated union keyed by a literal status field eliminates impossible state combinations at compile time and enables exhaustive type narrowing without unsafe casts.",
-					requiredConcepts: [
-						"discriminated union",
-						"type narrowing",
-						"avoid impossible states",
-					],
-					commonMisconceptions: [
-						"Using optional booleans that allow loading and error simultaneously",
-					],
-					followUpQuestions: [],
-					maxPoints: 12,
-				},
-				{
-					id: "diag:rest-apis-and-http",
-					challengeType: "scenario_based",
-					prompt:
-						"A browser SPA at https://app.example.com sends a credentialed POST request with JSON to https://api.example.com and fails with a CORS error. Explain why the browser triggers a preflight request and what server headers are required.",
-					referenceAnswer:
-						"A cross-origin JSON POST triggers an OPTIONS preflight under the browser same-origin policy. The API must respond with Access-Control-Allow-Origin set to the explicit origin (not '*' when credentials are included), Access-Control-Allow-Credentials: true, and allowed methods/headers including Content-Type.",
-					requiredConcepts: [
-						"OPTIONS preflight",
-						"explicit Access-Control-Allow-Origin",
-						"Access-Control-Allow-Credentials",
-						"cannot use wildcard with credentials",
-					],
-					commonMisconceptions: [
-						"Setting Access-Control-Allow-Origin: * alongside credentials: include",
-					],
-					followUpQuestions: [],
-					maxPoints: 11,
-				},
-				{
-					id: "diag:git-and-github",
-					challengeType: "comparison",
-					prompt:
-						"Explain the practical difference between git merge and git rebase when updating a feature branch with the latest main branch, and when you should avoid rebasing.",
-					referenceAnswer:
-						"git merge preserves full branch history by creating a merge commit, while git rebase replays your feature commits on top of the latest main for a linear history. Avoid rebasing commits already pushed to a shared branch because rewriting commit hashes forces history divergence for collaborators.",
-					requiredConcepts: [
-						"merge preserves history with merge commit",
-						"rebase rewrites commits linearly",
-						"never rebase shared public branches",
-					],
-					commonMisconceptions: [
-						"Force-pushing rebased commits onto shared main branches",
-					],
-					followUpQuestions: [],
-					maxPoints: 10,
-				},
-			],
-			scoringGuideRef: "rkp:frontend-developer:v1.0.0",
-			technicalVersion: "2026.1",
-		},
-	},
+export const DIAGNOSTIC_V2_SEEDS: readonly DiagnosticTrackSeedV2Def[] = [
 	{
 		trackSlug: "backend-developer",
-		title: "Backend Developer — Initial Skills Diagnostic",
-		contentVersion: "1.0.0",
-		content: {
-			missionBrief:
-				"Complete this baseline diagnostic assessment covering Node.js/TypeScript, REST APIs & Express, PostgreSQL/SQL, Authentication & Security, Caching & System Design, and Git/Testing. Your answers seed your initial Skill Map and generate an AI Skill-Gap Report.",
-			challenges: [
-				{
-					id: "diag:nodejs-and-typescript",
-					challengeType: "conceptual",
-					prompt:
-						"How does Node.js handle thousands of concurrent I/O requests on a single JavaScript thread, and what happens if a route handler executes a heavy synchronous CPU loop?",
-					referenceAnswer:
-						"Node.js offloads asynchronous network and file I/O to the OS kernel and libuv thread pool, resuming callbacks via the event loop when operations complete. A synchronous CPU-bound loop blocks the event loop, starving all other incoming requests and timers until the loop finishes.",
-					requiredConcepts: [
-						"non-blocking I/O",
-						"event loop and libuv",
-						"CPU-bound task blocks main thread",
-					],
-					commonMisconceptions: [
-						"Thinking Node.js spawns a new JS thread per HTTP request",
-					],
-					followUpQuestions: [],
-					maxPoints: 18,
+		title: "Backend Developer Skill Test",
+		contentVersion: "2.0.0",
+		missionBrief:
+			"A baseline written assessment covering core Backend Developer fundamentals across Node.js & TypeScript, REST APIs & Express, PostgreSQL & SQL, Authentication & Security, Caching & System Design, and Git & Testing.",
+		estimatedMinutes: 25,
+		timeLimitMinutes: null,
+		scoringGuideRef: "rkp:backend-developer:v1.0.0",
+		technicalVersion: "2026.2",
+		challenges: [
+			{
+				id: "be-q1",
+				skillSlug: "nodejs-and-typescript",
+				areaId: "nodejs-and-typescript",
+				topic: "Input validation & strict TypeScript boundaries",
+				challengeType: "conceptual",
+				format: "short_explanation",
+				prompt:
+					"Why should a backend API validate request input at the route boundary using a runtime schema validator (such as Zod) even when the codebase is written in strict TypeScript? Give a brief concrete example.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"TypeScript types are erased at compile time and cannot protect against malformed, missing, or unexpected runtime payloads from external HTTP clients. Runtime schema validation parses and narrows unknown input at the API boundary before business logic or database queries run, preventing runtime crashes, unexpected nulls, and mass-assignment vulnerabilities (for example, rejecting a client-supplied role field or non-UUID id with HTTP 422).",
+				requiredConcepts: [
+					"TypeScript types erased at runtime",
+					"untrusted external HTTP input",
+					"runtime schema parsing at boundary",
+					"prevents malformed data or mass assignment",
+				],
+				commonMisconceptions: [
+					"Assuming TypeScript type assertions (as Input) validate incoming JSON at runtime",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "be-q2",
+				skillSlug: "rest-apis-and-express",
+				areaId: "rest-apis-and-express",
+				topic: "HTTP status semantics & error envelopes",
+				challengeType: "comparison",
+				format: "conceptual_comparison",
+				prompt:
+					"Compare when a REST API should return HTTP 401 Unauthorized, 403 Forbidden, 409 Conflict, and 422 Unprocessable Entity, and explain why returning a stable machine-readable error code alongside a human message matters.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"401 means the caller is unauthenticated (missing, expired, or invalid credentials/JWT). 403 means the caller is authenticated but lacks permission or fails an eligibility/ownership check. 409 signals a state conflict such as duplicate creation or locked resource mutation. 422 signals syntactically valid input that fails schema or domain validation rules. Stable UPPER_SNAKE_CASE error codes let frontend clients branch reliably without breaking when human-readable messages change.",
+				requiredConcepts: [
+					"401 unauthenticated",
+					"403 authenticated but forbidden",
+					"409 resource state conflict",
+					"422 validation error",
+					"stable machine-readable error codes",
+				],
+				commonMisconceptions: [
+					"Swapping 401 and 403 or returning 200 OK with error text in the body",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "be-q3",
+				skillSlug: "nodejs-and-typescript",
+				areaId: "nodejs-and-typescript",
+				topic: "Node.js event loop & blocking work",
+				challengeType: "reasoning",
+				format: "technical_reasoning",
+				prompt:
+					"How does Node.js handle many concurrent HTTP/database requests on a single JavaScript thread, and what happens to API latency if one route runs a synchronous CPU-heavy loop? How would you handle CPU-intensive work safely?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Node.js delegates asynchronous network and disk I/O to the OS kernel and libuv thread pool, resuming callbacks via the event loop once I/O completes. A synchronous CPU-heavy loop blocks the single JS thread, starving all concurrent requests, health checks, and timers until it finishes. CPU-intensive work should be offloaded to worker threads, a background job queue/worker process, or an external service.",
+				requiredConcepts: [
+					"non-blocking async I/O via event loop and libuv",
+					"synchronous CPU work blocks all concurrent requests",
+					"offload to worker threads or background job queue",
+				],
+				commonMisconceptions: [
+					"Believing Node.js spawns a new JavaScript thread per HTTP request",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "be-q4",
+				skillSlug: "postgresql-and-sql",
+				areaId: "postgresql-and-sql",
+				topic: "Composite B-Tree indexes & query plans",
+				challengeType: "reasoning",
+				format: "technical_reasoning",
+				prompt:
+					"A high-volume score_ledger table frequently executes queries filtering by enrollment_id = $1 and sorting by created_at DESC. Explain why a composite B-Tree index on (enrollment_id, created_at) outperforms (created_at, enrollment_id) for this query.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"B-Tree indexes follow the leftmost-prefix rule. Placing the equality predicate column (enrollment_id) first narrows the index immediately to one enrollment's contiguous range, which is already ordered by created_at so PostgreSQL can scan backwards without an extra sort. Putting created_at first cannot narrow by enrollment_id efficiently and forces scanning many unrelated rows.",
+				requiredConcepts: [
+					"leftmost-prefix rule",
+					"equality column before range or sort column",
+					"avoids full scan and extra sort",
+				],
+				commonMisconceptions: [
+					"Assuming column order in a composite B-Tree index does not affect query plans",
+				],
+				maxPoints: 12,
+			},
+			{
+				id: "be-q5",
+				skillSlug: "auth-and-security",
+				areaId: "auth-and-security",
+				topic: "Broken access control & SQL injection",
+				challengeType: "code_analysis",
+				format: "code_analysis",
+				prompt:
+					"Review the Express route handler below. Identify all security vulnerabilities present and explain the concrete fixes required.",
+				code: {
+					language: "typescript",
+					content: `app.patch("/api/v1/profile", async (req, res) => {
+  const { userId, role, email } = req.body;
+  const sql = \`UPDATE users SET role = '\${role}' WHERE id = '\${userId}' AND email = '\${email}'\`;
+  await pool.query(sql);
+  res.json({ success: true });
+});`,
 				},
-				{
-					id: "diag:rest-apis-and-express",
-					challengeType: "mcq",
-					prompt:
-						"Which combination of HTTP status codes best matches: (1) missing/invalid JWT, (2) valid JWT but accessing another learner's private enrollment, and (3) invalid request body schema?",
-					options: [
-						"A) 400, 404, 500",
-						"B) 401 Unauthorized, 403 Forbidden, 422 Unprocessable Entity (or 400 Bad Request)",
-						"C) 403 Forbidden, 401 Unauthorized, 409 Conflict",
-						"D) 200 OK with error text in body for all three",
-					],
-					referenceAnswer:
-						"B) 401 indicates missing or invalid authentication, 403 indicates authenticated identity lacking authorization/ownership, and 422 (or 400) indicates request validation failure.",
-					requiredConcepts: [
-						"401 unauthenticated",
-						"403 forbidden ownership/RBAC",
-						"422 or 400 validation error",
-					],
-					commonMisconceptions: [
-						"Swapping 401 and 403 or returning 200 for errors",
-					],
-					followUpQuestions: [],
-					maxPoints: 17,
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"1) Missing authentication and authorization middleware: anyone can call the route. 2) Broken object-level authorization (IDOR) and privilege escalation: trusting client-supplied userId and role lets an attacker modify another user's account or grant themselves admin privileges; identity and role must come strictly from the verified session (req.user) and role must never be self-editable. 3) SQL injection: interpolating req.body values into raw SQL allows arbitrary query manipulation; use parameterized queries ($1, $2) or an ORM query builder like Drizzle alongside input schema validation.",
+				requiredConcepts: [
+					"missing authentication middleware",
+					"IDOR from trusting client userId",
+					"privilege escalation from client role",
+					"SQL injection via string interpolation",
+					"parameterized queries or ORM builder",
+				],
+				commonMisconceptions: [
+					"Assuming frontend hiding or simple string escaping fixes SQL injection and IDOR",
+				],
+				maxPoints: 12,
+			},
+			{
+				id: "be-q6",
+				skillSlug: "rest-apis-and-express",
+				areaId: "rest-apis-and-express",
+				topic: "Layered architecture & centralized error handling",
+				challengeType: "scenario_based",
+				format: "role_scenario",
+				scenario:
+					"A team's Express codebase currently puts database queries, permission checks, and custom try/catch error JSON formatting directly inside route handlers, causing inconsistent error shapes and leaked stack traces.",
+				prompt:
+					"How would you refactor this into clean backend layers (routes, middleware, controllers, services) and centralized error handling?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Separate responsibilities so routes wire auth/RBAC, rate limits, and Zod request validation middleware; controllers only read validated HTTP inputs and format success envelopes; services own business rules, ownership checks, transactions, and Drizzle queries while throwing typed domain errors (e.g., AppError with statusCode and stable code). One central Express error middleware maps typed errors to the standard error envelope and catches unexpected errors safely without leaking stack traces or internal SQL details.",
+				requiredConcepts: [
+					"route validation and auth middleware boundary",
+					"thin HTTP-only controllers",
+					"business logic and DB access in services",
+					"typed domain errors caught by central error middleware",
+					"never leak stack traces or internal DB errors",
+				],
+				commonMisconceptions: [
+					"Returning raw caught error.message or stack directly from controllers",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "be-q7",
+				skillSlug: "postgresql-and-sql",
+				areaId: "postgresql-and-sql",
+				topic: "ACID transactions & concurrency locking",
+				challengeType: "scenario_based",
+				format: "role_scenario",
+				scenario:
+					"When a learner submits a diagnostic assessment, the backend must lock the attempt as submitted, append multiple rows to an append-only score_ledger, and update cached readiness scores on the enrollment—while protecting against duplicate double-click submissions.",
+				prompt:
+					"Explain how you would use PostgreSQL transactions, conditional updates or row locks, and unique constraints to guarantee atomicity and prevent duplicate ledger entries.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Wrap the state transition and ledger writes in a single ACID transaction so either all steps commit or all roll back on failure. Use an atomic conditional update (WHERE id = $1 AND status = 'in_progress') or SELECT ... FOR UPDATE row lock so only one concurrent request transitions the attempt; a second concurrent request sees zero updated rows and receives 409 Conflict instead of writing duplicate ledger entries. Back it up with database unique constraints on one-per-attempt report records.",
+				requiredConcepts: [
+					"single ACID transaction for multi-step writes",
+					"atomic conditional update or row lock (FOR UPDATE)",
+					"handles double-click race safely with 409 or idempotency",
+					"database unique constraints as final invariant",
+				],
+				commonMisconceptions: [
+					"Relying only on an application-level SELECT check before INSERT/UPDATE without locking or constraints",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "be-q8",
+				skillSlug: "caching-and-system-design",
+				areaId: "caching-and-system-design",
+				topic: "Redis cache-aside & idempotent jobs",
+				challengeType: "comparison",
+				format: "conceptual_comparison",
+				prompt:
+					"Explain how the Redis cache-aside pattern handles cache misses, writes, and TTL expiration, and explain why background jobs (such as expired CV cleanup) must be idempotent.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"In cache-aside, reads check Redis first; on a miss, the service reads PostgreSQL, stores the result in Redis with a bounded TTL, and returns it. On writes, the service updates PostgreSQL and deletes/invalidates the Redis key so stale data is not served indefinitely while TTL acts as a safety bound. Idempotent background jobs produce the same final state if retried or triggered twice (for example, safely handling already-deleted storage assets without failing or corrupting records).",
+				requiredConcepts: [
+					"cache-aside read miss loads from DB and populates cache",
+					"write invalidation plus bounded TTL",
+					"idempotency ensures safe retries without duplicate side effects",
+				],
+				commonMisconceptions: [
+					"Caching mutable data indefinitely without TTL or invalidation",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "be-q9",
+				skillSlug: "git-and-testing",
+				areaId: "git-and-testing",
+				topic: "Versioned migrations & API verification",
+				challengeType: "conceptual",
+				format: "short_explanation",
+				prompt:
+					"Why should schema changes always go through versioned database migrations instead of manual production edits, and what negative cases should backend API tests verify beyond happy-path HTTP 200 responses?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Versioned migrations keep schema history reproducible, code-reviewed, and consistent across local, staging, and production databases while avoiding accidental drift or destructive changes. Beyond 200 OK happy paths, API tests should verify unauthenticated denials (401), cross-user IDOR/RBAC denials (403), invalid input rejections (422), duplicate/conflict states (409), database persistence, and ensuring secrets or private fields never leak.",
+				requiredConcepts: [
+					"reproducible reviewed versioned migrations",
+					"prevents environment schema drift",
+					"test 401/403 authorization and IDOR paths",
+					"test 422 validation and 409 conflict edge cases",
+				],
+				commonMisconceptions: [
+					"Testing only successful 200 responses or editing production tables manually",
+				],
+				maxPoints: 10,
+			},
+		],
+	},
+	{
+		trackSlug: "frontend-developer",
+		title: "Frontend Developer Skill Test",
+		contentVersion: "2.0.0",
+		missionBrief:
+			"A baseline written assessment covering core Frontend Developer fundamentals across HTML & CSS, JavaScript, React, Next.js, TypeScript, and REST APIs & HTTP.",
+		estimatedMinutes: 25,
+		timeLimitMinutes: null,
+		scoringGuideRef: "rkp:frontend-developer:v1.0.0",
+		technicalVersion: "2026.2",
+		challenges: [
+			{
+				id: "fe-q1",
+				skillSlug: "html-and-css",
+				areaId: "html-and-css",
+				topic: "Semantic HTML & accessibility",
+				challengeType: "conceptual",
+				format: "short_explanation",
+				prompt:
+					"Why should interactive controls and form inputs use semantic HTML elements (<button>, <nav>, <label>) instead of clickable <div> elements? Explain the impact on keyboard users and assistive technologies.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Native semantic elements provide built-in focusability, keyboard activation (Enter/Space on buttons), explicit accessibility roles/states for screen readers, and proper label-to-input association without brittle manual ARIA and keydown handlers. Clickable divs exclude keyboard-only and screen-reader users unless extensively re-implemented.",
+				requiredConcepts: [
+					"built-in keyboard navigation and focus",
+					"screen-reader semantic roles",
+					"label association for forms",
+					"avoid clickable div anti-pattern",
+				],
+				commonMisconceptions: [
+					"Thinking semantic HTML only impacts visual styling or SEO",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "fe-q2",
+				skillSlug: "html-and-css",
+				areaId: "html-and-css",
+				topic: "CSS Flexbox vs CSS Grid",
+				challengeType: "comparison",
+				format: "conceptual_comparison",
+				prompt:
+					"Compare CSS Flexbox and CSS Grid for responsive layouts. When should you choose one over the other, and how can they complement each other on the same page?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Flexbox is one-dimensional—ideal for aligning and distributing items along a single axis (row or column), such as navbars, button groups, or card headers. CSS Grid is two-dimensional—ideal for page shells and multi-column/row card grids (such as a 3x2 skill grid) where alignment across both rows and columns matters. They complement each other well: use Grid for the outer two-dimensional layout and Flexbox inside individual cells or toolbars.",
+				requiredConcepts: [
+					"Flexbox is one-dimensional",
+					"CSS Grid is two-dimensional",
+					"concrete UI use cases for each",
+					"combining Grid for page structure and Flexbox inside items",
+				],
+				commonMisconceptions: [
+					"Treating Grid as a total replacement for Flexbox or vice versa",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "fe-q3",
+				skillSlug: "javascript",
+				areaId: "javascript",
+				topic: "Closures & JavaScript event loop",
+				challengeType: "reasoning",
+				format: "technical_reasoning",
+				prompt:
+					"Explain how a JavaScript closure works, and trace why a resolved Promise.then callback executes before setTimeout(fn, 0) in the browser event loop.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"A closure is a function bundled with references to its lexical outer scope, retaining access to outer variables even after the outer function has returned. In the event loop, synchronous call stack execution finishes first, then the entire microtask queue (where Promise.then callbacks are scheduled) drains before the browser dequeues the next macrotask/task (such as setTimeout(..., 0)).",
+				requiredConcepts: [
+					"lexical scope retention after outer function returns",
+					"synchronous call stack runs first",
+					"microtask queue (Promises) drains before macrotask queue (setTimeout)",
+				],
+				commonMisconceptions: [
+					"Assuming setTimeout(..., 0) runs immediately or before Promise microtasks",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "fe-q4",
+				skillSlug: "react",
+				areaId: "react",
+				topic: "useEffect dependencies & race conditions",
+				challengeType: "code_analysis",
+				format: "code_analysis",
+				prompt:
+					"Inspect the React component snippet below. Identify two bugs in how data fetching is implemented inside useEffect and explain how to fix them cleanly.",
+				code: {
+					language: "tsx",
+					content: `function UserProfile({ userId }: { userId: string }) {
+  const [user, setUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    fetch(\`/api/v1/users/\${userId}\`)
+      .then((res) => res.json())
+      .then(setUser);
+  }, []);
+
+  return <div>{user?.fullName}</div>;
+}`,
 				},
-				{
-					id: "diag:postgresql-and-sql",
-					challengeType: "scenario_based",
-					prompt:
-						"An enrollments table has millions of rows and frequently filters by (user_id, career_track_id) and orders ledger rows by (enrollment_id, created_at DESC). Explain how a composite B-Tree index helps, why column order matters, and why ACID transactions matter for multi-step score updates.",
-					referenceAnswer:
-						"A composite B-Tree index supports leftmost-prefix lookups and avoids full table scans; putting the equality column (enrollment_id) before the range/sort column (created_at) enables efficient index scans. ACID transactions ensure multi-step writes (such as ledger insert + cache update + audit log) succeed atomically or roll back together without partial corruption.",
-					requiredConcepts: [
-						"composite B-Tree index",
-						"leftmost prefix column order",
-						"ACID atomicity and consistency",
-					],
-					commonMisconceptions: [
-						"Assuming composite index order does not affect query plans",
-					],
-					followUpQuestions: [],
-					maxPoints: 22,
-				},
-				{
-					id: "diag:auth-and-security",
-					challengeType: "debugging",
-					prompt:
-						"A backend endpoint updates a user's profile using req.body.userId and req.body.role without checking req.user, and builds a SQL query by concatenating req.query.email into a raw string. Identify the vulnerabilities and how to fix them.",
-					referenceAnswer:
-						"Trusting client-supplied userId and role causes IDOR (broken object-level authorization) and privilege escalation — always derive identity and role from the verified JWT session. Raw string concatenation causes SQL injection — always use parameterized queries or ORM query builders like Drizzle.",
-					requiredConcepts: [
-						"IDOR / broken access control",
-						"privilege escalation from client role",
-						"SQL injection via concatenation",
-						"parameterized queries and session-derived identity",
-					],
-					commonMisconceptions: [
-						"Relying on frontend UI hiding to enforce authorization",
-					],
-					followUpQuestions: [],
-					maxPoints: 18,
-				},
-				{
-					id: "diag:caching-and-system-design",
-					challengeType: "comparison",
-					prompt:
-						"Explain the cache-aside pattern with Redis, how TTL and explicit invalidation prevent stale reads, and why scheduled background jobs should be designed to be idempotent.",
-					referenceAnswer:
-						"In cache-aside, reads check Redis first and populate it on a cache miss from PostgreSQL; writes update PostgreSQL and invalidate/delete the cached key while TTL bounds worst-case staleness. Idempotent background jobs ensure retries or duplicate triggers do not create duplicate ledger entries, charges, or notifications.",
-					requiredConcepts: [
-						"cache-aside read miss populate",
-						"TTL and write invalidation",
-						"idempotency prevents duplicate side effects",
-					],
-					commonMisconceptions: [
-						"Caching mutable data without TTL or invalidation",
-					],
-					followUpQuestions: [],
-					maxPoints: 15,
-				},
-				{
-					id: "diag:git-and-testing",
-					challengeType: "reasoning",
-					prompt:
-						"Why should database schema changes use versioned migrations rather than ad-hoc manual edits in production, and what should an end-to-end API verification test assert beyond HTTP 200?",
-					referenceAnswer:
-						"Versioned migrations make schema evolution reproducible, reviewable, and consistent across dev, staging, and production environments. E2E API tests should verify authentication/RBAC denials (401/403), validation errors (422), idempotency/conflict handling (409), persistence in DB, and absence of sensitive data leaks.",
-					requiredConcepts: [
-						"reproducible versioned migrations",
-						"test negative auth and validation paths",
-						"verify database state and response contracts",
-					],
-					commonMisconceptions: ["Only testing happy-path HTTP 200 responses"],
-					followUpQuestions: [],
-					maxPoints: 10,
-				},
-			],
-			scoringGuideRef: "rkp:backend-developer:v1.0.0",
-			technicalVersion: "2026.1",
-		},
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"1) Missing userId in the dependency array: when userId changes, the effect does not re-run and displays stale data. 2) No cleanup/cancellation (e.g., AbortController or an ignore boolean flag): if userId changes rapidly or the component unmounts, an older slower response can resolve last and overwrite newer state (race condition). Also handle HTTP error statuses (!res.ok) and loading/error states.",
+				requiredConcepts: [
+					"missing userId dependency causes stale data",
+					"cleanup with AbortController or ignore flag",
+					"prevents out-of-order response race conditions",
+				],
+				commonMisconceptions: [
+					"Disabling eslint exhaustive-deps instead of fixing dependencies and cancellation",
+				],
+				maxPoints: 12,
+			},
+			{
+				id: "fe-q5",
+				skillSlug: "react",
+				areaId: "react",
+				topic: "State ownership & avoiding redundant effects",
+				challengeType: "scenario_based",
+				format: "role_scenario",
+				scenario:
+					"A search screen stores `tracks`, `searchQuery`, and `filteredTracks` in three separate useState hooks and uses a useEffect to copy filtered results into `filteredTracks` whenever `searchQuery` changes.",
+				prompt:
+					"Explain why storing derived state via useEffect causes extra renders and sync bugs, and describe the cleaner React pattern.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Mirroring derived data in state with useEffect triggers an unnecessary extra render pass after commit and risks temporary UI inconsistency between `searchQuery` and `filteredTracks`. Instead, keep minimal source-of-truth state (`tracks` and `searchQuery`) and compute `filteredTracks` directly during render (optionally wrapping expensive filtering in `useMemo` if needed).",
+				requiredConcepts: [
+					"single source of truth minimal state",
+					"compute derived values during render",
+					"avoids redundant double render and stale state sync bugs",
+				],
+				commonMisconceptions: [
+					"Using useEffect as a general watcher to synchronize one piece of state with another",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "fe-q6",
+				skillSlug: "nextjs",
+				areaId: "nextjs",
+				topic: "Server Components vs Client Components",
+				challengeType: "comparison",
+				format: "conceptual_comparison",
+				prompt:
+					"In Next.js App Router, compare Server Components and Client Components ('use client'). When should a component be marked 'use client', and what happens if you mark a top-level layout with 'use client'?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Server Components render on the server, do not ship their component JavaScript to the browser bundle, and can directly access backend/server resources. Client Components ('use client') are required for React hooks (useState, useEffect), event handlers, and browser APIs, at the cost of client JS hydration. Marking a top-level layout as 'use client' pulls its imported subtree into the client boundary, increasing bundle size unnecessarily; keep 'use client' pushed down to interactive leaf components.",
+				requiredConcepts: [
+					"Server Components keep JS off client bundle",
+					"Client Components needed for hooks, events, and browser APIs",
+					"push 'use client' boundary down to interactive leaves",
+				],
+				commonMisconceptions: [
+					"Wrapping the entire application root in 'use client' for convenience",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "fe-q7",
+				skillSlug: "typescript",
+				areaId: "typescript",
+				topic: "Discriminated unions & strict type narrowing",
+				challengeType: "reasoning",
+				format: "technical_reasoning",
+				prompt:
+					"Why is a TypeScript discriminated union (e.g., status: 'idle' | 'loading' | 'success' | 'error') safer for modeling async UI state than a single interface with optional fields like `{ isLoading?: boolean; data?: Report; error?: string }`?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"A bag of optional booleans and fields allows impossible combinations (like `isLoading: true` and `error: '...'` and `data` all set simultaneously) and forces repetitive null checks or unsafe type assertions. A discriminated union keyed on a literal `status` field makes illegal states unrepresentable at compile time and allows exhaustive narrowing in switch/if checks so `data` is guaranteed present only when `status === 'success'`.",
+				requiredConcepts: [
+					"prevents impossible state combinations at compile time",
+					"exhaustive narrowing on literal discriminant",
+					"avoids unsafe type assertions (as)",
+				],
+				commonMisconceptions: [
+					"Using `as` casts or optional flags everywhere instead of narrowing unions",
+				],
+				maxPoints: 12,
+			},
+			{
+				id: "fe-q8",
+				skillSlug: "rest-apis-and-http",
+				areaId: "rest-apis-and-http",
+				topic: "CORS preflight & credentialed browser requests",
+				challengeType: "scenario_based",
+				format: "role_scenario",
+				scenario:
+					"Your frontend at https://app.pathvani.com sends a `fetch` POST request with `Content-Type: application/json` and `credentials: 'include'` (HttpOnly session cookie) to https://api.pathvani.com, and the browser blocks it with a CORS error.",
+				prompt:
+					"Explain why the browser sends an OPTIONS preflight request and exactly what CORS response headers the API must return for this credentialed request to succeed.",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"Because `application/json` is not a CORS-safelisted simple content type and the request crosses origins, the browser sends an OPTIONS preflight request under the same-origin policy. Because `credentials: 'include'` is used, the server MUST return `Access-Control-Allow-Origin` set to the exact origin (`https://app.pathvani.com` — never `*`), `Access-Control-Allow-Credentials: true`, and include `POST` and `Content-Type` in `Access-Control-Allow-Methods` / `Access-Control-Allow-Headers`.",
+				requiredConcepts: [
+					"OPTIONS preflight triggered by cross-origin JSON POST",
+					"explicit Access-Control-Allow-Origin (no wildcard * with credentials)",
+					"Access-Control-Allow-Credentials: true",
+					"allow Content-Type header and POST method",
+				],
+				commonMisconceptions: [
+					"Setting Access-Control-Allow-Origin: * alongside credentials: include",
+				],
+				maxPoints: 11,
+			},
+			{
+				id: "fe-q9",
+				skillSlug: "javascript",
+				areaId: "javascript",
+				topic: "Parallel async error handling",
+				challengeType: "code_analysis",
+				format: "code_analysis",
+				prompt:
+					"A dashboard fetches three independent widgets in parallel using `Promise.all([fetchJourney(), fetchTrack(), fetchNotifications()])`. If `fetchNotifications()` rejects, what happens to the other two widgets, and how would you change the code so non-critical failures degrade gracefully?",
+				responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+				referenceAnswer:
+					"`Promise.all` fails fast—as soon as any single promise rejects, the entire `Promise.all` rejects and the resolved results of `fetchJourney()` and `fetchTrack()` are discarded. Using `Promise.allSettled` (or catching errors per optional request with a fallback) allows the dashboard to render the critical widgets that succeeded while showing an inline fallback/empty state for the failed non-critical widget.",
+				requiredConcepts: [
+					"Promise.all fails fast on first rejection",
+					"Promise.allSettled inspects fulfilled and rejected results independently",
+					"graceful degradation for non-critical failures",
+				],
+				commonMisconceptions: [
+					"Assuming Promise.all returns partial results when one promise rejects",
+				],
+				maxPoints: 10,
+			},
+		],
 	},
 ];
 
 export async function runDiagnosticMissionsSeed(): Promise<void> {
 	const db = getDb();
 
-	for (const def of DIAGNOSTIC_SEEDS) {
+	for (const def of DIAGNOSTIC_V2_SEEDS) {
 		const trackRows = await db
 			.select({
 				id: careerTracks.id,
 				activePackId: careerTracks.activePackId,
 				slug: careerTracks.slug,
+				metadata: careerTracks.metadata,
 			})
 			.from(careerTracks)
 			.where(eq(careerTracks.slug, def.trackSlug))
@@ -321,9 +546,15 @@ export async function runDiagnosticMissionsSeed(): Promise<void> {
 			continue;
 		}
 
-		// Verify all diag:<slug> challenges align with root skill nodes on the track
 		const rootSkills = await db
-			.select({ id: skillNodes.id, slug: skillNodes.slug })
+			.select({
+				id: skillNodes.id,
+				slug: skillNodes.slug,
+				name: skillNodes.name,
+				description: skillNodes.description,
+				icon: skillNodes.icon,
+				assessmentAreaKey: skillNodes.assessmentAreaKey,
+			})
 			.from(skillNodes)
 			.where(
 				and(
@@ -332,33 +563,108 @@ export async function runDiagnosticMissionsSeed(): Promise<void> {
 					isNull(skillNodes.parentId),
 				),
 			);
-		const rootSlugs = new Set(rootSkills.map((s) => s.slug));
-		for (const challenge of def.content.challenges) {
-			const slug = challenge.id.replace(/^diag:/, "");
-			if (!rootSlugs.has(slug)) {
-				throw new Error(
-					`Diagnostic challenge "${challenge.id}" does not match any root skill slug on "${def.trackSlug}".`,
-				);
-			}
+
+		const rootSkillBySlug = new Map(
+			rootSkills.map((skill) => [skill.slug, skill]),
+		);
+
+		const resolvedChallenges: QuestChallengeJson[] = def.challenges.map(
+			(challengeDef) => {
+				const rootSkill = rootSkillBySlug.get(challengeDef.skillSlug);
+				if (!rootSkill) {
+					throw new Error(
+						`Diagnostic challenge "${challengeDef.id}" references unknown root skill slug "${challengeDef.skillSlug}" on "${def.trackSlug}".`,
+					);
+				}
+
+				const { skillSlug: _skillSlug, ...rest } = challengeDef;
+				return {
+					...rest,
+					skillNodeId: rootSkill.id,
+					followUpQuestions: challengeDef.followUpQuestions ?? [],
+				};
+			},
+		);
+
+		const parsedTrackMeta = careerTrackMetadataJsonSchema.parse(
+			track.metadata ?? {},
+		);
+		const assessmentAreas: CareerTrackAssessmentAreaJson[] =
+			parsedTrackMeta.assessmentAreas &&
+			parsedTrackMeta.assessmentAreas.length > 0
+				? parsedTrackMeta.assessmentAreas.map((area) => ({
+						...area,
+						skillNodeId:
+							area.skillNodeId ?? rootSkillBySlug.get(area.id)?.id ?? undefined,
+					}))
+				: rootSkills.slice(0, 6).map((skill) => ({
+						id: skill.assessmentAreaKey ?? skill.slug,
+						skillNodeId: skill.id,
+						title: skill.name,
+						description: skill.description ?? `Core concepts in ${skill.name}.`,
+						icon: skill.icon ?? "code",
+					}));
+
+		const questionFormats = Array.from(
+			new Set(
+				resolvedChallenges
+					.map((c) => c.format)
+					.filter((fmt): fmt is NonNullable<QuestChallengeJson["format"]> =>
+						Boolean(fmt),
+					),
+			),
+		);
+
+		const content: QuestMissionContentJson =
+			questMissionContentJsonSchema.parse({
+				missionBrief: def.missionBrief,
+				estimatedMinutes: def.estimatedMinutes,
+				timeLimitMinutes: def.timeLimitMinutes,
+				instructions: [...DEFAULT_INSTRUCTIONS],
+				questionFormats,
+				assessmentAreas,
+				challenges: resolvedChallenges,
+				scoringGuideRef: def.scoringGuideRef,
+				technicalVersion: def.technicalVersion,
+			});
+
+		// Safely archive legacy v1.0.0 diagnostic missions without deleting rows (preserves FK integrity)
+		const archivedLegacy = await db
+			.update(questMissions)
+			.set({ reviewStatus: "archived" })
+			.where(
+				and(
+					eq(questMissions.careerTrackId, track.id),
+					eq(questMissions.missionType, "diagnostic"),
+					eq(questMissions.contentVersion, "1.0.0"),
+					ne(questMissions.reviewStatus, "archived"),
+				),
+			)
+			.returning({ id: questMissions.id });
+
+		if (archivedLegacy.length > 0) {
+			console.log(
+				`[Seed] Archived ${archivedLegacy.length} legacy v1.0.0 diagnostic mission(s) for "${def.trackSlug}".`,
+			);
 		}
 
-		const validatedContent = questMissionContentJsonSchema.parse(def.content);
-
-		const existing = await db
+		// Idempotent check for v2.0.0 diagnostic mission on active pack
+		const existingV2 = await db
 			.select({ id: questMissions.id })
 			.from(questMissions)
 			.where(
 				and(
 					eq(questMissions.careerTrackId, track.id),
+					eq(questMissions.packId, track.activePackId),
 					eq(questMissions.missionType, "diagnostic"),
-					eq(questMissions.reviewStatus, "approved"),
+					eq(questMissions.contentVersion, def.contentVersion),
 				),
 			)
 			.limit(1);
 
-		if (existing[0]) {
+		if (existingV2[0]) {
 			console.log(
-				`[Seed] Approved diagnostic mission already exists for "${def.trackSlug}" (${existing[0].id}).`,
+				`[Seed] Diagnostic mission v${def.contentVersion} already exists for "${def.trackSlug}" (${existingV2[0].id}).`,
 			);
 			continue;
 		}
@@ -378,34 +684,41 @@ export async function runDiagnosticMissionsSeed(): Promise<void> {
 				reviewStatus: "approved",
 				maxPoints: "100.00",
 				maxXp: 0,
-				content: validatedContent,
+				content,
 			})
 			.returning({ id: questMissions.id });
 
 		const created = inserted[0];
 		if (!created) {
 			throw new Error(
-				`Failed to seed diagnostic mission for "${def.trackSlug}".`,
+				`Failed to seed v${def.contentVersion} diagnostic mission for "${def.trackSlug}".`,
 			);
 		}
 
 		console.log(
-			`[Seed] Created approved diagnostic mission for "${def.trackSlug}" (${created.id}).`,
+			`[Seed] Created approved v${def.contentVersion} diagnostic mission for "${def.trackSlug}" (${created.id}).`,
 		);
 	}
 }
 
-runDiagnosticMissionsSeed()
-	.then(() => {
-		console.log("[Seed] Diagnostic missions seed completed.");
-	})
-	.catch((error) => {
-		console.error(
-			"[Seed] Diagnostic missions seed failed:",
-			error instanceof Error ? error.message : error,
-		);
-		process.exitCode = 1;
-	})
-	.finally(async () => {
-		await closeDb();
-	});
+const isDirectExecution =
+	process.argv[1] !== undefined &&
+	path.resolve(process.argv[1]) ===
+		path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectExecution) {
+	runDiagnosticMissionsSeed()
+		.then(() => {
+			console.log("[Seed] Diagnostic missions seed completed.");
+		})
+		.catch((error) => {
+			console.error(
+				"[Seed] Diagnostic missions seed failed:",
+				error instanceof Error ? error.message : error,
+			);
+			process.exitCode = 1;
+		})
+		.finally(async () => {
+			await closeDb();
+		});
+}

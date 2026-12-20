@@ -6,6 +6,7 @@ import {
 	roleKnowledgePacks,
 	skillNodes,
 } from "./schema/career-track.js";
+import { diagnosticReports } from "./schema/diagnose.js";
 import { enrollments } from "./schema/enrollment.js";
 import { auditLogs, reviewRequests } from "./schema/governance.js";
 import { mockInterviews, scorecards, squads } from "./schema/interview.js";
@@ -27,6 +28,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
 	}),
 	enrollments: many(enrollments),
 	missionAttempts: many(missionAttempts),
+	diagnosticReports: many(diagnosticReports),
 	sprintDays: many(sprintDays),
 	scoreLedgerEntries: many(scoreLedger),
 	candidateInterviews: many(mockInterviews, {
@@ -68,6 +70,7 @@ export const careerTracksRelations = relations(
 		batches: many(batches),
 		enrollments: many(enrollments),
 		questMissions: many(questMissions),
+		diagnosticReports: many(diagnosticReports),
 		configurations: many(configurations),
 		jobPosts: many(jobPosts),
 	}),
@@ -87,6 +90,7 @@ export const roleKnowledgePacksRelations = relations(
 		}),
 		questMissions: many(questMissions),
 		missionAttempts: many(missionAttempts),
+		diagnosticReports: many(diagnosticReports),
 		scorecards: many(scorecards),
 	}),
 );
@@ -138,6 +142,7 @@ export const enrollmentsRelations = relations(enrollments, ({ one, many }) => ({
 		references: [squads.id],
 	}),
 	missionAttempts: many(missionAttempts),
+	diagnosticReport: one(diagnosticReports),
 	sprintDays: many(sprintDays),
 	scoreLedgerEntries: many(scoreLedger),
 	mockInterviews: many(mockInterviews),
@@ -186,6 +191,33 @@ export const missionAttemptsRelations = relations(
 		}),
 		pack: one(roleKnowledgePacks, {
 			fields: [missionAttempts.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+		diagnosticReport: one(diagnosticReports),
+	}),
+);
+
+export const diagnosticReportsRelations = relations(
+	diagnosticReports,
+	({ one }) => ({
+		enrollment: one(enrollments, {
+			fields: [diagnosticReports.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [diagnosticReports.userId],
+			references: [users.id],
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [diagnosticReports.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		attempt: one(missionAttempts, {
+			fields: [diagnosticReports.attemptId],
+			references: [missionAttempts.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [diagnosticReports.packId],
 			references: [roleKnowledgePacks.id],
 		}),
 	}),

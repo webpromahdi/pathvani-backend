@@ -15,6 +15,7 @@ import { careerTrackRoutes } from "./modules/career-track/career-track.routes.js
 import { configurationRoutes } from "./modules/configuration/configuration.routes.js";
 import { diagnoseRoutes } from "./modules/diagnose/diagnose.routes.js";
 import { enrollmentRoutes } from "./modules/enrollment/enrollment.routes.js";
+import { learnerRoutes } from "./modules/enrollment/learner.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { scoringRoutes } from "./modules/scoring/scoring.routes.js";
 import { sprintRoutes } from "./modules/sprint/sprint.routes.js";
@@ -89,6 +90,7 @@ app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/career-tracks", careerTrackRoutes);
 app.use("/api/v1/batches", batchRoutes);
 app.use("/api/v1/enrollments", enrollmentRoutes);
+app.use("/api/v1/learner", learnerRoutes);
 app.use("/api/v1/ai-gateway", aiGatewayRoutes);
 app.use("/api/v1/scoring", scoringRoutes);
 app.use("/api/v1/diagnose", diagnoseRoutes);

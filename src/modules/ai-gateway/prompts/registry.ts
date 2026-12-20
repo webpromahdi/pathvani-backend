@@ -11,6 +11,8 @@ import {
 	aiCoachReplyOutputSchema,
 	type CvAnalysisOutput,
 	cvAnalysisOutputSchema,
+	type DiagnosticQuestionSetOutput,
+	diagnosticQuestionSetOutputSchema,
 	type DiagnosticSkillGapOutput,
 	diagnosticSkillGapOutputSchema,
 	type MissionEvaluationOutput,
@@ -34,6 +36,19 @@ export interface DiagnosticSkillGapInput {
 		learnerAnswer: string;
 		referenceAnswer?: string;
 	}>;
+}
+
+export interface DiagnosticQuestionSetInput {
+	questionCount?: number;
+	estimatedMinutes?: number;
+	targetDifficulty?: "beginner" | "intermediate" | "advanced";
+	assessmentAreas?: Array<{
+		id: string;
+		skillNodeId?: string | null;
+		title: string;
+		description?: string;
+	}>;
+	focusTopics?: string[];
 }
 
 export interface MissionEvaluationInput {
@@ -73,6 +88,7 @@ export interface CvAnalysisInput {
 
 export interface AiWorkflowInputMap {
 	diagnostic_skill_gap: DiagnosticSkillGapInput;
+	diagnostic_question_set: DiagnosticQuestionSetInput;
 	mission_evaluation: MissionEvaluationInput;
 	peer_interview_guide: PeerInterviewGuideInput;
 	peer_feedback_quality: PeerFeedbackQualityInput;
@@ -82,6 +98,7 @@ export interface AiWorkflowInputMap {
 
 export interface AiWorkflowOutputMap {
 	diagnostic_skill_gap: DiagnosticSkillGapOutput;
+	diagnostic_question_set: DiagnosticQuestionSetOutput;
 	mission_evaluation: MissionEvaluationOutput;
 	peer_interview_guide: PeerInterviewGuideOutput;
 	peer_feedback_quality: PeerFeedbackQualityOutput;
@@ -254,6 +271,169 @@ export const PROMPT_REGISTRY: {
 							: [`Complete core ${rag.careerTrackName} Chapter Checkpoints`],
 					skillSeedScores,
 				},
+			};
+		},
+	},
+
+	diagnostic_question_set: {
+		workflow: "diagnostic_question_set",
+		promptVersion: "1.0.0",
+		tier: "reasoning",
+		maxOutputTokens: 3200,
+		maxDynamicInputTokens: 1600,
+		quotaBucket: "general",
+		cacheable: true,
+		outputSchema: diagnosticQuestionSetOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Draft a role-specific written-answer Diagnostic Skill Test question set strictly grounded in the approved Role Knowledge Pack and Scoring Guide.",
+			"INSTRUCTIONS:",
+			"1. Generate original, realistic written-answer questions (formats: short_explanation, conceptual_comparison, technical_reasoning, code_analysis, role_scenario) — never copy external sources verbatim.",
+			"2. Bind every challenge explicitly to a valid root skillNodeId from SCOPED SKILL HIERARCHY and a matching areaId.",
+			"3. Provide complete server-only evaluation data per challenge (referenceAnswer, requiredConcepts, commonMisconceptions, maxPoints) and responseSpec with type='text', minWords=20, maxLength=2000.",
+			"4. GOVERNANCE: All AI-drafted diagnostic question sets MUST be stored with reviewStatus='draft' until reviewed and approved by Platform Admin before learner delivery.",
+		].join("\n"),
+		buildDynamicUserContent: (input) => {
+			const questionCount = Math.min(15, Math.max(1, input.questionCount ?? 9));
+			const estimatedMinutes = input.estimatedMinutes ?? 25;
+			const parts = [
+				`Requested Question Count: ${questionCount}`,
+				`Estimated Duration: ${estimatedMinutes} minutes (untimed: timeLimitMinutes = null)`,
+				`Target Difficulty: ${input.targetDifficulty ?? "intermediate"}`,
+			];
+			if (input.assessmentAreas && input.assessmentAreas.length > 0) {
+				parts.push(
+					`Target Assessment Areas:\n${input.assessmentAreas
+						.map(
+							(area) =>
+								`- ${area.id} (${area.title})${area.skillNodeId ? ` [skillNodeId=${area.skillNodeId}]` : ""}${area.description ? `: ${area.description}` : ""}`,
+						)
+						.join("\n")}`,
+				);
+			}
+			if (input.focusTopics && input.focusTopics.length > 0) {
+				parts.push(`Focus Topics: ${input.focusTopics.join(", ")}`);
+			}
+			return parts.join("\n\n");
+		},
+		buildCacheKeyParts: (input) =>
+			JSON.stringify({
+				questionCount: input.questionCount ?? 9,
+				estimatedMinutes: input.estimatedMinutes ?? 25,
+				targetDifficulty: input.targetDifficulty ?? "intermediate",
+				assessmentAreas: [...(input.assessmentAreas ?? [])]
+					.map((a) => ({ id: a.id, skillNodeId: a.skillNodeId ?? null }))
+					.sort((a, b) => a.id.localeCompare(b.id)),
+				focusTopics: [...(input.focusTopics ?? [])].sort(),
+			}),
+		sandboxGenerator: (input, rag) => {
+			const questionCount = Math.min(15, Math.max(1, input.questionCount ?? 9));
+			const estimatedMinutes = input.estimatedMinutes ?? 25;
+			const rootSkills = rag.retrievedSkillNodes.filter(
+				(n) => n.nodeType === "skill",
+			);
+			const areas =
+				input.assessmentAreas && input.assessmentAreas.length > 0
+					? input.assessmentAreas
+					: rootSkills.slice(0, 6).map((skill) => ({
+							id: skill.name
+								.toLowerCase()
+								.replace(/[^a-z0-9]+/g, "-")
+								.replace(/^-|-$/g, ""),
+							skillNodeId: skill.id,
+							title: skill.name,
+							description: skill.description ?? undefined,
+						}));
+
+			const formatCycle = [
+				{
+					format: "short_explanation" as const,
+					challengeType: "conceptual" as const,
+				},
+				{
+					format: "conceptual_comparison" as const,
+					challengeType: "comparison" as const,
+				},
+				{
+					format: "technical_reasoning" as const,
+					challengeType: "reasoning" as const,
+				},
+				{
+					format: "code_analysis" as const,
+					challengeType: "code_analysis" as const,
+				},
+				{
+					format: "role_scenario" as const,
+					challengeType: "scenario_based" as const,
+				},
+			];
+
+			const basePoints = Math.floor(100 / questionCount);
+			const remainderPoints = 100 - basePoints * questionCount;
+
+			const challenges = Array.from({ length: questionCount }, (_, idx) => {
+				const area = areas.length > 0 ? areas[idx % areas.length] : undefined;
+				const fallbackSkill =
+					rootSkills.length > 0
+						? rootSkills[idx % rootSkills.length]
+						: undefined;
+				const skillNodeId = area?.skillNodeId ?? fallbackSkill?.id;
+				const areaId = area?.id ?? "core-fundamentals";
+				const topicTitle =
+					area?.title ?? fallbackSkill?.name ?? rag.careerTrackName;
+				const defaultTemplate = {
+					format: "short_explanation" as const,
+					challengeType: "conceptual" as const,
+				};
+				const template =
+					formatCycle[idx % formatCycle.length] ?? defaultTemplate;
+				const maxPoints = basePoints + (idx < remainderPoints ? 1 : 0);
+
+				return {
+					id: `${rag.careerTrackSlug}-draft-q${idx + 1}`,
+					challengeType: template.challengeType,
+					...(skillNodeId ? { skillNodeId } : {}),
+					areaId,
+					topic: topicTitle,
+					format: template.format,
+					prompt: `Explain a core ${rag.careerTrackName} concept in ${topicTitle}, including one practical engineering trade-off and a common failure mode to avoid.`,
+					responseSpec: {
+						type: "text" as const,
+						placeholder: "Write your answer here...",
+						minWords: 20,
+						maxLength: 2000,
+					},
+					referenceAnswer: `A strong ${rag.careerTrackName} answer for ${topicTitle} accurately defines the core mechanism grounded in Pack v${rag.packVersion}, explains practical trade-offs, and highlights how to prevent common production failure modes.`,
+					requiredConcepts: [
+						`core principles of ${topicTitle}`,
+						"practical trade-off reasoning",
+						"common failure mode prevention",
+					],
+					commonMisconceptions: [
+						`Reciting surface terminology for ${topicTitle} without explaining practical constraints`,
+					],
+					followUpQuestions: [],
+					maxPoints,
+				};
+			});
+
+			const questionFormats = Array.from(
+				new Set(challenges.map((c) => c.format)),
+			);
+
+			return {
+				missionBrief: `A baseline written diagnostic assessment covering core ${rag.careerTrackName} competencies grounded in Role Knowledge Pack v${rag.packVersion}.`,
+				estimatedMinutes,
+				timeLimitMinutes: null,
+				instructions: [
+					"Work on your own, without AI or outside help.",
+					"Your answers save automatically. You can exit and resume.",
+					"Review your answers before you submit.",
+				],
+				questionFormats,
+				challenges,
+				scoringGuideRef:
+					rag.ragIndexRef ?? `rkp:${rag.careerTrackSlug}:v${rag.packVersion}`,
+				technicalVersion: "2026.2",
 			};
 		},
 	},

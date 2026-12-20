@@ -31,7 +31,7 @@ const cvMulter = multer({
 				new AppError(
 					422,
 					"UNSUPPORTED_FILE_TYPE",
-					"Only PDF, DOCX, and plain-text (.txt) CV files are allowed.",
+					"Only PDF (.pdf) and DOCX (.docx) CV files are allowed.",
 				),
 			);
 			return;
