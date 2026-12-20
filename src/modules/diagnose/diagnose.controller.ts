@@ -120,21 +120,37 @@ async function saveDraft(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function getReview(req: Request, res: Response): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const result = await diagnoseService.getDiagnosticReviewSummary(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Diagnostic review summary fetched successfully.",
+		data: result,
+	});
+}
+
 async function submit(req: Request, res: Response): Promise<void> {
 	if (!req.enrollment) {
 		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
 	}
 
-	const report = await diagnoseService.submitDiagnosticAssessment(
+	const submission = await diagnoseService.submitDiagnosticAssessment(
 		req.enrollment,
 		req.body as SubmitDiagnosticBody,
 	);
 
 	sendResponse(res, {
-		statusCode: 200,
+		statusCode: submission.status === "processing" ? 202 : 200,
 		message:
-			"Diagnostic assessment evaluated and initial Skill Map seeded successfully.",
-		data: report,
+			submission.status === "processing"
+				? "Diagnostic assessment submitted and analysis is processing."
+				: "Diagnostic assessment evaluated and initial Skill Map seeded successfully.",
+		data: submission,
 	});
 }
 
@@ -160,6 +176,7 @@ export const diagnoseController = {
 	getSession,
 	startOrResume,
 	saveDraft,
+	getReview,
 	submit,
 	getReport,
 };
