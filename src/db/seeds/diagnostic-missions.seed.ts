@@ -568,6 +568,16 @@ export async function runDiagnosticMissionsSeed(): Promise<void> {
 			rootSkills.map((skill) => [skill.slug, skill]),
 		);
 
+		const hasAllLegacySlugs = def.challenges.every((c) =>
+			rootSkillBySlug.has(c.skillSlug),
+		);
+		if (!hasAllLegacySlugs) {
+			console.log(
+				`[Seed] Skipping legacy slug seed for "${def.trackSlug}" (track uses RKP skill slugs); will generate from active RKP skills.`,
+			);
+			continue;
+		}
+
 		const resolvedChallenges: QuestChallengeJson[] = def.challenges.map(
 			(challengeDef) => {
 				const rootSkill = rootSkillBySlug.get(challengeDef.skillSlug);
@@ -697,6 +707,277 @@ export async function runDiagnosticMissionsSeed(): Promise<void> {
 
 		console.log(
 			`[Seed] Created approved v${def.contentVersion} diagnostic mission for "${def.trackSlug}" (${created.id}).`,
+		);
+	}
+
+	await seedRkpTrackDiagnostics();
+}
+
+async function seedRkpTrackDiagnostics(): Promise<void> {
+	const db = getDb();
+	const activeTracks = await db
+		.select({
+			id: careerTracks.id,
+			slug: careerTracks.slug,
+			name: careerTracks.name,
+			activePackId: careerTracks.activePackId,
+			metadata: careerTracks.metadata,
+		})
+		.from(careerTracks)
+		.where(eq(careerTracks.isActive, true));
+
+	for (const track of activeTracks) {
+		if (!track.activePackId) {
+			continue;
+		}
+
+		const existing = await db
+			.select({ id: questMissions.id })
+			.from(questMissions)
+			.where(
+				and(
+					eq(questMissions.careerTrackId, track.id),
+					eq(questMissions.packId, track.activePackId),
+					eq(questMissions.missionType, "diagnostic"),
+					eq(questMissions.reviewStatus, "approved"),
+				),
+			)
+			.limit(1);
+
+		if (existing[0]) {
+			continue;
+		}
+
+		const rootSkills = await db
+			.select({
+				id: skillNodes.id,
+				slug: skillNodes.slug,
+				name: skillNodes.name,
+				description: skillNodes.description,
+				icon: skillNodes.icon,
+				assessmentAreaKey: skillNodes.assessmentAreaKey,
+				sortOrder: skillNodes.sortOrder,
+			})
+			.from(skillNodes)
+			.where(
+				and(
+					eq(skillNodes.careerTrackId, track.id),
+					eq(skillNodes.nodeType, "skill"),
+					isNull(skillNodes.parentId),
+				),
+			);
+
+		if (rootSkills.length === 0) {
+			console.warn(
+				`[Seed] Skipping "${track.slug}": no root skill nodes found.`,
+			);
+			continue;
+		}
+
+		const sortedSkills = [...rootSkills].sort(
+			(a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+		);
+		const rootSkillByKey = new Map<string, (typeof sortedSkills)[number]>();
+		for (const s of sortedSkills) {
+			rootSkillByKey.set(s.slug.toLowerCase(), s);
+			if (s.assessmentAreaKey) {
+				rootSkillByKey.set(s.assessmentAreaKey.toLowerCase(), s);
+			}
+		}
+
+		const parsedTrackMeta = careerTrackMetadataJsonSchema.parse(
+			track.metadata ?? {},
+		);
+		const assessmentAreas: CareerTrackAssessmentAreaJson[] =
+			parsedTrackMeta.assessmentAreas &&
+			parsedTrackMeta.assessmentAreas.length > 0
+				? parsedTrackMeta.assessmentAreas.map((area) => ({
+						...area,
+						skillNodeId:
+							area.skillNodeId ??
+							rootSkillByKey.get(area.id.toLowerCase())?.id ??
+							undefined,
+					}))
+				: sortedSkills.slice(0, 6).map((skill) => ({
+						id: skill.assessmentAreaKey ?? skill.slug,
+						skillNodeId: skill.id,
+						title: skill.name,
+						description: skill.description ?? `Core concepts in ${skill.name}.`,
+						icon: skill.icon ?? "code",
+					}));
+
+		const selectedSkills = sortedSkills.slice(
+			0,
+			Math.min(8, sortedSkills.length),
+		);
+		const pointWeights = [10, 12, 13, 13, 13, 13, 13, 13];
+		const challenges: QuestChallengeJson[] = selectedSkills.map(
+			(skill, idx) => {
+				const areaId = skill.assessmentAreaKey ?? skill.slug;
+				const qNum = idx + 1;
+				const maxPoints =
+					idx < pointWeights.length ? (pointWeights[idx] ?? 12) : 12;
+				const focus =
+					skill.description?.trim() ||
+					`core principles, trade-offs, and practical application of ${skill.name}`;
+
+				if (idx === 0) {
+					const correctOption = `Verify scope, definitions, and edge cases in ${skill.name} before finalizing outputs`;
+					return {
+						id: `${track.slug}-q${qNum}`,
+						skillNodeId: skill.id,
+						areaId,
+						topic: skill.name,
+						challengeType: "mcq",
+						format: "multiple_choice",
+						prompt: `As a junior ${track.name} working on ${skill.name}, which practice best ensures reliable, reviewable results?`,
+						options: [
+							correctOption,
+							"Skip validation checks when initial sample outputs look plausible",
+							"Hardcode assumptions without documenting scope or edge cases",
+							"Rely solely on ad-hoc manual inspection after delivery",
+						],
+						responseSpec: { type: "single_choice" },
+						referenceAnswer: correctOption,
+						requiredConcepts: [
+							`verification and scope clarity in ${skill.name}`,
+							"reproducible and reviewable outputs",
+						],
+						commonMisconceptions: [
+							"Skipping validation when sample outputs look plausible",
+						],
+						followUpQuestions: [],
+						maxPoints,
+					};
+				}
+
+				if (idx % 3 === 1) {
+					return {
+						id: `${track.slug}-q${qNum}`,
+						skillNodeId: skill.id,
+						areaId,
+						topic: skill.name,
+						challengeType: "conceptual",
+						format: "short_explanation",
+						prompt: `Explain the core purpose of ${skill.name} for a ${track.name} (${focus}), and describe one common mistake that undermines quality.`,
+						responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+						referenceAnswer: `In ${track.name} work, ${skill.name} focuses on ${focus}. A common mistake is skipping explicit checks or documentation, which leads to silent errors, inconsistent results, and rework during review.`,
+						requiredConcepts: [
+							skill.name,
+							"practical purpose in role workflow",
+							"common failure mode or pitfall",
+						],
+						commonMisconceptions: [
+							`Treating ${skill.name} as isolated syntax rather than end-to-end reliability`,
+						],
+						followUpQuestions: [],
+						maxPoints,
+					};
+				}
+
+				if (idx % 3 === 2) {
+					return {
+						id: `${track.slug}-q${qNum}`,
+						skillNodeId: skill.id,
+						areaId,
+						topic: skill.name,
+						challengeType: "comparison",
+						format: "conceptual_comparison",
+						prompt: `When applying ${skill.name} in a ${track.name} project, how do you balance speed of delivery with accuracy and maintainability? Give a concrete example.`,
+						responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+						referenceAnswer: `Effective ${track.name} practitioners establish a minimal baseline check first, validate assumptions on representative data or cases, and document trade-offs clearly so the solution remains accurate and maintainable as requirements evolve.`,
+						requiredConcepts: [
+							"trade-off between speed and correctness",
+							"validation on representative cases",
+							"maintainability and clear documentation",
+						],
+						commonMisconceptions: [
+							"Optimizing prematurely or skipping baseline validation",
+						],
+						followUpQuestions: [],
+						maxPoints,
+					};
+				}
+
+				return {
+					id: `${track.slug}-q${qNum}`,
+					skillNodeId: skill.id,
+					areaId,
+					topic: skill.name,
+					challengeType: "scenario_based",
+					format: "role_scenario",
+					prompt: `Scenario: You are assigned a ${track.name} task involving ${skill.name} (${focus}), and stakeholders report unexpected discrepancies in the initial output. Walk through how you would diagnose the root cause and verify the fix.`,
+					responseSpec: DEFAULT_WRITTEN_RESPONSE_SPEC,
+					referenceAnswer: `Reproduce the discrepancy on a controlled input, isolate each stage of the ${skill.name} workflow, inspect boundary/null/edge cases, apply a targeted fix, and add a repeatable verification check before sign-off.`,
+					requiredConcepts: [
+						"reproduce and isolate the discrepancy",
+						"inspect edge cases and assumptions",
+						"verify fix with repeatable checks",
+					],
+					commonMisconceptions: [
+						"Patching symptoms without verifying the root cause",
+					],
+					followUpQuestions: [],
+					maxPoints,
+				};
+			},
+		);
+
+		const questionFormats = Array.from(
+			new Set(
+				challenges
+					.map((c) => c.format)
+					.filter((fmt): fmt is NonNullable<QuestChallengeJson["format"]> =>
+						Boolean(fmt),
+					),
+			),
+		);
+
+		const topSkillNames = selectedSkills
+			.slice(0, 5)
+			.map((s) => s.name)
+			.join(", ");
+
+		const content: QuestMissionContentJson =
+			questMissionContentJsonSchema.parse({
+				missionBrief: `A baseline written assessment covering core ${track.name} fundamentals across ${topSkillNames}.`,
+				estimatedMinutes: 25,
+				timeLimitMinutes: null,
+				instructions: [...DEFAULT_INSTRUCTIONS],
+				questionFormats,
+				assessmentAreas,
+				challenges,
+				scoringGuideRef: `rkp:${track.slug}:v1.0.0`,
+				technicalVersion: "2026.2",
+			});
+
+		const inserted = await db
+			.insert(questMissions)
+			.values({
+				careerTrackId: track.id,
+				packId: track.activePackId,
+				skillNodeId: null,
+				batchId: null,
+				missionType: "diagnostic",
+				difficulty: "intermediate",
+				title: `${track.name} Skill Test`,
+				questDate: null,
+				contentVersion: "2.0.0",
+				reviewStatus: "approved",
+				maxPoints: "100.00",
+				maxXp: 0,
+				content,
+			})
+			.returning({ id: questMissions.id });
+
+		const created = inserted[0];
+		if (!created) {
+			throw new Error(
+				`Failed to seed RKP diagnostic mission for "${track.slug}".`,
+			);
+		}
+		console.log(
+			`[Seed] Created approved v2.0.0 RKP diagnostic mission for "${track.slug}" (${created.id}).`,
 		);
 	}
 }
