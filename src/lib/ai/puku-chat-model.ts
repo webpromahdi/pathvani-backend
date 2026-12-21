@@ -9,6 +9,7 @@ import {
 	type BaseMessage,
 	isAIMessage,
 	isSystemMessage,
+	SystemMessage,
 } from "@langchain/core/messages";
 import type { ChatResult } from "@langchain/core/outputs";
 import {
@@ -294,20 +295,22 @@ export class PukuChatModel extends BaseChatModel<BaseChatModelCallOptions> {
 	private async postMessages(params: {
 		messages: BaseMessage[];
 		tool?: PukuToolDefinition;
+		reserveStructuredHeadroom?: boolean;
 		signal?: AbortSignal;
 	}): Promise<PukuMessagesApiResponse> {
 		const { system, messages } = toAnthropicMessages(params.messages);
 
-		// Reserve headroom for internal thinking blocks emitted by Puku models so tool_use JSON is never truncated.
-		const effectiveMaxTokens = params.tool
-			? Math.min(
-					PUKU_MAX_NONSTREAMING_TOKENS,
-					Math.max(
-						this.maxTokens,
-						this.maxTokens + PUKU_THINKING_HEADROOM_TOKENS,
-					),
-				)
-			: Math.min(PUKU_MAX_NONSTREAMING_TOKENS, this.maxTokens);
+		// Reserve headroom for internal thinking blocks emitted by Puku models so structured JSON is never truncated.
+		const effectiveMaxTokens =
+			params.tool || params.reserveStructuredHeadroom
+				? Math.min(
+						PUKU_MAX_NONSTREAMING_TOKENS,
+						Math.max(
+							this.maxTokens,
+							this.maxTokens + PUKU_THINKING_HEADROOM_TOKENS,
+						),
+					)
+				: Math.min(PUKU_MAX_NONSTREAMING_TOKENS, this.maxTokens);
 
 		const body: Record<string, unknown> = {
 			model: this.model,
@@ -467,8 +470,8 @@ export class PukuChatModel extends BaseChatModel<BaseChatModelCallOptions> {
 	}
 
 	/**
-	 * Executes structured output via Anthropic forced tool-use (`tool_choice`) with automatic
-	 * JSON-from-text extraction fallback and Zod validation, matching LangChain's `withStructuredOutput` contract.
+	 * Executes structured output via direct JSON-Schema system instructions + JSON extraction
+	 * and Zod validation, avoiding Puku gateway timeouts on large forced `tool_choice` schemas.
 	 */
 	withStructuredOutputSchema<TOutput>(
 		outputSchema: z.ZodType<TOutput>,
@@ -479,11 +482,14 @@ export class PukuChatModel extends BaseChatModel<BaseChatModelCallOptions> {
 	): Runnable<BaseMessage[], { raw: AIMessage; parsed: TOutput } | TOutput> {
 		const toolName = sanitizeToolName(config?.name);
 		const jsonSchema = buildJsonSchemaFromZod(outputSchema);
-		const toolDef: PukuToolDefinition = {
-			name: toolName,
-			description: `Return the validated structured JSON response for ${toolName}. Strictly respect every maxLength, maxItems, min, and max constraint in the schema and keep string fields concise.`,
-			input_schema: jsonSchema,
-		};
+		const schemaInstruction = new SystemMessage(
+			[
+				`OUTPUT FORMAT (${toolName}): Return ONLY a single valid JSON object matching this exact JSON Schema.`,
+				"Do NOT include markdown code fences, prose, or commentary outside the JSON object.",
+				"Strictly respect every required field, enum, min/max, maxLength, and maxItems constraint, and keep string values concise.",
+				`JSON_SCHEMA:\n${JSON.stringify(jsonSchema)}`,
+			].join("\n"),
+		);
 
 		return RunnableLambda.from(
 			async (
@@ -491,8 +497,8 @@ export class PukuChatModel extends BaseChatModel<BaseChatModelCallOptions> {
 				runConfig?: RunnableConfig,
 			): Promise<{ raw: AIMessage; parsed: TOutput } | TOutput> => {
 				const payload = await this.postMessages({
-					messages: inputMessages,
-					tool: toolDef,
+					messages: [...inputMessages, schemaInstruction],
+					reserveStructuredHeadroom: true,
 					signal: runConfig?.signal,
 				});
 				const { message, toolInput, text } = this.buildAiMessage(payload);

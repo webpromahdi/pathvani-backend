@@ -37,7 +37,7 @@ const DEFAULT_TIER_MODELS: Record<string, Record<AiModelTier, string>> = {
 	puku: {
 		fast: "puku-ai-2.7",
 		standard: "puku-ai-2.8",
-		reasoning: "opus-4.8",
+		reasoning: "puku-ai-2.8",
 	},
 	"google-genai": {
 		fast: "gemini-2.5-flash-lite",
