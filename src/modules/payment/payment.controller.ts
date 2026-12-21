@@ -1,5 +1,9 @@
 import type { Request, Response } from "express";
 import { getEnvConfig } from "../../config/index.js";
+import {
+	triggerPendingPaymentReconciliation,
+	triggerSubscriptionExpirySync,
+} from "../../jobs/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { paymentService } from "./payment.service.js";
@@ -11,6 +15,7 @@ import type {
 	ListMyPaymentsQuery,
 	ProcessRefundInput,
 	RequestRefundInput,
+	ReviewRiskPaymentInput,
 	VerifyPaymentInput,
 } from "./payment.validation.js";
 
@@ -77,6 +82,9 @@ async function verifyPayment(req: Request, res: Response): Promise<void> {
 		message = result.batchPlacement?.autoCreatedBatch
 			? "Payment verified, 3-Month Pass activated, and learner auto-placed into a newly created Batch."
 			: "Payment verified, 3-Month Pass activated, and learner placed into an open Batch.";
+	} else if (result.outcome === "under_review") {
+		message =
+			"Payment is held for manual risk review by Pathvani before pass activation.";
 	} else if (result.outcome === "pending") {
 		message = "Payment is still pending confirmation at the payment gateway.";
 	} else if (result.outcome === "cancelled") {
@@ -88,6 +96,28 @@ async function verifyPayment(req: Request, res: Response): Promise<void> {
 	sendResponse(res, {
 		statusCode: 200,
 		message,
+		data: result,
+	});
+}
+
+async function reviewRiskPayment(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const paymentId = req.params.id as string;
+	const result = await paymentService.reviewRiskHeldPayment(
+		paymentId,
+		req.user.id,
+		req.body as ReviewRiskPaymentInput,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message:
+			result.decision === "approved"
+				? "Risk-held payment approved, 3-Month Pass activated, and learner placed into an open Batch."
+				: "Risk-held payment rejected and marked failed.",
 		data: result,
 	});
 }
@@ -114,14 +144,14 @@ async function handleSslCommerzCallback(
 		});
 
 		const redirectParams = new URLSearchParams({
-			status: result.redirectStatus,
 			paymentId: result.paymentId,
-			...(result.enrollmentId ? { enrollmentId: result.enrollmentId } : {}),
 			...(result.tranId ? { tranId: result.tranId } : {}),
+			callbackStatus: result.redirectStatus,
+			...(result.enrollmentId ? { enrollmentId: result.enrollmentId } : {}),
 		});
 
 		res.redirect(
-			`${frontendBase}/payments/result?${redirectParams.toString()}`,
+			`${frontendBase}/learner/subscription?${redirectParams.toString()}`,
 		);
 	} catch (err) {
 		console.error(
@@ -129,12 +159,12 @@ async function handleSslCommerzCallback(
 			err instanceof Error ? err.message : "Unknown error",
 		);
 		const fallbackParams = new URLSearchParams({
-			status: "error",
 			...(paymentId ? { paymentId } : {}),
 			...(tranId ? { tranId } : {}),
+			callbackStatus: "error",
 		});
 		res.redirect(
-			`${frontendBase}/payments/result?${fallbackParams.toString()}`,
+			`${frontendBase}/learner/subscription?${fallbackParams.toString()}`,
 		);
 	}
 }
@@ -303,10 +333,37 @@ async function syncEnrollmentExpiry(
 	});
 }
 
+async function syncAllExpiredPassesAdmin(
+	_req: Request,
+	res: Response,
+): Promise<void> {
+	const result = await triggerSubscriptionExpirySync();
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Batch subscription expiry sync executed successfully.",
+		data: result,
+	});
+}
+
+async function reconcilePendingPaymentsAdmin(
+	_req: Request,
+	res: Response,
+): Promise<void> {
+	const result = await triggerPendingPaymentReconciliation();
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Pending payment reconciliation executed successfully.",
+		data: result,
+	});
+}
+
 export const paymentController = {
 	getPassPlans,
 	initiatePassCheckout,
 	verifyPayment,
+	reviewRiskPayment,
 	handleSslCommerzCallback,
 	handleSslCommerzIpn,
 	getEnrollmentSubscriptionStatus,
@@ -317,4 +374,6 @@ export const paymentController = {
 	processRefund,
 	extendSubscription,
 	syncEnrollmentExpiry,
+	syncAllExpiredPassesAdmin,
+	reconcilePendingPaymentsAdmin,
 };

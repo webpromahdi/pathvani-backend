@@ -1,12 +1,16 @@
 import type {
 	Enrollment,
 	IntakeProfileJson,
+	PendingScheduleChangeJson,
 } from "../../db/schema/enrollment.js";
 import type { ReviewRequest } from "../../db/schema/governance.js";
 import type {
 	DailyScoreSnapshotJson,
 	PlannedTasksJson,
 	SprintDay,
+	SprintGeneration,
+	SprintPause,
+	SprintWhyThisSprintJson,
 } from "../../db/schema/sprint.js";
 import type { ConfigurationPayloadMap } from "../configuration/configuration.validation.js";
 import type { RecalculateEnrollmentResult } from "../scoring/scoring.service.js";
@@ -19,6 +23,63 @@ import {
 
 export type PauseLimitsPayload = ConfigurationPayloadMap["pause_limits"];
 
+export type IsoWeekdayNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type SprintPace = "relaxed" | "standard" | "intensive";
+export type PreparationGoal =
+	| "balanced"
+	| "fundamentals"
+	| "problem_solving"
+	| "interview_performance"
+	| "upcoming_interview";
+
+export interface SprintPreferencesDto {
+	enrollmentId: string;
+	preferredStudyDays: IsoWeekdayNumber[];
+	restDays: IsoWeekdayNumber[];
+	weeklyStudyDays: number;
+	dailyMinutes: number;
+	dailyMinuteOverrides: Record<string, number>;
+	totalWeeklyMinutes: number;
+	preferredPace: SprintPace;
+	preparationGoal: PreparationGoal;
+	upcomingInterviewDate: string | null;
+	setupCompleted: boolean;
+}
+
+export interface UpdateSprintPreferencesInput {
+	preferredStudyDays: number[];
+	dailyMinutes: number;
+	dailyMinuteOverrides?: Record<string, number>;
+	preferredPace: SprintPace;
+	preparationGoal: PreparationGoal;
+	upcomingInterviewDate?: string | null;
+}
+
+export interface SprintGenerationDto {
+	id: string;
+	enrollmentId: string;
+	weekStartDate: string;
+	weekEndDate: string;
+	sprintWeekNumber: number;
+	triggerSource: SprintGeneration["triggerSource"];
+	status: SprintGeneration["status"];
+	stage: string;
+	packId: string | null;
+	packVersion: string | null;
+	aiWorkflow: string | null;
+	aiProvider: string | null;
+	aiModel: string | null;
+	promptVersion: string | null;
+	generatorMode: string;
+	whyThisSprint: SprintWhyThisSprintJson | null;
+	errorCode: string | null;
+	errorMessage: string | null;
+	startedAt: Date;
+	completedAt: Date | null;
+}
+
+export type SprintWhySummaryDto = SprintWhyThisSprintJson;
+
 export type PlannedTaskItem = PlannedTasksJson[number];
 export type PlannedTaskType = PlannedTaskItem["taskType"];
 
@@ -26,6 +87,7 @@ export type SelfDeclaredPauseDayType = "rest" | "exam_pause" | "holiday_pause";
 export type ExtendedPauseCategory =
 	| "medical"
 	| "exam"
+	| "holiday"
 	| "family_emergency"
 	| "travel"
 	| "other";
@@ -56,6 +118,7 @@ export interface StreakComputationResult {
 }
 
 export interface PauseQuotaSummary {
+	todayDate?: string;
 	config: {
 		id: string;
 		version: number;
@@ -90,6 +153,94 @@ export interface PauseQuotaSummary {
 		pauseStatus: SprintDay["pauseStatus"];
 		pauseReviewRequestId: string | null;
 	}>;
+	pauseHistory?: SprintPauseRecordDto[];
+	pauseOverview?: PauseOverviewDto;
+}
+
+export type SprintDayVisualState =
+	| "completed"
+	| "partial"
+	| "today"
+	| "upcoming"
+	| "rest"
+	| "paused"
+	| "pending_pause"
+	| "missed"
+	| "past_unenrolled";
+
+export type SprintActivityViewDto = PlannedTaskItem;
+
+export interface SprintPauseRecordDto {
+	id: string;
+	reasonType: SprintPause["reasonType"];
+	reasonLabel: string;
+	pauseCategory: string | null;
+	startDate: string;
+	endDate: string;
+	originalEndDate: string;
+	resumeDate: string;
+	calendarDays: number;
+	preparationDays: number;
+	lifecycleState: SprintPause["lifecycleState"];
+	requiresApproval: boolean;
+	reviewRequestId: string | null;
+	note: string | null;
+	resolutionNote: string | null;
+	canResumeEarly: boolean;
+	canCancel: boolean;
+	resumedAt: string | null;
+	createdAt: string;
+}
+
+export interface PauseOverviewDto {
+	activePause: SprintPauseRecordDto | null;
+	scheduledPauses: SprintPauseRecordDto[];
+	pendingApprovalPauses: SprintPauseRecordDto[];
+	recentDeclinedPause: SprintPauseRecordDto | null;
+	recentPauses: SprintPauseRecordDto[];
+	pauseHistory: SprintPauseRecordDto[];
+	policyLimits: PauseLimitsPayload;
+	passExpiryNote: string;
+}
+
+export interface ConfirmedAppointmentDto {
+	id: string;
+	interviewId: string;
+	calendarDate: string;
+	taskType: "peer_interview" | "peer_interviewer" | "mentor_interview";
+	interviewType: "peer" | "professional";
+	title: string;
+	scheduledStartAt: string;
+	scheduledEndAt: string;
+	scheduledTimeLabel: string;
+}
+
+export interface InterviewEligibilitySummaryDto {
+	canIncludePeerInterview: boolean;
+	canIncludeProInterview: boolean;
+	preMentorScoreUnrounded: number;
+	requiredPreMentorScore: number;
+	requiredCheckpointsPassed: number;
+	requiredCheckpointsTotal: number;
+	proInterviewBookedThisWeek: boolean;
+	verifiedJobsInitialReadinessScore: number;
+	verifiedJobsContinuedReadinessScore: number;
+}
+
+export interface SprintScoringSummaryDto {
+	sprintTaskCompletionPercent: number;
+	activePreparationDaysCount: number;
+	currentStreak: number;
+	longestStreak: number;
+	consistencyPercent: number | null;
+	masteryPercent: number | null;
+	xpTotal: number;
+	preMentorScore: {
+		value: number;
+		max: 60;
+	} | null;
+	readinessScore: number | null;
+	decaySuspendedByPassExpiry: boolean;
 }
 
 export interface SprintDayView {
@@ -101,17 +252,27 @@ export interface SprintDayView {
 	dayType: SprintDay["dayType"];
 	pauseStatus: SprintDay["pauseStatus"];
 	pauseReviewRequestId: string | null;
+	pauseRecordId?: string | null;
 	excludedFromConsistency: boolean;
 	suspendsFreshnessDecay: boolean;
 	plannedTasks: PlannedTasksJson;
 	completedTasksCount: number;
 	totalTasksCount: number;
+	plannedMinutes?: number;
+	plannedBudgetMinutes?: number;
 	focusedMinutes: number;
 	isActiveDay: boolean;
 	scoreConfigId: string | null;
 	dailyScoreSnapshot: DailyScoreSnapshotJson | null;
 	persisted: boolean;
+	daySummary?: string;
+	dayVisualState?: SprintDayVisualState;
+	hasConfirmedAppointment?: boolean;
+	resumedEarly?: boolean;
+	note?: string | null;
 }
+
+export type SprintDayViewDto = SprintDayView;
 
 export interface SprintPersonalizationSummary {
 	careerTrack: {
@@ -153,17 +314,30 @@ export interface SprintWeekSummaryMetrics {
 	pausedDaysCount: number;
 	pendingPauseDaysCount: number;
 	activeDaysCount: number;
+	totalPlannedMinutes?: number;
 	totalFocusedMinutes: number;
+	remainingMinutes?: number;
 	totalTasksCount: number;
 	completedTasksCount: number;
 	taskCompletionRatePercent: number;
 }
 
+export type WeeklyMetricsDto = SprintWeekSummaryMetrics;
+
 export interface SprintWeekResponse {
 	enrollmentId: string;
 	userId: string;
 	careerTrackId: string;
+	careerTrackSlug?: string;
+	careerTrackName?: string;
 	timezone: "Asia/Dhaka";
+	todayDate?: string;
+	hasGeneratedPlan?: boolean;
+	setupCompleted?: boolean;
+	hasPersistedDaysInWeek?: boolean;
+	isReadOnly?: boolean;
+	availableWeekNumbers?: number[];
+	maxNavigableWeek?: number;
 	week: {
 		sprintWeekNumber: number;
 		weekStartDate: string;
@@ -172,23 +346,42 @@ export interface SprintWeekResponse {
 	};
 	schedulePreferences: {
 		weeklyStudyDays: number;
+		preferredStudyDays?: IsoWeekdayNumber[];
+		restDays?: IsoWeekdayNumber[];
+		dailyMinutes?: number;
+		dailyMinuteOverrides?: Record<string, number>;
+		totalWeeklyMinutes?: number;
 		preferredPace: IntakeProfileJson["preferredPace"];
+		preparationGoal?: PreparationGoal;
+		upcomingInterviewDate?: string | null;
 		targetRole: string | null;
 		goals: string | null;
 	};
+	pendingNextWeekSchedule?: PendingScheduleChangeJson | null;
 	accessState: {
 		accessTier: Enrollment["accessTier"];
 		status: Enrollment["status"];
 		hasActivePaidPass: boolean;
+		isPassExpired?: boolean;
 		passStartedAt: Date | null;
 		passExpiresAt: Date | null;
 		mockInterviewUnlocked: boolean;
+		diagnosticCompleted?: boolean;
 	};
 	streak: StreakComputationResult;
 	activeDayMinMinutes: number;
 	metrics: SprintWeekSummaryMetrics;
+	scoringSummary?: SprintScoringSummaryDto;
+	recommendedNextActivity?: SprintActivityViewDto | null;
 	days: SprintDayView[];
 	pauseQuotas: PauseQuotaSummary;
+	pauseOverview?: PauseOverviewDto;
+	whyThisSprint?: SprintWhySummaryDto | null;
+	interviewEligibility?: InterviewEligibilitySummaryDto;
+	confirmedAppointments?: ConfirmedAppointmentDto[];
+	latestGeneration?: SprintGenerationDto | null;
+	generation?: SprintGenerationDto | null;
+	nextAvailablePreparationDate?: string | null;
 	personalization?: SprintPersonalizationSummary;
 	generationMeta?: {
 		createdDaysCount: number;
@@ -197,6 +390,7 @@ export interface SprintWeekResponse {
 		skippedPastDaysCount: number;
 		skippedPostExpiryDaysCount: number;
 		regenerated: boolean;
+		replayedIdempotent?: boolean;
 	};
 }
 
@@ -229,6 +423,21 @@ export interface RecordPreparationActivityInput {
 	source: PreparationActivitySource;
 	summary?: string;
 	skipScoreRecalculation?: boolean;
+	/** Enforced on learner HTTP endpoint to prevent forging completion of deferred modules. */
+	blockDeferredTasks?: boolean;
+}
+
+export interface InternalCompletedActivityPayload {
+	enrollmentId: string;
+	calendarDateDhaka: string;
+	taskId?: string;
+	taskType: PlannedTaskType;
+	sourceEntityId?: string;
+	taskTitle?: string;
+	minutesSpent?: number;
+	completedAt?: Date;
+	summary?: string;
+	skipScoreRecalculation?: boolean;
 }
 
 export interface RecordPreparationActivityResult {
@@ -251,14 +460,32 @@ export interface RecordPreparationActivityResult {
 	scoringRecalculation: RecalculateEnrollmentResult | null;
 }
 
+export interface ScheduleConflictDto {
+	interviewId: string;
+	interviewType: "peer" | "professional";
+	calendarDate: string;
+	scheduledDate: string;
+	title: string;
+	scheduledTimeRange: string;
+	scheduledTimeLabel: string;
+	reason: "DAY_MARKED_REST" | "DAY_BUDGET_REDUCED";
+	message: string;
+}
+
 export interface UpdateSprintScheduleResult {
 	enrollmentId: string;
+	scopeApplied: "next_week" | "rest_of_week" | "both";
 	intakeProfile: IntakeProfileJson;
 	mandatoryAssessmentsPreserved: true;
+	passExpiresAtUnchanged: true;
 	currentWeekUpdated: boolean;
 	nextWeekUpdated: boolean;
+	pendingNextWeekSchedule: PendingScheduleChangeJson | null;
+	conflicts: ScheduleConflictDto[];
 	currentWeekSprint: SprintWeekResponse;
 }
+
+export type UpdateScheduleResponseDto = UpdateSprintScheduleResult;
 
 export interface DeclareSelfPauseResult {
 	enrollmentId: string;
@@ -266,12 +493,29 @@ export interface DeclareSelfPauseResult {
 	pauseStatus: "self_declared";
 	startDate: string;
 	endDate: string;
+	resumeDate: string;
+	calendarDays: number;
+	preparationDays: number;
 	affectedDates: string[];
 	passExpiresAtUnchanged: true;
 	passExpiresAt: Date | null;
 	streak: StreakComputationResult;
 	pauseQuotas: PauseQuotaSummary;
 	days: SprintDayView[];
+	pauseRecord: SprintPauseRecordDto;
+}
+
+export interface ResumePreparationResult {
+	enrollmentId: string;
+	resumedOnDate: string;
+	restoredDates: string[];
+	pauseRecord: SprintPauseRecordDto;
+	passExpiresAtUnchanged: true;
+	passExpiresAt: Date | null;
+	streak: StreakComputationResult;
+	pauseQuotas: PauseQuotaSummary;
+	pauseOverview: PauseOverviewDto;
+	currentWeekSprint?: SprintWeekResponse;
 }
 
 export interface CancelSelfPauseResult {
@@ -336,6 +580,7 @@ export interface ExtendedPauseRequestView {
 export interface SubmitExtendedPauseResult {
 	reviewRequest: ExtendedPauseRequestView;
 	affectedDays: SprintDayView[];
+	pauseRecord: SprintPauseRecordDto;
 	passExpiresAtUnchanged: true;
 	passExpiresAt: Date | null;
 	policyNotice: string;
@@ -344,6 +589,7 @@ export interface SubmitExtendedPauseResult {
 export interface ReviewExtendedPauseResult {
 	decision: "approved" | "rejected";
 	reviewRequest: ExtendedPauseRequestView;
+	pauseRecord: SprintPauseRecordDto | null;
 	affectedDaysCount: number;
 	affectedDates: string[];
 	freshnessDecaySuspendedForApprovedDates: boolean;

@@ -1,0 +1,94 @@
+import {
+	type IdempotentJobResult,
+	type ScheduledJobDefinition,
+	startJobScheduler,
+	stopJobScheduler,
+} from "./job-runner.js";
+import {
+	pauseLifecycleJobDefinition,
+	runPauseLifecycleJob,
+} from "./pause-lifecycle.job.js";
+import {
+	pendingPaymentReconciliationJobDefinition,
+	runPendingPaymentReconciliationJob,
+} from "./pending-payment-reconciliation.job.js";
+import {
+	runSubscriptionExpiryJob,
+	subscriptionExpiryJobDefinition,
+} from "./subscription-expiry.job.js";
+import {
+	rolloverSingleEnrollmentForWeek,
+	runWeeklySprintRolloverJob,
+	weeklySprintRolloverJobDefinition,
+} from "./weekly-sprint-rollover.job.js";
+
+const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
+	subscriptionExpiryJobDefinition,
+	pauseLifecycleJobDefinition,
+	weeklySprintRolloverJobDefinition,
+	pendingPaymentReconciliationJobDefinition,
+];
+
+/**
+ * Starts the zero-dependency Asia/Dhaka background scheduler when
+ * `ENABLE_BACKGROUND_JOBS` is true (disabled automatically in `NODE_ENV=test`).
+ */
+export function startBackgroundJobs(): boolean {
+	return startJobScheduler(REGISTERED_JOBS, {
+		onStartupCatchup: async (asOfDate) => {
+			await runSubscriptionExpiryJob({ asOfDate });
+			await runPauseLifecycleJob({ asOfDate });
+			await runWeeklySprintRolloverJob({ asOfDate });
+			await runPendingPaymentReconciliationJob({ asOfDate });
+		},
+	});
+}
+
+export function stopBackgroundJobs(): void {
+	stopJobScheduler();
+}
+
+export async function triggerWeeklyRollover(options?: {
+	targetMondayDate?: string;
+	enrollmentId?: string;
+	asOfDate?: Date;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runWeeklySprintRolloverJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export async function triggerSubscriptionExpirySync(options?: {
+	asOfDate?: Date;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runSubscriptionExpiryJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export async function triggerPauseLifecycleSync(options?: {
+	asOfDate?: Date;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runPauseLifecycleJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export async function triggerPendingPaymentReconciliation(options?: {
+	asOfDate?: Date;
+	limit?: number;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runPendingPaymentReconciliationJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export { rolloverSingleEnrollmentForWeek };

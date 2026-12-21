@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import {
 	and,
+	asc,
 	count,
 	desc,
 	eq,
@@ -18,6 +19,7 @@ import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
 import { batches } from "../../db/schema/batch.js";
 import { careerTracks } from "../../db/schema/career-track.js";
+import { diagnosticReports } from "../../db/schema/diagnose.js";
 import { type Enrollment, enrollments } from "../../db/schema/enrollment.js";
 import { reviewRequests } from "../../db/schema/governance.js";
 import { mockInterviews } from "../../db/schema/interview.js";
@@ -28,11 +30,20 @@ import {
 	isPassExpired,
 } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
+import {
+	addCalendarMonthsInDhaka,
+	computeRemainingDaysInDhaka,
+	diffCalendarDaysInDhaka,
+} from "../../utils/dhaka-date.js";
 import type { UserRole } from "../../utils/jwt.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
 import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
 import { placeEnrollmentInOpenBatch } from "../batch/batch.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
+import {
+	DEFAULT_THREE_MONTH_PASS_BENEFITS,
+	subscriptionPlansPayloadSchema,
+} from "../configuration/configuration.validation.js";
 import { recalculateEnrollmentScoring } from "../scoring/scoring.service.js";
 import type {
 	CheckoutInitiationResult,
@@ -46,6 +57,7 @@ import type {
 	PaymentSettlementResult,
 	RefundEligibilityEvaluation,
 	RefundRequestMetadata,
+	ReviewRiskPaymentResult,
 	SanitizedPaymentRecord,
 	ThreeMonthPassPlanConfig,
 	VerifyGatewayPaymentResult,
@@ -58,9 +70,11 @@ import type {
 	ListMyPaymentsQuery,
 	ProcessRefundInput,
 	RequestRefundInput,
+	ReviewRiskPaymentInput,
 	VerifyPaymentInput,
 } from "./payment.validation.js";
 import {
+	extractSafePaymentMethodLabel,
 	getPaymentGatewayStatus,
 	resolvePaymentProvider,
 	SUPPORTED_PAYMENT_PROVIDERS,
@@ -122,18 +136,47 @@ function readPaymentMetadata(payment: Payment): PassPaymentMetadata {
 }
 
 function buildServiceConditions(plan: ThreeMonthPassPlanConfig): string[] {
+	if (plan.serviceConditions && plan.serviceConditions.length > 0) {
+		return [...plan.serviceConditions];
+	}
+	const months = plan.durationMonths ?? 3;
 	return [
-		`One-time payment of ${formatBdtFromPoisha(plan.pricePoisha)} ${plan.currency} for ${plan.durationDays} days of full Career Track preparation access.`,
+		`One-time payment of ${formatBdtFromPoisha(plan.pricePoisha)} ${plan.currency} valid for ${months} calendar months (Asia/Dhaka) with no automatic renewal.`,
 		"No automatic renewal or recurring monthly debit. A new pass is required to resume paid preparation after expiry.",
 		"Successful payment automatically places you into an eligible open Batch for your selected Career Track.",
 		`Includes up to ${plan.maxProInterviewsTotal} professional Mock Interviews (${plan.maxProInterviewsPerWeek} per eligible week, ${plan.interviewDurationMinutes} minutes each). Unused weeks do not carry forward.`,
 		"Purchasing a pass does not automatically unlock professional Mock Interviews; you must meet the Pre-Mentor Readiness Score and Chapter Checkpoint eligibility rules.",
-		"When a pass expires, your score history, achievements, valid Readiness Passports, and eligible Verified Jobs access remain preserved, and score freshness decay is suspended.",
+		"Preparation pauses protect Consistency and Freshness but do not extend pass expiry.",
+		"When a pass expires, your diagnostic results, score history, achievements, valid Readiness Passports, and eligible Verified Jobs access remain preserved, and score freshness decay is suspended.",
 	];
 }
 
 function buildRefundPolicyDisclosure(plan: ThreeMonthPassPlanConfig): string {
+	if (
+		plan.refundPolicyDisclosure &&
+		plan.refundPolicyDisclosure.trim().length > 0
+	) {
+		return plan.refundPolicyDisclosure;
+	}
 	return `Refund requests are eligible before completing ${plan.refundCutoffCompletedProInterviews} professional Mock Interviews under the active 3-Month Pass. Once ${plan.refundCutoffCompletedProInterviews} or more professional Mock Interviews are completed, standard refunds are unavailable except in verified Pathvani service-delivery failure cases (eligible for refund or subscription extension upon Platform Admin review).`;
+}
+
+function resolvePlanBenefits(plan: ThreeMonthPassPlanConfig) {
+	if (plan.benefits && plan.benefits.length > 0) {
+		return plan.benefits.map((b) => ({ id: b.id, label: b.label }));
+	}
+	return DEFAULT_THREE_MONTH_PASS_BENEFITS.map((b) => ({
+		id: b.id,
+		label: b.label,
+	}));
+}
+
+function resolveIsTestMode(): boolean {
+	const status = getPaymentGatewayStatus();
+	return (
+		status.activeDriverForOnlinePayments === "sandbox" ||
+		status.sslCommerzEnvironment === "sandbox"
+	);
 }
 
 function sanitizePayment(
@@ -144,6 +187,14 @@ function sanitizePayment(
 	},
 ): SanitizedPaymentRecord {
 	const metadata = readPaymentMetadata(payment);
+	const paymentMethod =
+		metadata.paymentMethod ??
+		metadata.gatewayProof?.paymentMethodLabel ??
+		extractSafePaymentMethodLabel(
+			metadata.gatewayProof?.cardIssuer,
+			metadata.gatewayProof?.cardType,
+			metadata.gatewayProof?.cardBrand,
+		);
 	const record: SanitizedPaymentRecord = {
 		id: payment.id,
 		userId: payment.userId,
@@ -151,17 +202,30 @@ function sanitizePayment(
 		recruiterCompanyId: payment.recruiterCompanyId,
 		paymentType: payment.paymentType,
 		provider: payment.provider,
+		paymentGateway: metadata.paymentGateway ?? "SSLCommerz",
+		paymentMethod,
 		providerRef: payment.providerRef,
 		amountPoisha: payment.amountPoisha,
 		amountBdt: formatBdtFromPoisha(payment.amountPoisha),
 		currency: payment.currency,
 		status: payment.status,
 		settledAt: payment.settledAt,
+		activatedAt:
+			metadata.activatedAt ??
+			(payment.status === "completed"
+				? (payment.settledAt?.toISOString() ?? null)
+				: null),
+		expiresAt: metadata.expiresAt ?? null,
+		cancelledByUser: metadata.cancelledByUser === true,
+		riskReviewRequired: metadata.riskReviewRequired === true,
+		riskTitle: metadata.riskTitle ?? metadata.gatewayProof?.riskTitle ?? null,
 		createdAt: payment.createdAt,
 		updatedAt: payment.updatedAt,
 		gatewayDriver: metadata.gatewayDriver ?? null,
 		gatewayUrl:
-			payment.status === "pending" ? (metadata.gatewayUrl ?? null) : null,
+			payment.status === "pending" && metadata.riskReviewRequired !== true
+				? (metadata.gatewayUrl ?? null)
+				: null,
 		planSnapshot: metadata.planSnapshot ?? null,
 		batchPlacement: metadata.batchPlacement ?? null,
 		refundRequest: metadata.refundRequest ?? null,
@@ -185,11 +249,12 @@ async function resolveSubscriptionPlan(careerTrackId?: string | null) {
 		"subscription_plans",
 		careerTrackId,
 	);
+	const parsed = subscriptionPlansPayloadSchema.parse(config.payload);
 	return {
 		configId: config.id,
 		configVersion: config.version,
 		careerTrackId: config.careerTrackId,
-		plan: config.payload.threeMonthPass,
+		plan: parsed.threeMonthPass,
 	};
 }
 
@@ -397,41 +462,58 @@ export async function getPassPlans(
 	query: GetPassPlansQuery,
 ): Promise<PassPlanDisclosure> {
 	const db = getDb();
-	if (query.careerTrackId) {
+	let resolvedTrackId: string | undefined = query.careerTrackId;
+	let resolvedTrackSlug: string | null = null;
+
+	if (query.careerTrackId || query.careerTrackSlug) {
 		const trackRows = await db
-			.select({ id: careerTracks.id })
+			.select({ id: careerTracks.id, slug: careerTracks.slug })
 			.from(careerTracks)
-			.where(eq(careerTracks.id, query.careerTrackId))
+			.where(
+				query.careerTrackId
+					? eq(careerTracks.id, query.careerTrackId)
+					: eq(careerTracks.slug, query.careerTrackSlug as string),
+			)
 			.limit(1);
 
-		if (!trackRows[0]) {
+		const track = trackRows[0];
+		if (!track) {
 			throw new AppError(
 				404,
 				"CAREER_TRACK_NOT_FOUND",
 				"Career Track not found.",
 			);
 		}
+		resolvedTrackId = track.id;
+		resolvedTrackSlug = track.slug;
 	}
 
 	const { configId, configVersion, careerTrackId, plan } =
-		await resolveSubscriptionPlan(query.careerTrackId);
+		await resolveSubscriptionPlan(resolvedTrackId);
+	const gateway = getPaymentGatewayStatus();
 
 	return {
 		configId,
 		configVersion,
 		careerTrackId,
-		planName: "3-Month Pass",
+		careerTrackSlug: resolvedTrackSlug,
+		planName: plan.planName,
+		durationMonths: plan.durationMonths,
 		durationDays: plan.durationDays,
 		pricePoisha: plan.pricePoisha,
 		priceBdt: formatBdtFromPoisha(plan.pricePoisha),
 		currency: plan.currency,
+		paymentGateway: "SSLCommerz",
 		autoRenewal: false,
+		isIllustrative: plan.isIllustrative,
+		isTestMode: resolveIsTestMode(),
 		maxProInterviewsTotal: plan.maxProInterviewsTotal,
 		maxProInterviewsPerWeek: plan.maxProInterviewsPerWeek,
 		interviewDurationMinutes: plan.interviewDurationMinutes,
 		refundCutoffCompletedProInterviews: plan.refundCutoffCompletedProInterviews,
+		benefits: resolvePlanBenefits(plan),
 		supportedProviders: SUPPORTED_PAYMENT_PROVIDERS,
-		gateway: getPaymentGatewayStatus(),
+		gateway,
 		serviceConditions: buildServiceConditions(plan),
 		refundPolicyDisclosure: buildRefundPolicyDisclosure(plan),
 	};
@@ -444,157 +526,377 @@ export async function initiatePassCheckout(
 	const db = getDb();
 	const now = new Date();
 
-	const [enrollmentRows, userRows] = await Promise.all([
-		db
-			.select()
-			.from(enrollments)
-			.where(eq(enrollments.id, input.enrollmentId))
-			.limit(1),
-		db
-			.select({
-				id: users.id,
-				fullName: users.fullName,
-				email: users.email,
-				phone: users.phone,
-			})
-			.from(users)
-			.where(eq(users.id, userId))
-			.limit(1),
-	]);
+	const learnerRows = await db
+		.select({
+			id: users.id,
+			fullName: users.fullName,
+			email: users.email,
+			phone: users.phone,
+		})
+		.from(users)
+		.where(eq(users.id, userId))
+		.limit(1);
 
-	const enrollment = enrollmentRows[0];
-	if (!enrollment) {
-		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
-	}
-
-	if (enrollment.userId !== userId) {
-		throw new AppError(
-			403,
-			"ENROLLMENT_ACCESS_DENIED",
-			"You do not have permission to purchase a pass for this enrollment.",
-		);
-	}
-
-	const learner = userRows[0];
+	const learner = learnerRows[0];
 	if (!learner) {
 		throw new AppError(404, "USER_NOT_FOUND", "Learner account not found.");
 	}
 
-	if (hasActivePaidPass(enrollment, now)) {
-		throw new AppError(
-			409,
-			"ACTIVE_PASS_ALREADY_EXISTS",
-			"This enrollment already has an active 3-Month Pass. Passes do not auto-renew; purchase a new pass after expiry.",
-		);
-	}
+	type PreflightResult =
+		| {
+				kind: "reused";
+				payment: Payment;
+				careerTrack: { id: string; name: string; slug: string };
+				planResolution: Awaited<ReturnType<typeof resolveSubscriptionPlan>>;
+		  }
+		| {
+				kind: "reconcile";
+				existingPending: Payment;
+				enrollment: Enrollment;
+				careerTrack: { id: string; name: string; slug: string };
+				planResolution: Awaited<ReturnType<typeof resolveSubscriptionPlan>>;
+		  }
+		| {
+				kind: "proceed";
+				enrollment: Enrollment;
+				careerTrack: { id: string; name: string; slug: string };
+				planResolution: Awaited<ReturnType<typeof resolveSubscriptionPlan>>;
+		  };
 
-	const trackRows = await db
-		.select({
-			id: careerTracks.id,
-			name: careerTracks.name,
-			slug: careerTracks.slug,
-			isActive: careerTracks.isActive,
-		})
-		.from(careerTracks)
-		.where(eq(careerTracks.id, enrollment.careerTrackId))
-		.limit(1);
+	const runPreflight = async (): Promise<PreflightResult> => {
+		return db.transaction(async (tx) => {
+			const enrollmentRows = await tx
+				.select()
+				.from(enrollments)
+				.where(eq(enrollments.id, input.enrollmentId))
+				.for("update")
+				.limit(1);
 
-	const careerTrack = trackRows[0];
-	if (!careerTrack) {
-		throw new AppError(
-			404,
-			"CAREER_TRACK_NOT_FOUND",
-			"Career Track not found.",
-		);
-	}
-	if (!careerTrack.isActive) {
-		throw new AppError(
-			409,
-			"CAREER_TRACK_INACTIVE",
-			"Cannot purchase a 3-Month Pass for an inactive Career Track.",
-		);
-	}
+			const enrollment = enrollmentRows[0];
+			if (!enrollment) {
+				throw new AppError(
+					404,
+					"ENROLLMENT_NOT_FOUND",
+					"Enrollment not found.",
+				);
+			}
 
-	const { configId, configVersion, plan } = await resolveSubscriptionPlan(
-		enrollment.careerTrackId,
-	);
+			if (enrollment.userId !== userId) {
+				throw new AppError(
+					403,
+					"ENROLLMENT_ACCESS_DENIED",
+					"You do not have permission to purchase a pass for this enrollment.",
+				);
+			}
 
-	// Idempotent checkout reuse when client provides the same idempotencyKey within the reuse window
-	if (input.idempotencyKey) {
-		const pendingRows = await db
-			.select()
-			.from(payments)
-			.where(
-				and(
-					eq(payments.userId, userId),
-					eq(payments.enrollmentId, enrollment.id),
-					eq(payments.paymentType, "pass_purchase"),
-					eq(payments.status, "pending"),
-				),
-			)
-			.orderBy(desc(payments.createdAt))
-			.limit(10);
+			if (hasActivePaidPass(enrollment, now)) {
+				throw new AppError(
+					409,
+					"ACTIVE_PASS_ALREADY_EXISTS",
+					"This enrollment already has an active 3-Month Pass. Passes do not auto-renew; purchase a new pass after expiry.",
+				);
+			}
 
-		const existingPending = pendingRows.find((row) => {
-			const meta = readPaymentMetadata(row);
-			return (
-				meta.idempotencyKey === input.idempotencyKey &&
-				row.provider === input.provider &&
-				typeof meta.gatewayUrl === "string" &&
-				now.getTime() - row.createdAt.getTime() <= IDEMPOTENCY_REUSE_WINDOW_MS
+			const trackRows = await tx
+				.select({
+					id: careerTracks.id,
+					name: careerTracks.name,
+					slug: careerTracks.slug,
+					isActive: careerTracks.isActive,
+				})
+				.from(careerTracks)
+				.where(eq(careerTracks.id, enrollment.careerTrackId))
+				.limit(1);
+
+			const careerTrack = trackRows[0];
+			if (!careerTrack) {
+				throw new AppError(
+					404,
+					"CAREER_TRACK_NOT_FOUND",
+					"Career Track not found.",
+				);
+			}
+			if (!careerTrack.isActive) {
+				throw new AppError(
+					409,
+					"CAREER_TRACK_INACTIVE",
+					"Cannot purchase a 3-Month Pass for an inactive Career Track.",
+				);
+			}
+
+			const planResolution = await resolveSubscriptionPlan(
+				enrollment.careerTrackId,
 			);
-		});
 
-		if (existingPending) {
-			const meta = readPaymentMetadata(existingPending);
-			const reusedDriver: PaymentGatewayDriver =
-				meta.gatewayDriver ??
-				(existingPending.provider === "manual_sandbox"
-					? "sandbox"
-					: "sslcommerz");
-			const reusedSnapshot = meta.planSnapshot;
-			return {
-				payment: sanitizePayment(existingPending, {
+			const pendingRows = await tx
+				.select()
+				.from(payments)
+				.where(
+					and(
+						eq(payments.userId, userId),
+						eq(payments.enrollmentId, enrollment.id),
+						eq(payments.paymentType, "pass_purchase"),
+						eq(payments.status, "pending"),
+					),
+				)
+				.orderBy(desc(payments.createdAt))
+				.for("update");
+
+			const riskHeld = pendingRows.find(
+				(row) => readPaymentMetadata(row).riskReviewRequired === true,
+			);
+			if (riskHeld) {
+				throw new AppError(
+					409,
+					"PAYMENT_UNDER_RISK_REVIEW",
+					"A payment for this enrollment is currently under manual risk review.",
+					[
+						{ path: "paymentId", message: riskHeld.id },
+						{ path: "providerRef", message: riskHeld.providerRef },
+					],
+				);
+			}
+
+			const staleIds: Payment[] = [];
+			const freshPending: Payment[] = [];
+			for (const row of pendingRows) {
+				if (
+					now.getTime() - row.createdAt.getTime() >
+					IDEMPOTENCY_REUSE_WINDOW_MS
+				) {
+					staleIds.push(row);
+				} else {
+					freshPending.push(row);
+				}
+			}
+
+			for (const stale of staleIds) {
+				const staleMeta = readPaymentMetadata(stale);
+				await tx
+					.update(payments)
+					.set({
+						status: "failed",
+						metadata: {
+							...staleMeta,
+							failureReason: "abandoned_superseded",
+						},
+					})
+					.where(eq(payments.id, stale.id));
+			}
+
+			if (input.idempotencyKey) {
+				const matchingPending = freshPending.find((row) => {
+					const meta = readPaymentMetadata(row);
+					return (
+						meta.idempotencyKey === input.idempotencyKey &&
+						typeof meta.gatewayUrl === "string" &&
+						meta.gatewayUrl.length > 0
+					);
+				});
+
+				if (matchingPending) {
+					return {
+						kind: "reused",
+						payment: matchingPending,
+						careerTrack: {
+							id: careerTrack.id,
+							name: careerTrack.name,
+							slug: careerTrack.slug,
+						},
+						planResolution,
+					};
+				}
+			}
+
+			const existingFreshPending = freshPending[0];
+			if (existingFreshPending) {
+				return {
+					kind: "reconcile",
+					existingPending: existingFreshPending,
+					enrollment,
 					careerTrack: {
 						id: careerTrack.id,
 						name: careerTrack.name,
 						slug: careerTrack.slug,
 					},
-				}),
-				checkout: {
-					gatewayDriver: reusedDriver,
-					environment:
-						reusedDriver === "sslcommerz" && getEnvConfig().SSL_COMMERZ_IS_LIVE
-							? "live"
-							: "sandbox",
-					gatewayUrl: meta.gatewayUrl ?? "",
-					providerRef: existingPending.providerRef,
-					amountPoisha: existingPending.amountPoisha,
-					amountBdt: formatBdtFromPoisha(existingPending.amountPoisha),
-					currency: "BDT",
-					reusedExistingPending: true,
+					planResolution,
+				};
+			}
+
+			return {
+				kind: "proceed",
+				enrollment,
+				careerTrack: {
+					id: careerTrack.id,
+					name: careerTrack.name,
+					slug: careerTrack.slug,
 				},
-				planTerms: {
-					configId: reusedSnapshot?.configId ?? configId,
-					configVersion: reusedSnapshot?.configVersion ?? configVersion,
-					durationDays: reusedSnapshot?.durationDays ?? plan.durationDays,
-					autoRenewal: false,
-					refundCutoffCompletedProInterviews:
-						reusedSnapshot?.refundCutoffCompletedProInterviews ??
-						plan.refundCutoffCompletedProInterviews,
-					refundPolicyDisclosure: buildRefundPolicyDisclosure(plan),
-				},
+				planResolution,
 			};
+		});
+	};
+
+	const preflight = await runPreflight();
+
+	if (preflight.kind === "reused") {
+		const existingPending = preflight.payment;
+		const { configId, configVersion, plan } = preflight.planResolution;
+		const meta = readPaymentMetadata(existingPending);
+		const reusedDriver: PaymentGatewayDriver =
+			meta.gatewayDriver ??
+			(existingPending.provider === "manual_sandbox"
+				? "sandbox"
+				: "sslcommerz");
+		const reusedSnapshot = meta.planSnapshot;
+		return {
+			payment: sanitizePayment(existingPending, {
+				careerTrack: preflight.careerTrack,
+			}),
+			checkout: {
+				gatewayDriver: reusedDriver,
+				paymentGateway: "SSLCommerz",
+				environment:
+					reusedDriver === "sslcommerz" && getEnvConfig().SSL_COMMERZ_IS_LIVE
+						? "live"
+						: "sandbox",
+				gatewaySessionKey: meta.gatewaySessionKey ?? null,
+				gatewayUrl: meta.gatewayUrl ?? "",
+				providerRef: existingPending.providerRef,
+				amountPoisha: existingPending.amountPoisha,
+				amountBdt: formatBdtFromPoisha(existingPending.amountPoisha),
+				currency: "BDT",
+				reusedExistingPending: true,
+			},
+			planTerms: {
+				configId: reusedSnapshot?.configId ?? configId,
+				configVersion: reusedSnapshot?.configVersion ?? configVersion,
+				durationMonths: reusedSnapshot?.durationMonths ?? plan.durationMonths,
+				durationDays: reusedSnapshot?.durationDays ?? plan.durationDays,
+				autoRenewal: false,
+				isIllustrative: reusedSnapshot?.isIllustrative ?? plan.isIllustrative,
+				refundCutoffCompletedProInterviews:
+					reusedSnapshot?.refundCutoffCompletedProInterviews ??
+					plan.refundCutoffCompletedProInterviews,
+				refundPolicyDisclosure: buildRefundPolicyDisclosure(plan),
+			},
+		};
+	}
+
+	if (preflight.kind === "reconcile") {
+		const existingPending = preflight.existingPending;
+		const existingMeta = readPaymentMetadata(existingPending);
+		const existingDriver: PaymentGatewayDriver =
+			existingMeta.gatewayDriver ??
+			(existingPending.provider === "manual_sandbox"
+				? "sandbox"
+				: "sslcommerz");
+
+		if (existingDriver === "sslcommerz") {
+			let reconciledTerminalFailure = false;
+			try {
+				const existingAdapter = resolvePaymentProvider(
+					existingPending.provider,
+					{ forceGatewayDriver: "sslcommerz" },
+				);
+				const verification = await existingAdapter.verifyPayment({
+					paymentId: existingPending.id,
+					provider: existingPending.provider,
+					providerRef: existingPending.providerRef,
+					expectedAmountPoisha: existingPending.amountPoisha,
+					expectedCurrency: "BDT",
+					source: "manual_verify",
+				});
+
+				if (verification.outcome === "completed") {
+					await settlePassPurchaseAtomically({
+						paymentId: existingPending.id,
+						verification,
+						actorUserId: userId,
+					});
+					throw new AppError(
+						409,
+						"ACTIVE_PASS_ALREADY_EXISTS",
+						"Your previous payment was already confirmed and your 3-Month Pass is now active.",
+					);
+				}
+
+				if (verification.outcome === "risk_hold") {
+					await settlePassPurchaseAtomically({
+						paymentId: existingPending.id,
+						verification,
+						actorUserId: userId,
+					});
+					throw new AppError(
+						409,
+						"PAYMENT_UNDER_RISK_REVIEW",
+						"Your previous payment is under manual risk review by Pathvani.",
+						[
+							{ path: "paymentId", message: existingPending.id },
+							{ path: "providerRef", message: existingPending.providerRef },
+						],
+					);
+				}
+
+				if (
+					verification.outcome === "failed" ||
+					verification.outcome === "cancelled"
+				) {
+					await settlePassPurchaseAtomically({
+						paymentId: existingPending.id,
+						verification,
+						actorUserId: userId,
+					});
+					reconciledTerminalFailure = true;
+				}
+			} catch (err) {
+				if (err instanceof AppError && err.statusCode === 409) {
+					throw err;
+				}
+			}
+
+			if (!reconciledTerminalFailure) {
+				throw new AppError(
+					409,
+					"PENDING_PAYMENT_EXISTS",
+					"A pending 3-Month Pass payment already exists for this enrollment. Verify or complete it before starting a new checkout.",
+					[
+						{ path: "paymentId", message: existingPending.id },
+						{ path: "providerRef", message: existingPending.providerRef },
+						...(existingMeta.gatewayUrl
+							? [{ path: "gatewayUrl", message: existingMeta.gatewayUrl }]
+							: []),
+					],
+				);
+			}
+		} else {
+			throw new AppError(
+				409,
+				"PENDING_PAYMENT_EXISTS",
+				"A pending 3-Month Pass payment already exists for this enrollment. Verify or complete it before starting a new checkout.",
+				[
+					{ path: "paymentId", message: existingPending.id },
+					{ path: "providerRef", message: existingPending.providerRef },
+					...(existingMeta.gatewayUrl
+						? [{ path: "gatewayUrl", message: existingMeta.gatewayUrl }]
+						: []),
+				],
+			);
 		}
 	}
+
+	const { enrollment, careerTrack, planResolution } = preflight;
+	const { configId, configVersion, plan } = planResolution;
 
 	const adapter = resolvePaymentProvider(input.provider);
 	const planSnapshot: PassPlanSnapshot = {
 		configId,
 		configVersion,
+		planName: plan.planName,
+		durationMonths: plan.durationMonths,
 		durationDays: plan.durationDays,
 		pricePoisha: plan.pricePoisha,
 		currency: plan.currency,
+		isIllustrative: plan.isIllustrative,
 		maxProInterviewsTotal: plan.maxProInterviewsTotal,
 		maxProInterviewsPerWeek: plan.maxProInterviewsPerWeek,
 		interviewDurationMinutes: plan.interviewDurationMinutes,
@@ -605,6 +907,7 @@ export async function initiatePassCheckout(
 	const providerRef = generateProviderRef("PVN");
 	const initialMetadata: PassPaymentMetadata = {
 		gatewayDriver: adapter.gatewayDriver,
+		paymentGateway: "SSLCommerz",
 		requestedProvider: input.provider,
 		planSnapshot,
 		acknowledgedTermsAt: now.toISOString(),
@@ -709,15 +1012,13 @@ export async function initiatePassCheckout(
 
 		return {
 			payment: sanitizePayment(finalPayment, {
-				careerTrack: {
-					id: careerTrack.id,
-					name: careerTrack.name,
-					slug: careerTrack.slug,
-				},
+				careerTrack,
 			}),
 			checkout: {
 				gatewayDriver: gatewayResult.gatewayDriver,
+				paymentGateway: "SSLCommerz",
 				environment: gatewayResult.environment,
+				gatewaySessionKey: gatewayResult.sessionKey ?? null,
 				gatewayUrl: gatewayResult.gatewayUrl,
 				providerRef: finalPayment.providerRef,
 				amountPoisha: finalPayment.amountPoisha,
@@ -731,8 +1032,10 @@ export async function initiatePassCheckout(
 			planTerms: {
 				configId,
 				configVersion,
+				durationMonths: plan.durationMonths,
 				durationDays: plan.durationDays,
 				autoRenewal: false,
+				isIllustrative: plan.isIllustrative,
 				refundCutoffCompletedProInterviews:
 					plan.refundCutoffCompletedProInterviews,
 				refundPolicyDisclosure: buildRefundPolicyDisclosure(plan),
@@ -835,6 +1138,304 @@ async function buildAlreadySettledResponse(
 	};
 }
 
+async function holdPaymentForRiskReviewInTx(params: {
+	tx: DbOrTx;
+	payment: Payment;
+	verification: VerifyGatewayPaymentResult;
+	actorUserId?: string | null;
+	ipnSignatureVerified?: boolean | null;
+	now: Date;
+}): Promise<PaymentSettlementResult> {
+	const { tx, payment, verification, actorUserId, ipnSignatureVerified, now } =
+		params;
+	const existingMeta = readPaymentMetadata(payment);
+	const riskLevel = verification.riskLevel ?? 1;
+	const riskTitle =
+		verification.riskTitle ??
+		verification.proof?.riskTitle ??
+		"Flagged for risk review by SSLCommerz";
+
+	let reviewRequestId = existingMeta.riskReviewRequestId;
+	if (!reviewRequestId) {
+		const existingTicketRows = await tx
+			.select({ id: reviewRequests.id })
+			.from(reviewRequests)
+			.where(
+				and(
+					eq(reviewRequests.requestType, "payment_risk_review"),
+					eq(reviewRequests.targetType, "payment"),
+					eq(reviewRequests.targetId, payment.id),
+				),
+			)
+			.limit(1);
+
+		if (existingTicketRows[0]) {
+			reviewRequestId = existingTicketRows[0].id;
+		} else {
+			const insertedTickets = await tx
+				.insert(reviewRequests)
+				.values({
+					requestType: "payment_risk_review",
+					targetType: "payment",
+					targetId: payment.id,
+					submittedByUserId: payment.userId,
+					status: "open",
+					reason: `SSLCommerz flagged transaction ${payment.providerRef} with risk_level=${riskLevel} (${riskTitle}).`,
+					payload: {
+						paymentId: payment.id,
+						enrollmentId: payment.enrollmentId,
+						providerRef: payment.providerRef,
+						amountPoisha: payment.amountPoisha,
+						currency: payment.currency,
+						riskLevel,
+						riskTitle,
+						valId: verification.proof?.valId ?? null,
+						bankTranId: verification.proof?.bankTranId ?? null,
+					},
+				})
+				.returning({ id: reviewRequests.id });
+			reviewRequestId = insertedTickets[0]?.id;
+		}
+	}
+
+	const proofMetadata = {
+		...(existingMeta.gatewayProof ?? {}),
+		...(verification.proof ?? {}),
+		...(ipnSignatureVerified !== undefined ? { ipnSignatureVerified } : {}),
+	};
+
+	const heldMetadata: PassPaymentMetadata = {
+		...existingMeta,
+		paymentGateway: "SSLCommerz",
+		paymentMethod:
+			verification.paymentMethodLabel ??
+			existingMeta.paymentMethod ??
+			verification.proof?.paymentMethodLabel ??
+			null,
+		gatewayProof: proofMetadata,
+		riskReviewRequired: true,
+		riskLevel,
+		riskTitle,
+		riskReviewRequestId: reviewRequestId,
+		reconciledAt: now.toISOString(),
+		failureReason:
+			verification.failureReason ??
+			`Payment held for manual risk review (risk_level=${riskLevel}).`,
+	};
+
+	const heldRows = await tx
+		.update(payments)
+		.set({
+			status: "pending",
+			metadata: heldMetadata,
+		})
+		.where(eq(payments.id, payment.id))
+		.returning();
+
+	const heldPayment = heldRows[0] ?? payment;
+
+	await recordAuditLog(
+		{
+			category: "security",
+			actorUserId: actorUserId ?? payment.userId,
+			targetType: "payment",
+			targetId: payment.id,
+			action: "payment.risk_hold",
+			metadata: {
+				enrollmentId: payment.enrollmentId,
+				providerRef: payment.providerRef,
+				amountPoisha: payment.amountPoisha,
+				riskLevel,
+				riskTitle,
+				reviewRequestId: reviewRequestId ?? null,
+			},
+		},
+		tx,
+	);
+
+	return {
+		payment: sanitizePayment(heldPayment),
+		alreadySettled: false,
+		outcome: "under_review",
+		passActivated: false,
+		riskReviewRequestId: reviewRequestId ?? null,
+		enrollment: null,
+		batchPlacement: null,
+	};
+}
+
+async function activateVerifiedPassInTx(params: {
+	tx: DbOrTx;
+	payment: Payment;
+	enrollment: Enrollment;
+	finalProvider: Payment["provider"];
+	proofMetadata: PassPaymentMetadata["gatewayProof"];
+	paymentMethodLabel?: string | null;
+	actorUserId?: string | null;
+	settledVia: string;
+	extraMetadata?: Partial<PassPaymentMetadata>;
+	now: Date;
+}): Promise<PaymentSettlementResult> {
+	const {
+		tx,
+		payment,
+		enrollment,
+		finalProvider,
+		proofMetadata,
+		paymentMethodLabel,
+		actorUserId,
+		settledVia,
+		extraMetadata,
+		now,
+	} = params;
+	const existingMeta = readPaymentMetadata(payment);
+
+	const resolvedPlan =
+		existingMeta.planSnapshot?.durationMonths !== undefined
+			? null
+			: (await resolveSubscriptionPlan(enrollment.careerTrackId)).plan;
+	const durationMonths =
+		existingMeta.planSnapshot?.durationMonths ??
+		resolvedPlan?.durationMonths ??
+		3;
+	const durationDays =
+		existingMeta.planSnapshot?.durationDays ?? resolvedPlan?.durationDays ?? 90;
+
+	const passStartedAt = now;
+	const passExpiresAt = addCalendarMonthsInDhaka(passStartedAt, durationMonths);
+
+	await tx
+		.update(enrollments)
+		.set({
+			accessTier: "paid_pass",
+			status: "active",
+			passStartedAt,
+			passExpiresAt,
+		})
+		.where(eq(enrollments.id, enrollment.id));
+
+	// Feature 1 completion: automatic open Batch placement (with auto-Batch creation fallback)
+	const placementResult = await placeEnrollmentInOpenBatch(
+		{
+			enrollmentId: enrollment.id,
+			careerTrackId: enrollment.careerTrackId,
+			actorUserId: actorUserId ?? payment.userId,
+		},
+		tx,
+	);
+
+	const resolvedPaymentMethod =
+		paymentMethodLabel ??
+		existingMeta.paymentMethod ??
+		proofMetadata?.paymentMethodLabel ??
+		extractSafePaymentMethodLabel(
+			proofMetadata?.cardIssuer,
+			proofMetadata?.cardType,
+			proofMetadata?.cardBrand,
+		);
+
+	const updatedPaymentMetadata: PassPaymentMetadata = {
+		...existingMeta,
+		...extraMetadata,
+		paymentGateway: "SSLCommerz",
+		paymentMethod: resolvedPaymentMethod,
+		activatedAt: passStartedAt.toISOString(),
+		expiresAt: passExpiresAt.toISOString(),
+		gatewayProof: proofMetadata,
+		failureReason: undefined,
+		cancelledByUser: false,
+		riskReviewRequired: false,
+		reconciledAt: now.toISOString(),
+		batchPlacement: {
+			batchId: placementResult.batch.id,
+			batchCode: placementResult.batch.code,
+			batchName: placementResult.batch.name,
+			autoCreatedBatch: placementResult.autoCreatedBatch,
+			alreadyPlaced: placementResult.alreadyPlaced,
+		},
+	};
+
+	const settledPaymentRows = await tx
+		.update(payments)
+		.set({
+			status: "completed",
+			provider: finalProvider,
+			settledAt: now,
+			metadata: updatedPaymentMetadata,
+		})
+		.where(eq(payments.id, payment.id))
+		.returning();
+
+	const settledPayment = settledPaymentRows[0] ?? payment;
+
+	// Re-evaluate Readiness Score & Eligibility Gates immediately now that paid_pass is active
+	const recalcResult = await recalculateEnrollmentScoring(enrollment.id, {
+		asOfDate: now,
+		dbOrTx: tx,
+	});
+
+	await recordAuditLog(
+		{
+			category: "admin_action",
+			actorUserId: actorUserId ?? payment.userId,
+			targetType: "enrollment",
+			targetId: enrollment.id,
+			action: "payment.pass_activated",
+			metadata: {
+				paymentId: settledPayment.id,
+				provider: settledPayment.provider,
+				paymentMethod: resolvedPaymentMethod,
+				gatewayDriver: existingMeta.gatewayDriver ?? null,
+				providerRef: settledPayment.providerRef,
+				amountPoisha: settledPayment.amountPoisha,
+				currency: settledPayment.currency,
+				durationMonths,
+				durationDays,
+				passStartedAt: passStartedAt.toISOString(),
+				passExpiresAt: passExpiresAt.toISOString(),
+				batchId: placementResult.batch.id,
+				batchCode: placementResult.batch.code,
+				autoCreatedBatch: placementResult.autoCreatedBatch,
+				alreadyPlaced: placementResult.alreadyPlaced,
+				configVersion: existingMeta.planSnapshot?.configVersion ?? null,
+				settledVia,
+			},
+		},
+		tx,
+	);
+
+	const batchSummary: EnrollmentBatchSummary = {
+		id: placementResult.batch.id,
+		name: placementResult.batch.name,
+		code: placementResult.batch.code,
+		status: placementResult.batch.status,
+		startDate: placementResult.batch.startDate,
+		endDate: placementResult.batch.endDate,
+	};
+
+	return {
+		payment: sanitizePayment(settledPayment),
+		alreadySettled: false,
+		outcome: "completed",
+		passActivated: true,
+		enrollment: {
+			id: placementResult.enrollment.id,
+			accessTier: placementResult.enrollment.accessTier,
+			status: placementResult.enrollment.status,
+			passStartedAt: placementResult.enrollment.passStartedAt,
+			passExpiresAt: placementResult.enrollment.passExpiresAt,
+			batchId: placementResult.enrollment.batchId,
+			mockInterviewUnlocked: recalcResult.snapshot.gates.mockInterviewUnlocked,
+			verifiedJobsUnlocked: recalcResult.snapshot.gates.verifiedJobsUnlocked,
+		},
+		batchPlacement: {
+			batch: batchSummary,
+			autoCreatedBatch: placementResult.autoCreatedBatch,
+			alreadyPlaced: placementResult.alreadyPlaced,
+		},
+	};
+}
+
 async function settlePassPurchaseAtomically(params: {
 	paymentId: string;
 	verification: VerifyGatewayPaymentResult;
@@ -891,12 +1492,32 @@ async function settlePassPurchaseAtomically(params: {
 			};
 		}
 
+		if (params.verification.outcome === "risk_hold") {
+			return holdPaymentForRiskReviewInTx({
+				tx,
+				payment,
+				verification: params.verification,
+				actorUserId: params.actorUserId,
+				ipnSignatureVerified: params.ipnSignatureVerified,
+				now,
+			});
+		}
+
 		if (!params.verification.verified) {
+			const failureReason =
+				params.verification.failureReason ?? "Payment verification failed.";
+			const isSecurityMismatch =
+				failureReason.startsWith("AMOUNT_OR_CURRENCY_MISMATCH") ||
+				failureReason.startsWith("REFERENCE_MISMATCH");
+
 			const updatedMeta: PassPaymentMetadata = {
 				...existingMeta,
-				failureReason:
-					params.verification.failureReason ?? "Payment verification failed.",
-				cancelledByUser: params.verification.outcome === "cancelled",
+				paymentGateway: "SSLCommerz",
+				failureReason,
+				cancelledByUser:
+					params.verification.cancelledByUser === true ||
+					params.verification.outcome === "cancelled",
+				reconciledAt: now.toISOString(),
 				...(params.ipnSignatureVerified !== undefined
 					? {
 							gatewayProof: {
@@ -920,12 +1541,13 @@ async function settlePassPurchaseAtomically(params: {
 
 			await recordAuditLog(
 				{
-					category: "admin_action",
+					category: isSecurityMismatch ? "security" : "admin_action",
 					actorUserId: params.actorUserId ?? payment.userId,
 					targetType: "payment",
 					targetId: payment.id,
-					action:
-						params.verification.outcome === "cancelled"
+					action: isSecurityMismatch
+						? "payment.validation_mismatch"
+						: params.verification.outcome === "cancelled"
 							? "payment.checkout_cancelled"
 							: "payment.verification_failed",
 					metadata: {
@@ -933,7 +1555,7 @@ async function settlePassPurchaseAtomically(params: {
 						provider: payment.provider,
 						providerRef: payment.providerRef,
 						outcome: params.verification.outcome,
-						failureReason: updatedMeta.failureReason,
+						failureReason,
 					},
 				},
 				tx,
@@ -1012,6 +1634,11 @@ async function settlePassPurchaseAtomically(params: {
 					settledAt: now,
 					metadata: {
 						...existingMeta,
+						paymentGateway: "SSLCommerz",
+						paymentMethod:
+							params.verification.paymentMethodLabel ??
+							existingMeta.paymentMethod ??
+							null,
 						gatewayProof: proofMetadata,
 						duplicateActivePassDetected: true,
 						needsManualRefundReview: true,
@@ -1058,124 +1685,202 @@ async function settlePassPurchaseAtomically(params: {
 			};
 		}
 
-		const durationDays =
-			existingMeta.planSnapshot?.durationDays ??
-			(await resolveSubscriptionPlan(enrollment.careerTrackId)).plan
-				.durationDays;
-
-		const passStartedAt = now;
-		const passExpiresAt = new Date(now.getTime() + durationDays * DAY_MS);
-
-		await tx
-			.update(enrollments)
-			.set({
-				accessTier: "paid_pass",
-				status: "active",
-				passStartedAt,
-				passExpiresAt,
-			})
-			.where(eq(enrollments.id, enrollment.id));
-
-		// Feature 1 completion: automatic open Batch placement (with auto-Batch creation fallback)
-		const placementResult = await placeEnrollmentInOpenBatch(
-			{
-				enrollmentId: enrollment.id,
-				careerTrackId: enrollment.careerTrackId,
-				actorUserId: params.actorUserId ?? payment.userId,
-			},
+		return activateVerifiedPassInTx({
 			tx,
-		);
+			payment,
+			enrollment,
+			finalProvider,
+			proofMetadata,
+			paymentMethodLabel: params.verification.paymentMethodLabel,
+			actorUserId: params.actorUserId,
+			settledVia,
+			now,
+		});
+	});
+}
 
-		const updatedPaymentMetadata: PassPaymentMetadata = {
-			...existingMeta,
-			gatewayProof: proofMetadata,
-			failureReason: undefined,
-			cancelledByUser: false,
-			batchPlacement: {
-				batchId: placementResult.batch.id,
-				batchCode: placementResult.batch.code,
-				autoCreatedBatch: placementResult.autoCreatedBatch,
-				alreadyPlaced: placementResult.alreadyPlaced,
+export async function reviewRiskHeldPayment(
+	paymentId: string,
+	adminUserId: string,
+	input: ReviewRiskPaymentInput,
+): Promise<ReviewRiskPaymentResult> {
+	const db = getDb();
+	const now = new Date();
+
+	return db.transaction(async (tx) => {
+		const paymentRows = await tx
+			.select()
+			.from(payments)
+			.where(eq(payments.id, paymentId))
+			.for("update")
+			.limit(1);
+
+		const payment = paymentRows[0];
+		if (!payment) {
+			throw new AppError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
+		}
+
+		const meta = readPaymentMetadata(payment);
+		if (payment.status !== "pending" || meta.riskReviewRequired !== true) {
+			throw new AppError(
+				409,
+				"PAYMENT_NOT_RISK_HELD",
+				"This payment is not currently held for manual risk review.",
+			);
+		}
+
+		let reviewRequestId: string | null = meta.riskReviewRequestId ?? null;
+		if (reviewRequestId) {
+			const ticketRows = await tx
+				.select()
+				.from(reviewRequests)
+				.where(eq(reviewRequests.id, reviewRequestId))
+				.for("update")
+				.limit(1);
+			if (!ticketRows[0]) {
+				reviewRequestId = null;
+			}
+		}
+
+		if (input.decision === "reject") {
+			if (reviewRequestId) {
+				await tx
+					.update(reviewRequests)
+					.set({
+						status: "rejected",
+						assignedAdminId: adminUserId,
+						resolutionNote: input.resolutionNote,
+						resolvedAt: now,
+					})
+					.where(eq(reviewRequests.id, reviewRequestId));
+			}
+
+			const rejectedRows = await tx
+				.update(payments)
+				.set({
+					status: "failed",
+					metadata: {
+						...meta,
+						riskReviewRequired: false,
+						riskClearedByAdminId: adminUserId,
+						riskClearedAt: now.toISOString(),
+						resolutionNote: input.resolutionNote,
+						failureReason: `Rejected during manual risk review: ${input.resolutionNote}`,
+					},
+				})
+				.where(eq(payments.id, payment.id))
+				.returning();
+
+			const rejectedPayment = rejectedRows[0] ?? payment;
+
+			await recordAuditLog(
+				{
+					category: "security",
+					actorUserId: adminUserId,
+					targetType: "payment",
+					targetId: payment.id,
+					action: "payment.risk_review_rejected",
+					metadata: {
+						enrollmentId: payment.enrollmentId,
+						providerRef: payment.providerRef,
+						reviewRequestId,
+						resolutionNote: input.resolutionNote,
+					},
+				},
+				tx,
+			);
+
+			return {
+				decision: "rejected",
+				payment: sanitizePayment(rejectedPayment),
+				reviewRequestId,
+				passActivated: false,
+				enrollment: null,
+				batchPlacement: null,
+			};
+		}
+
+		if (!payment.enrollmentId) {
+			throw new AppError(
+				409,
+				"ENROLLMENT_NOT_LINKED",
+				"Risk-held payment is not linked to an enrollment.",
+			);
+		}
+
+		const enrollmentRows = await tx
+			.select()
+			.from(enrollments)
+			.where(eq(enrollments.id, payment.enrollmentId))
+			.for("update")
+			.limit(1);
+
+		const enrollment = enrollmentRows[0];
+		if (!enrollment) {
+			throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+		}
+
+		if (hasActivePaidPass(enrollment, now)) {
+			throw new AppError(
+				409,
+				"ACTIVE_PASS_ALREADY_EXISTS",
+				"This enrollment already has an active 3-Month Pass.",
+			);
+		}
+
+		if (reviewRequestId) {
+			await tx
+				.update(reviewRequests)
+				.set({
+					status: "approved",
+					assignedAdminId: adminUserId,
+					resolutionNote: input.resolutionNote,
+					resolvedAt: now,
+				})
+				.where(eq(reviewRequests.id, reviewRequestId));
+		}
+
+		const activated = await activateVerifiedPassInTx({
+			tx,
+			payment,
+			enrollment,
+			finalProvider: payment.provider,
+			proofMetadata: meta.gatewayProof,
+			paymentMethodLabel: meta.paymentMethod,
+			actorUserId: adminUserId,
+			settledVia: "admin_risk_review",
+			extraMetadata: {
+				riskClearedByAdminId: adminUserId,
+				riskClearedAt: now.toISOString(),
+				resolutionNote: input.resolutionNote,
 			},
-		};
-
-		const settledPaymentRows = await tx
-			.update(payments)
-			.set({
-				status: "completed",
-				provider: finalProvider,
-				settledAt: now,
-				metadata: updatedPaymentMetadata,
-			})
-			.where(eq(payments.id, payment.id))
-			.returning();
-
-		const settledPayment = settledPaymentRows[0] ?? payment;
-
-		// Re-evaluate Readiness Score & Eligibility Gates immediately now that paid_pass is active
-		const recalcResult = await recalculateEnrollmentScoring(enrollment.id, {
-			asOfDate: now,
-			dbOrTx: tx,
+			now,
 		});
 
 		await recordAuditLog(
 			{
-				category: "admin_action",
-				actorUserId: params.actorUserId ?? payment.userId,
-				targetType: "enrollment",
-				targetId: enrollment.id,
-				action: "payment.pass_activated",
+				category: "security",
+				actorUserId: adminUserId,
+				targetType: "payment",
+				targetId: payment.id,
+				action: "payment.risk_review_approved",
 				metadata: {
-					paymentId: settledPayment.id,
-					provider: settledPayment.provider,
-					gatewayDriver: existingMeta.gatewayDriver ?? null,
-					providerRef: settledPayment.providerRef,
-					amountPoisha: settledPayment.amountPoisha,
-					currency: settledPayment.currency,
-					durationDays,
-					passStartedAt: passStartedAt.toISOString(),
-					passExpiresAt: passExpiresAt.toISOString(),
-					batchId: placementResult.batch.id,
-					batchCode: placementResult.batch.code,
-					autoCreatedBatch: placementResult.autoCreatedBatch,
-					alreadyPlaced: placementResult.alreadyPlaced,
-					configVersion: existingMeta.planSnapshot?.configVersion ?? null,
-					settledVia,
+					enrollmentId: enrollment.id,
+					providerRef: payment.providerRef,
+					reviewRequestId,
+					resolutionNote: input.resolutionNote,
 				},
 			},
 			tx,
 		);
 
-		const batchSummary: EnrollmentBatchSummary = {
-			id: placementResult.batch.id,
-			name: placementResult.batch.name,
-			code: placementResult.batch.code,
-			status: placementResult.batch.status,
-			startDate: placementResult.batch.startDate,
-			endDate: placementResult.batch.endDate,
-		};
-
 		return {
-			payment: sanitizePayment(settledPayment),
-			alreadySettled: false,
-			outcome: "completed",
-			passActivated: true,
-			enrollment: {
-				id: placementResult.enrollment.id,
-				accessTier: placementResult.enrollment.accessTier,
-				status: placementResult.enrollment.status,
-				passStartedAt: placementResult.enrollment.passStartedAt,
-				passExpiresAt: placementResult.enrollment.passExpiresAt,
-				batchId: placementResult.enrollment.batchId,
-				mockInterviewUnlocked:
-					recalcResult.snapshot.gates.mockInterviewUnlocked,
-				verifiedJobsUnlocked: recalcResult.snapshot.gates.verifiedJobsUnlocked,
-			},
-			batchPlacement: {
-				batch: batchSummary,
-				autoCreatedBatch: placementResult.autoCreatedBatch,
-				alreadyPlaced: placementResult.alreadyPlaced,
-			},
+			decision: "approved",
+			payment: activated.payment,
+			reviewRequestId,
+			passActivated: activated.passActivated,
+			enrollment: activated.enrollment,
+			batchPlacement: activated.batchPlacement,
 		};
 	});
 }
@@ -1227,6 +1932,18 @@ export async function verifyAndSettlePayment(
 	}
 
 	const metadata = readPaymentMetadata(payment);
+	if (payment.status === "pending" && metadata.riskReviewRequired === true) {
+		return {
+			payment: sanitizePayment(payment),
+			alreadySettled: false,
+			outcome: "under_review",
+			passActivated: false,
+			riskReviewRequestId: metadata.riskReviewRequestId ?? null,
+			enrollment: null,
+			batchPlacement: null,
+		};
+	}
+
 	const gatewayDriver: PaymentGatewayDriver =
 		metadata.gatewayDriver ??
 		(payment.provider === "manual_sandbox" ? "sandbox" : "sslcommerz");
@@ -1269,7 +1986,13 @@ export async function verifyAndSettlePayment(
 }
 
 export interface SslCommerzCallbackResult {
-	redirectStatus: "paid" | "failed" | "cancelled" | "pending" | "error";
+	redirectStatus:
+		| "paid"
+		| "failed"
+		| "cancelled"
+		| "pending"
+		| "under_review"
+		| "error";
 	paymentId: string;
 	enrollmentId: string;
 	tranId: string;
@@ -1327,6 +2050,18 @@ export async function handleSslCommerzCallback(params: {
 		};
 	}
 
+	if (
+		payment.status === "pending" &&
+		readPaymentMetadata(payment).riskReviewRequired === true
+	) {
+		return {
+			redirectStatus: "under_review",
+			paymentId: payment.id,
+			enrollmentId: payment.enrollmentId ?? "",
+			tranId: payment.providerRef,
+		};
+	}
+
 	if (payment.status === "refunded") {
 		return {
 			redirectStatus: "failed",
@@ -1337,6 +2072,25 @@ export async function handleSslCommerzCallback(params: {
 	}
 
 	const ipnSignatureVerified = verifySslCommerzIpnSignature(params.body);
+	if (ipnSignatureVerified === false) {
+		await recordAuditLog({
+			category: "security",
+			actorUserId: null,
+			targetType: "payment",
+			targetId: payment.id,
+			action: "payment.callback_invalid_signature",
+			metadata: {
+				providerRef: payment.providerRef,
+				status,
+			},
+		});
+		return {
+			redirectStatus: "error",
+			paymentId: payment.id,
+			enrollmentId: payment.enrollmentId ?? "",
+			tranId: payment.providerRef,
+		};
+	}
 
 	if (status === "success") {
 		const valId =
@@ -1382,6 +2136,7 @@ export async function handleSslCommerzCallback(params: {
 				verified: false,
 				outcome,
 				resolvedProvider: payment.provider,
+				cancelledByUser: outcome === "cancelled",
 				failureReason:
 					outcome === "cancelled"
 						? "Payment was cancelled by learner on SSLCommerz."
@@ -1425,6 +2180,39 @@ export async function handleSslCommerzIpn(
 	const ipnStatus =
 		typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
 
+	const ipnSignatureVerified = verifySslCommerzIpnSignature(body);
+	const db = getDb();
+
+	let payment: Payment | undefined;
+	if (tranId) {
+		const rows = await db
+			.select()
+			.from(payments)
+			.where(eq(payments.providerRef, tranId))
+			.limit(1);
+		payment = rows[0];
+	}
+
+	if (ipnSignatureVerified === false) {
+		await recordAuditLog({
+			category: "security",
+			actorUserId: null,
+			targetType: "payment",
+			targetId: payment?.id ?? null,
+			action: "payment.ipn_invalid_signature",
+			metadata: {
+				tranId: tranId || null,
+				ipnStatus: ipnStatus || null,
+				signatureVerified: false,
+			},
+		});
+		throw new AppError(
+			400,
+			"INVALID_IPN_SIGNATURE",
+			"SSLCommerz IPN signature verification failed.",
+		);
+	}
+
 	if (!tranId) {
 		return {
 			received: true,
@@ -1433,14 +2221,6 @@ export async function handleSslCommerzIpn(
 		};
 	}
 
-	const db = getDb();
-	const rows = await db
-		.select()
-		.from(payments)
-		.where(eq(payments.providerRef, tranId))
-		.limit(1);
-
-	const payment = rows[0];
 	if (!payment) {
 		return {
 			received: true,
@@ -1459,7 +2239,6 @@ export async function handleSslCommerzIpn(
 		};
 	}
 
-	const ipnSignatureVerified = verifySslCommerzIpnSignature(body);
 	const adapter = resolvePaymentProvider(payment.provider, {
 		forceGatewayDriver: "sslcommerz",
 	});
@@ -1555,16 +2334,37 @@ export async function handleSslCommerzIpn(
 }
 
 export async function getEnrollmentSubscriptionStatus(
-	enrollment: Enrollment,
+	inputEnrollment: Enrollment,
 	asOfDate: Date = new Date(),
 ): Promise<EnrollmentSubscriptionStatus> {
 	const db = getDb();
 
+	// Lazy single-enrollment expiry sync so API reads never return stale "active" between hourly job ticks
+	let enrollment = inputEnrollment;
+	if (
+		enrollment.accessTier === "paid_pass" &&
+		enrollment.status === "active" &&
+		enrollment.passExpiresAt !== null &&
+		enrollment.passExpiresAt.getTime() <= asOfDate.getTime()
+	) {
+		await syncEnrollmentPassExpiry(enrollment.id, null, asOfDate);
+		const refreshed = await db
+			.select()
+			.from(enrollments)
+			.where(eq(enrollments.id, enrollment.id))
+			.limit(1);
+		if (refreshed[0]) {
+			enrollment = refreshed[0];
+		}
+	}
+
 	const [
 		trackRows,
 		batchRows,
+		batchCountRows,
 		latestPassPaymentRows,
 		activePassportsRows,
+		diagnosticReportRows,
 		planResolution,
 	] = await Promise.all([
 		db
@@ -1572,6 +2372,7 @@ export async function getEnrollmentSubscriptionStatus(
 				id: careerTracks.id,
 				name: careerTracks.name,
 				slug: careerTracks.slug,
+				category: careerTracks.category,
 			})
 			.from(careerTracks)
 			.where(eq(careerTracks.id, enrollment.careerTrackId))
@@ -1582,6 +2383,8 @@ export async function getEnrollmentSubscriptionStatus(
 						id: batches.id,
 						name: batches.name,
 						code: batches.code,
+						careerTrackId: batches.careerTrackId,
+						capacity: batches.capacity,
 						status: batches.status,
 						startDate: batches.startDate,
 						endDate: batches.endDate,
@@ -1589,6 +2392,12 @@ export async function getEnrollmentSubscriptionStatus(
 					.from(batches)
 					.where(eq(batches.id, enrollment.batchId))
 					.limit(1)
+			: Promise.resolve([]),
+		enrollment.batchId
+			? db
+					.select({ total: count() })
+					.from(enrollments)
+					.where(eq(enrollments.batchId, enrollment.batchId))
 			: Promise.resolve([]),
 		db
 			.select()
@@ -1611,6 +2420,16 @@ export async function getEnrollmentSubscriptionStatus(
 					gt(readinessPassports.expiresAt, asOfDate),
 				),
 			),
+		db
+			.select({ id: diagnosticReports.id })
+			.from(diagnosticReports)
+			.where(
+				and(
+					eq(diagnosticReports.enrollmentId, enrollment.id),
+					eq(diagnosticReports.analysisStatus, "completed"),
+				),
+			)
+			.limit(1),
 		resolveSubscriptionPlan(enrollment.careerTrackId),
 	]);
 
@@ -1624,16 +2443,12 @@ export async function getEnrollmentSubscriptionStatus(
 				? "active_paid_pass"
 				: "expired_paid_pass";
 
-	const daysRemaining =
-		activePaidPass && enrollment.passExpiresAt
-			? Math.max(
-					0,
-					Math.ceil(
-						(enrollment.passExpiresAt.getTime() - asOfDate.getTime()) / DAY_MS,
-					),
-				)
-			: 0;
+	const daysRemaining = activePaidPass
+		? computeRemainingDaysInDhaka(enrollment.passExpiresAt, asOfDate)
+		: 0;
 
+	const pendingPassPayment =
+		latestPassPaymentRows.find((row) => row.status === "pending") ?? null;
 	const latestCompletedPassPayment =
 		latestPassPaymentRows.find((row) => row.status === "completed") ?? null;
 	const latestAnyPassPayment = latestPassPaymentRows[0] ?? null;
@@ -1669,12 +2484,46 @@ export async function getEnrollmentSubscriptionStatus(
 	);
 
 	const activeReadinessPassportsCount = activePassportsRows[0]?.total ?? 0;
+	const diagnosticResultsAvailable = Boolean(diagnosticReportRows[0]);
 	const careerTrack = trackRows[0] ?? null;
+	const paymentTrackExtra = careerTrack
+		? { id: careerTrack.id, name: careerTrack.name, slug: careerTrack.slug }
+		: null;
+
+	const rawBatch = batchRows[0] ?? null;
+	const batchEnrolledCount = batchCountRows[0]?.total ?? 0;
+	const batchSummary: EnrollmentBatchSummary | null = rawBatch
+		? {
+				id: rawBatch.id,
+				name: rawBatch.name,
+				code: rawBatch.code,
+				status: rawBatch.status,
+				startDate: rawBatch.startDate,
+				endDate: rawBatch.endDate,
+				careerTrackId: rawBatch.careerTrackId,
+				careerTrackSlug: careerTrack?.slug,
+				careerTrackName: careerTrack?.name,
+				capacity: rawBatch.capacity,
+				enrolledCount: batchEnrolledCount,
+				remainingCapacity: Math.max(0, rawBatch.capacity - batchEnrolledCount),
+				joinedAt:
+					enrollment.batchJoinedAt ??
+					enrollment.passStartedAt ??
+					enrollment.updatedAt,
+				cycleDurationDays: rawBatch.endDate
+					? Math.max(
+							1,
+							diffCalendarDaysInDhaka(rawBatch.startDate, rawBatch.endDate),
+						)
+					: activePlan.durationDays,
+				squadRoomAvailable: false,
+			}
+		: null;
 
 	return {
 		enrollmentId: enrollment.id,
 		careerTrack,
-		batch: batchRows[0] ?? null,
+		batch: batchSummary,
 		accessTier: enrollment.accessTier,
 		enrollmentStatus: enrollment.status,
 		subscriptionState,
@@ -1684,7 +2533,8 @@ export async function getEnrollmentSubscriptionStatus(
 		passExpiresAt: enrollment.passExpiresAt,
 		daysRemaining,
 		autoRenewal: false,
-		canPurchaseNewPass: !activePaidPass,
+		canPurchaseNewPass: enrollment.accessTier === "free" && !pendingPassPayment,
+		canRepurchasePass: passExpired && !pendingPassPayment,
 		professionalInterviewUsage: {
 			completedInCurrentPass,
 			maxAllowedInPass,
@@ -1711,19 +2561,43 @@ export async function getEnrollmentSubscriptionStatus(
 				enrollment.mentorScore !== null ? Number(enrollment.mentorScore) : null,
 			currentReadinessScore: Number(enrollment.readinessScore),
 		},
+		preservedOnExpiry: {
+			diagnosticResultsAvailable,
+			scoreHistoryPreserved: true,
+			validPassportsPreserved: activeReadinessPassportsCount > 0,
+			verifiedJobsEligible: enrollment.verifiedJobsUnlocked,
+		},
 		activePlanOffer: {
 			configId: planResolution.configId,
 			configVersion: planResolution.configVersion,
+			planName: activePlan.planName,
+			durationMonths: activePlan.durationMonths,
 			durationDays: activePlan.durationDays,
 			pricePoisha: activePlan.pricePoisha,
 			priceBdt: formatBdtFromPoisha(activePlan.pricePoisha),
 			currency: activePlan.currency,
+			paymentGateway: "SSLCommerz",
+			isIllustrative: activePlan.isIllustrative,
+			isTestMode: resolveIsTestMode(),
+			benefits: resolvePlanBenefits(activePlan),
 			refundCutoffCompletedProInterviews:
 				activePlan.refundCutoffCompletedProInterviews,
 		},
+		serviceConditions: buildServiceConditions(activePlan),
+		refundPolicyDisclosure: buildRefundPolicyDisclosure(activePlan),
 		refundEligibility,
+		pendingPayment: pendingPassPayment
+			? sanitizePayment(pendingPassPayment, { careerTrack: paymentTrackExtra })
+			: null,
+		latestCompletedPayment: latestCompletedPassPayment
+			? sanitizePayment(latestCompletedPassPayment, {
+					careerTrack: paymentTrackExtra,
+				})
+			: null,
 		latestPassPayment: latestAnyPassPayment
-			? sanitizePayment(latestAnyPassPayment, { careerTrack })
+			? sanitizePayment(latestAnyPassPayment, {
+					careerTrack: paymentTrackExtra,
+				})
 			: null,
 	};
 }
@@ -2715,18 +3589,22 @@ export async function syncEnrollmentPassExpiry(
  */
 export async function syncExpiredEnrollmentPasses(
 	asOfDate: Date = new Date(),
+	options?: { enrollmentId?: string },
 ): Promise<{ processedCount: number; expiredEnrollmentIds: string[] }> {
 	const db = getDb();
+	const conditions: SQL[] = [
+		eq(enrollments.accessTier, "paid_pass"),
+		eq(enrollments.status, "active"),
+		lte(enrollments.passExpiresAt, asOfDate),
+	];
+	if (options?.enrollmentId) {
+		conditions.push(eq(enrollments.id, options.enrollmentId));
+	}
+
 	const dueRows = await db
 		.select({ id: enrollments.id })
 		.from(enrollments)
-		.where(
-			and(
-				eq(enrollments.accessTier, "paid_pass"),
-				eq(enrollments.status, "active"),
-				lte(enrollments.passExpiresAt, asOfDate),
-			),
-		);
+		.where(and(...conditions));
 
 	const expiredEnrollmentIds: string[] = [];
 	for (const row of dueRows) {
@@ -2742,10 +3620,148 @@ export async function syncExpiredEnrollmentPasses(
 	};
 }
 
+export interface ReconcilePendingPaymentsResult {
+	processedCount: number;
+	settledCount: number;
+	heldForRiskCount: number;
+	failedCount: number;
+	expiredCount: number;
+	unchangedCount: number;
+	errorCount: number;
+}
+
+/**
+ * Reconciles pending `pass_purchase` payments aged `>= 15m` (skipping `riskReviewRequired === true`):
+ * - Queries SSLCommerz `merchantTransIDvalidationAPI.php` / `validationserverAPI.php`
+ * - Settles `VALID` checkouts atomically, holds `risk_level >= 1`, fails terminal failures
+ * - Marks abandoned pending checkouts older than 24h as `failed` cleanly (Phase 12)
+ */
+export async function reconcilePendingPayments(
+	asOfDate: Date = new Date(),
+	options?: { limit?: number },
+): Promise<ReconcilePendingPaymentsResult> {
+	const db = getDb();
+	const limit = Math.min(200, Math.max(1, options?.limit ?? 50));
+	const fifteenMinAgo = new Date(asOfDate.getTime() - 15 * 60 * 1000);
+	const twentyFourHoursAgo = new Date(asOfDate.getTime() - 24 * 60 * 60 * 1000);
+
+	const candidates = await db
+		.select()
+		.from(payments)
+		.where(
+			and(
+				eq(payments.status, "pending"),
+				eq(payments.paymentType, "pass_purchase"),
+				lte(payments.createdAt, fifteenMinAgo),
+			),
+		)
+		.orderBy(asc(payments.createdAt))
+		.limit(limit);
+
+	let processedCount = 0;
+	let settledCount = 0;
+	let heldForRiskCount = 0;
+	let failedCount = 0;
+	let expiredCount = 0;
+	let unchangedCount = 0;
+	let errorCount = 0;
+
+	for (const payment of candidates) {
+		const meta = readPaymentMetadata(payment);
+		if (meta.riskReviewRequired === true) {
+			continue;
+		}
+		processedCount += 1;
+
+		try {
+			const isExpiredAbandoned =
+				payment.createdAt.getTime() < twentyFourHoursAgo.getTime();
+			const isSslCommerz =
+				meta.gatewayDriver === "sslcommerz" ||
+				(payment.provider === "sslcommerz" && meta.gatewayDriver !== "sandbox");
+
+			if (isSslCommerz) {
+				const adapter = resolvePaymentProvider(payment.provider);
+				const verification = await adapter.verifyPayment({
+					paymentId: payment.id,
+					provider: payment.provider,
+					providerRef: payment.providerRef,
+					expectedAmountPoisha: payment.amountPoisha,
+					expectedCurrency: "BDT",
+					source: "manual_verify",
+				});
+
+				if (verification.outcome === "completed") {
+					await settlePassPurchaseAtomically({
+						paymentId: payment.id,
+						verification,
+						actorUserId: payment.userId,
+					});
+					settledCount += 1;
+					continue;
+				}
+
+				if (verification.outcome === "risk_hold") {
+					await settlePassPurchaseAtomically({
+						paymentId: payment.id,
+						verification,
+						actorUserId: payment.userId,
+					});
+					heldForRiskCount += 1;
+					continue;
+				}
+
+				if (
+					verification.outcome === "failed" ||
+					verification.outcome === "cancelled"
+				) {
+					await settlePassPurchaseAtomically({
+						paymentId: payment.id,
+						verification,
+						actorUserId: payment.userId,
+					});
+					failedCount += 1;
+					continue;
+				}
+			}
+
+			if (isExpiredAbandoned) {
+				await settlePassPurchaseAtomically({
+					paymentId: payment.id,
+					verification: {
+						verified: false,
+						outcome: "failed",
+						resolvedProvider: payment.provider,
+						failureReason:
+							"Pending checkout expired after 24 hours without gateway confirmation.",
+					},
+					actorUserId: payment.userId,
+				});
+				expiredCount += 1;
+			} else {
+				unchangedCount += 1;
+			}
+		} catch {
+			errorCount += 1;
+		}
+	}
+
+	return {
+		processedCount,
+		settledCount,
+		heldForRiskCount,
+		failedCount,
+		expiredCount,
+		unchangedCount,
+		errorCount,
+	};
+}
+
 export const paymentService = {
 	getPassPlans,
 	initiatePassCheckout,
 	verifyAndSettlePayment,
+	reviewRiskHeldPayment,
 	handleSslCommerzCallback,
 	handleSslCommerzIpn,
 	getEnrollmentSubscriptionStatus,
@@ -2757,4 +3773,5 @@ export const paymentService = {
 	extendEnrollmentSubscription,
 	syncEnrollmentPassExpiry,
 	syncExpiredEnrollmentPasses,
+	reconcilePendingPayments,
 };

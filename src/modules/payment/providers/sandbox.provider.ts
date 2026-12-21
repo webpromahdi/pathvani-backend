@@ -34,6 +34,7 @@ function constantTimeHexEqual(a: string, b: string): boolean {
 export class SandboxPaymentProvider implements PaymentProviderAdapter {
 	readonly gatewayDriver = "sandbox" as const;
 	readonly supportedProviders: readonly PaymentProviderName[] = [
+		"sslcommerz",
 		"bkash",
 		"nagad",
 		"card",
@@ -95,6 +96,7 @@ export class SandboxPaymentProvider implements PaymentProviderAdapter {
 				verified: false,
 				outcome: "cancelled",
 				resolvedProvider: input.provider,
+				cancelledByUser: true,
 				failureReason: "Sandbox checkout was cancelled.",
 			};
 		}
@@ -109,17 +111,58 @@ export class SandboxPaymentProvider implements PaymentProviderAdapter {
 		}
 
 		const shortHex = crypto.randomBytes(6).toString("hex").toUpperCase();
+		const displayChannel =
+			input.provider === "sslcommerz" || input.provider === "manual_sandbox"
+				? "bKash"
+				: input.provider === "bkash"
+					? "bKash"
+					: input.provider === "nagad"
+						? "Nagad"
+						: "Card";
+
+		if (outcome === "risk_hold") {
+			return {
+				verified: false,
+				outcome: "risk_hold",
+				resolvedProvider: input.provider,
+				riskLevel: 1,
+				riskTitle: "Sandbox simulated high-risk transaction",
+				paymentMethodLabel: displayChannel,
+				failureReason:
+					"Sandbox payment flagged for manual risk review (risk_level=1).",
+				proof: {
+					valId: `SBX-VAL-${shortHex}`,
+					bankTranId: `SBX-BANK-${shortHex}`,
+					cardType: `${displayChannel}-Sandbox`,
+					cardBrand: displayChannel.toUpperCase(),
+					cardIssuer: `${displayChannel} (Sandbox)`,
+					cardIssuerCountry: "Bangladesh",
+					paymentMethodLabel: displayChannel,
+					storeAmount: (input.expectedAmountPoisha / 100).toFixed(2),
+					riskLevel: "1",
+					riskTitle: "Sandbox simulated high-risk transaction",
+					validatedOn: new Date().toISOString(),
+					settledVia: input.source,
+					verifiedAt: new Date().toISOString(),
+				},
+			};
+		}
+
 		return {
 			verified: true,
 			outcome: "completed",
 			resolvedProvider: input.provider,
+			riskLevel: 0,
+			riskTitle: "Safe (Sandbox)",
+			paymentMethodLabel: displayChannel,
 			proof: {
 				valId: `SBX-VAL-${shortHex}`,
 				bankTranId: `SBX-BANK-${shortHex}`,
-				cardType: `${input.provider.toUpperCase()}-Sandbox`,
-				cardBrand: input.provider.toUpperCase(),
-				cardIssuer: "Pathvani Sandbox Gateway",
+				cardType: `${displayChannel}-Sandbox`,
+				cardBrand: displayChannel.toUpperCase(),
+				cardIssuer: `${displayChannel} (Sandbox)`,
 				cardIssuerCountry: "Bangladesh",
+				paymentMethodLabel: displayChannel,
 				storeAmount: (input.expectedAmountPoisha / 100).toFixed(2),
 				riskLevel: "0",
 				riskTitle: "Safe (Sandbox)",

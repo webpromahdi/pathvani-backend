@@ -5,17 +5,22 @@ import { requireEnrollment } from "../../middleware/require-enrollment.js";
 import { validateRequest } from "../../middleware/validate-request.js";
 import { sprintController } from "./sprint.controller.js";
 import {
+	adminRolloverBodySchema,
 	declareSelfPauseBodySchema,
 	enrollmentIdParamsSchema,
 	generateSprintBodySchema,
+	generationIdParamsSchema,
 	getSprintDaysQuerySchema,
 	listAdminExtendedPausesQuerySchema,
 	listEnrollmentExtendedPausesQuerySchema,
 	logPreparationActivityBodySchema,
 	pauseDateParamsSchema,
 	requestExtendedPauseBodySchema,
+	resumePauseBodySchema,
+	resumePauseParamsSchema,
 	reviewExtendedPauseBodySchema,
 	reviewRequestIdParamsSchema,
+	sprintPreferencesBodySchema,
 	updateSprintScheduleBodySchema,
 	weekNumberParamsSchema,
 } from "./sprint.validation.js";
@@ -27,6 +32,32 @@ const sprintMutationLimiter = createRateLimiter({
 	max: 60,
 	message: "Too many Sprint update requests. Please wait before trying again.",
 });
+
+// Retrieve persisted Sprint setup preferences (read-only for owner & Platform Admin)
+router.get(
+	"/enrollments/:enrollmentId/preferences",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	sprintController.getSprintPreferences,
+);
+
+// Persist Sprint setup preferences (gated behind active non-expired 3-Month Pass)
+router.put(
+	"/enrollments/:enrollmentId/preferences",
+	requireAuth("learner"),
+	sprintMutationLimiter,
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: sprintPreferencesBodySchema,
+	}),
+	requireEnrollment({
+		paramName: "enrollmentId",
+		requiredTier: "paid_pass",
+		allowExpiredEnrollment: false,
+	}),
+	sprintController.upsertSprintPreferences,
+);
 
 // Generate or regenerate personalized weekly Sprint (gated behind active 3-Month Pass)
 router.post(
@@ -43,6 +74,24 @@ router.post(
 		allowExpiredEnrollment: false,
 	}),
 	sprintController.generateWeeklySprint,
+);
+
+// Retrieve latest Sprint generation lifecycle record for refresh-safe recovery
+router.get(
+	"/enrollments/:enrollmentId/generations/latest",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: enrollmentIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	sprintController.getLatestSprintGeneration,
+);
+
+// Retrieve specific Sprint generation lifecycle record by ID
+router.get(
+	"/enrollments/:enrollmentId/generations/:generationId",
+	requireAuth("learner", "platform_admin"),
+	validateRequest({ params: generationIdParamsSchema }),
+	requireEnrollment({ paramName: "enrollmentId", allowAdmin: true }),
+	sprintController.getSprintGenerationById,
 );
 
 // Retrieve current Asia/Dhaka weekly Sprint (read-only; preserves history after pass expiry per Doc §7.17)
@@ -135,6 +184,40 @@ router.post(
 	sprintController.declareSelfPause,
 );
 
+// Resume active pause early or cancel next scheduled/pending pause (never alters pass expiry)
+router.post(
+	"/enrollments/:enrollmentId/pauses/resume",
+	requireAuth("learner"),
+	sprintMutationLimiter,
+	validateRequest({
+		params: enrollmentIdParamsSchema,
+		body: resumePauseBodySchema,
+	}),
+	requireEnrollment({
+		paramName: "enrollmentId",
+		requiredTier: "paid_pass",
+		allowExpiredEnrollment: false,
+	}),
+	sprintController.resumePreparation,
+);
+
+// Resume a specific active pause early or cancel a specific scheduled/pending pause by pauseId
+router.post(
+	"/enrollments/:enrollmentId/pauses/:pauseId/resume",
+	requireAuth("learner"),
+	sprintMutationLimiter,
+	validateRequest({
+		params: resumePauseParamsSchema,
+		body: resumePauseBodySchema,
+	}),
+	requireEnrollment({
+		paramName: "enrollmentId",
+		requiredTier: "paid_pass",
+		allowExpiredEnrollment: false,
+	}),
+	sprintController.resumePreparation,
+);
+
 // Cancel a self-declared rest day or exam/holiday pause (>= today Asia/Dhaka)
 router.delete(
 	"/enrollments/:enrollmentId/pauses/:calendarDate",
@@ -195,6 +278,14 @@ router.post(
 		body: reviewExtendedPauseBodySchema,
 	}),
 	sprintController.reviewExtendedPauseAdmin,
+);
+
+// Platform Admin manual weekly Sprint rollover trigger (idempotent per Monday Asia/Dhaka)
+router.post(
+	"/admin/rollover",
+	requireAuth("platform_admin"),
+	validateRequest({ body: adminRolloverBodySchema }),
+	sprintController.triggerAdminRollover,
 );
 
 export const sprintRoutes = router;

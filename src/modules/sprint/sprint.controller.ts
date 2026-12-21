@@ -1,8 +1,10 @@
 import type { Request, Response } from "express";
+import { triggerWeeklyRollover } from "../../jobs/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { sprintService } from "./sprint.service.js";
 import type {
+	AdminRolloverBody,
 	DeclareSelfPauseBody,
 	GenerateSprintBody,
 	GetSprintDaysQuery,
@@ -10,9 +12,53 @@ import type {
 	ListEnrollmentExtendedPausesQuery,
 	LogPreparationActivityBody,
 	RequestExtendedPauseBody,
+	ResumePauseBody,
 	ReviewExtendedPauseBody,
+	SprintPreferencesBody,
 	UpdateSprintScheduleBody,
 } from "./sprint.validation.js";
+
+async function getSprintPreferences(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const preferences = await sprintService.getSprintPreferences(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Sprint preferences fetched successfully.",
+		data: { preferences },
+	});
+}
+
+async function upsertSprintPreferences(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const body = req.body as SprintPreferencesBody;
+	const preferences = await sprintService.upsertSprintPreferences(
+		req.enrollment,
+		req.user.id,
+		body,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Sprint preferences saved successfully.",
+		data: { preferences },
+	});
+}
 
 async function generateWeeklySprint(
 	req: Request,
@@ -23,18 +69,65 @@ async function generateWeeklySprint(
 	}
 
 	const body = req.body as GenerateSprintBody;
-	const result = await sprintService.generateWeeklySprint(req.enrollment, body);
+	const result = await sprintService.generateWeeklySprint(
+		req.enrollment,
+		body,
+		new Date(),
+		{ actorUserId: req.user?.id },
+	);
+	const isIdempotentReplay = result.generationMeta?.replayedIdempotent === true;
 	const createdOrUpdated =
 		(result.generationMeta?.createdDaysCount ?? 0) +
 		(result.generationMeta?.updatedDaysCount ?? 0);
 
 	sendResponse(res, {
-		statusCode: createdOrUpdated > 0 ? 201 : 200,
-		message:
-			createdOrUpdated > 0
+		statusCode: !isIdempotentReplay && createdOrUpdated > 0 ? 201 : 200,
+		message: isIdempotentReplay
+			? "Personalized weekly Sprint retrieved via idempotency key."
+			: createdOrUpdated > 0
 				? "Personalized weekly Sprint generated successfully."
 				: "Weekly Sprint is already up to date.",
 		data: result,
+	});
+}
+
+async function getLatestSprintGeneration(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const generation = await sprintService.getLatestSprintGeneration(
+		req.enrollment.id,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Latest Sprint generation fetched successfully.",
+		data: { generation },
+	});
+}
+
+async function getSprintGenerationById(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const generationId = req.params.generationId as string;
+	const generation = await sprintService.getSprintGenerationById(
+		req.enrollment.id,
+		generationId,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Sprint generation fetched successfully.",
+		data: { generation },
 	});
 }
 
@@ -103,12 +196,19 @@ async function updateSprintSchedule(
 	}
 
 	const body = req.body as UpdateSprintScheduleBody;
-	const result = await sprintService.updateSprintSchedule(req.enrollment, body);
+	const result = await sprintService.updateSprintSchedule(
+		req.enrollment,
+		body,
+		new Date(),
+		req.user?.id,
+	);
 
 	sendResponse(res, {
 		statusCode: 200,
 		message:
-			"Preparation pace and weekly schedule updated without bypassing mandatory assessments.",
+			result.scopeApplied === "next_week"
+				? "Next week's schedule saved. This week's Sprint remains unchanged."
+				: "Preparation pace and weekly schedule updated without bypassing mandatory assessments.",
 		data: result,
 	});
 }
@@ -195,6 +295,34 @@ async function cancelSelfPause(req: Request, res: Response): Promise<void> {
 	sendResponse(res, {
 		statusCode: 200,
 		message: "Self-declared pause cancelled and day restored to planned.",
+		data: result,
+	});
+}
+
+async function resumePreparation(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const pauseId =
+		typeof req.params.pauseId === "string" ? req.params.pauseId : undefined;
+	const body = (req.body ?? {}) as ResumePauseBody;
+	const result = await sprintService.resumePreparation(
+		req.user.id,
+		req.enrollment,
+		pauseId,
+		body,
+	);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message:
+			result.pauseRecord.lifecycleState === "cancelled"
+				? "Scheduled preparation pause cancelled and quota refunded."
+				: "Preparation resumed early. Remaining schedule restored without modifying pass expiry.",
 		data: result,
 	});
 }
@@ -287,8 +415,29 @@ async function reviewExtendedPauseAdmin(
 	});
 }
 
+async function triggerAdminRollover(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	const body = (req.body ?? {}) as AdminRolloverBody;
+	const result = await triggerWeeklyRollover({
+		targetMondayDate: body.targetMondayDate,
+		enrollmentId: body.enrollmentId,
+	});
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Weekly Sprint rollover executed successfully.",
+		data: result,
+	});
+}
+
 export const sprintController = {
+	getSprintPreferences,
+	upsertSprintPreferences,
 	generateWeeklySprint,
+	getLatestSprintGeneration,
+	getSprintGenerationById,
 	getCurrentWeekSprint,
 	getSprintWeekByNumber,
 	getSprintDays,
@@ -297,8 +446,10 @@ export const sprintController = {
 	getPauseSummary,
 	declareSelfPause,
 	cancelSelfPause,
+	resumePreparation,
 	submitExtendedPauseRequest,
 	listEnrollmentExtendedPauses,
 	listAdminExtendedPauses,
 	reviewExtendedPauseAdmin,
+	triggerAdminRollover,
 };

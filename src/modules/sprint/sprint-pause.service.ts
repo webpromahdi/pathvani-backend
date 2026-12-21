@@ -1,4 +1,14 @@
-import { and, asc, count, desc, eq, inArray, type SQL } from "drizzle-orm";
+import {
+	and,
+	asc,
+	count,
+	desc,
+	eq,
+	gte,
+	inArray,
+	lte,
+	type SQL,
+} from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
 import { careerTracks } from "../../db/schema/career-track.js";
@@ -7,9 +17,18 @@ import {
 	type ReviewRequest,
 	reviewRequests,
 } from "../../db/schema/governance.js";
-import { type SprintDay, sprintDays } from "../../db/schema/sprint.js";
+import {
+	type SprintDay,
+	type SprintPause,
+	sprintDays,
+	sprintPauses,
+} from "../../db/schema/sprint.js";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
+import {
+	enumerateDhakaDateKeys,
+	getIsoWeekdayOfDateKey,
+} from "../../utils/dhaka-date.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
 import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
@@ -34,7 +53,9 @@ import {
 	getIsoDayOfWeek,
 	getMondayOfWeek,
 	type PauseQuotaSummary,
+	type ResumePreparationResult,
 	type ReviewExtendedPauseResult,
+	type SelfDeclaredPauseDayType,
 	type SprintDayView,
 	type SubmitExtendedPauseResult,
 } from "./sprint.types.js";
@@ -43,17 +64,72 @@ import type {
 	ListAdminExtendedPausesQuery,
 	ListEnrollmentExtendedPausesQuery,
 	RequestExtendedPauseBody,
+	ResumePauseBody,
 	ReviewExtendedPauseBody,
 } from "./sprint.validation.js";
 import { syncEnrollmentStreak } from "./sprint-activity.service.js";
+import { normalizeSprintPreferencesFromEnrollment } from "./sprint-preferences.helper.js";
+import { rebalanceRemainingWeekDays } from "./sprint-scheduler.helper.js";
+import {
+	buildPauseOverviewDto,
+	formatSprintPauseRecordDto,
+} from "./sprint-week-assembler.helper.js";
 
 const EXTENDED_PAUSE_POLICY_NOTICE =
 	"Your extended pause request is pending Platform Admin review. Once approved, approved pause days suspend Skill Freshness decay and are excluded from Consistency calculations. Approved pauses never extend the 3-Month Pass expiry date; subscription extensions are handled separately.";
 
 export function formatSprintDayView(day: SprintDay): SprintDayView {
+	return formatSprintDayViewForDate(day, toDhakaDateString(new Date()));
+}
+
+export function formatSprintDayViewForDate(
+	day: SprintDay,
+	todayDhaka: string,
+): SprintDayView {
 	const isoDow = getIsoDayOfWeek(day.calendarDate);
 	const tasks = day.plannedTasks ?? [];
 	const completedTasksCount = tasks.filter((t) => t.completed).length;
+	const plannedMinutes = tasks.reduce(
+		(sum, t) => sum + (t.estimatedMinutes ?? 15),
+		0,
+	);
+	const isPendingPause =
+		day.dayType === "extended_pause" && day.pauseStatus === "pending_approval";
+	const isPaused =
+		day.dayType === "exam_pause" ||
+		day.dayType === "holiday_pause" ||
+		(day.dayType === "extended_pause" && day.pauseStatus === "approved");
+
+	const dayVisualState = isPendingPause
+		? "pending_pause"
+		: isPaused
+			? "paused"
+			: day.dayType === "rest"
+				? "rest"
+				: tasks.length > 0 && completedTasksCount >= tasks.length
+					? "completed"
+					: day.calendarDate === todayDhaka
+						? "today"
+						: day.calendarDate < todayDhaka
+							? completedTasksCount > 0 || day.isActiveDay
+								? "partial"
+								: tasks.length > 0
+									? "missed"
+									: "past_unenrolled"
+							: "upcoming";
+
+	const daySummary =
+		day.daySummary && day.daySummary.trim().length > 0
+			? day.daySummary
+			: isPaused
+				? day.dayType === "exam_pause"
+					? "Examination pause"
+					: day.dayType === "holiday_pause"
+						? "Holiday pause"
+						: "Approved extended pause"
+				: day.dayType === "rest"
+					? "Rest day"
+					: (tasks[0]?.skillName ?? tasks[0]?.title ?? "Scheduled preparation");
 
 	return {
 		id: day.id,
@@ -64,16 +140,25 @@ export function formatSprintDayView(day: SprintDay): SprintDayView {
 		dayType: day.dayType,
 		pauseStatus: day.pauseStatus,
 		pauseReviewRequestId: day.pauseReviewRequestId,
+		pauseRecordId: day.pauseRecordId ?? null,
 		excludedFromConsistency: isSprintDayExcludedFromPlanned(day),
 		suspendsFreshnessDecay: isFreshnessPauseDay(day),
 		plannedTasks: tasks,
 		completedTasksCount,
 		totalTasksCount: tasks.length,
+		plannedMinutes,
+		plannedBudgetMinutes:
+			day.plannedBudgetMinutes > 0 ? day.plannedBudgetMinutes : plannedMinutes,
 		focusedMinutes: day.focusedMinutes,
 		isActiveDay: day.isActiveDay,
 		scoreConfigId: day.scoreConfigId,
 		dailyScoreSnapshot: day.dailyScoreSnapshot ?? null,
 		persisted: true,
+		daySummary,
+		dayVisualState,
+		hasConfirmedAppointment: tasks.some((t) => Boolean(t.appointment)),
+		resumedEarly: day.resumedEarly,
+		note: day.note ?? null,
 	};
 }
 
@@ -91,6 +176,7 @@ function parseExtendedPausePayload(
 	const validCategories: readonly ExtendedPauseCategory[] = [
 		"medical",
 		"exam",
+		"holiday",
 		"family_emergency",
 		"travel",
 		"other",
@@ -205,6 +291,75 @@ function isDateWithinPassWindow(
 	return true;
 }
 
+function resolveSelfPauseDayType(input: DeclareSelfPauseBody): {
+	dayType: SelfDeclaredPauseDayType;
+	reasonType: SprintPause["reasonType"];
+} {
+	if (input.dayType) {
+		const reasonType: SprintPause["reasonType"] =
+			input.dayType === "exam_pause"
+				? "examination"
+				: input.dayType === "holiday_pause"
+					? "holiday"
+					: "rest";
+		return { dayType: input.dayType, reasonType };
+	}
+	if (input.reasonType === "holiday") {
+		return { dayType: "holiday_pause", reasonType: "holiday" };
+	}
+	return { dayType: "exam_pause", reasonType: "examination" };
+}
+
+function countPreparationDaysInRange(
+	calendarDates: readonly string[],
+	preferredStudyDays: readonly number[],
+): number {
+	const studySet = new Set<number>(preferredStudyDays);
+	let total = 0;
+	for (const dateKey of calendarDates) {
+		if (studySet.has(getIsoWeekdayOfDateKey(dateKey))) {
+			total += 1;
+		}
+	}
+	return total;
+}
+
+async function assertNoOverlappingPausesInTx(
+	tx: DbOrTx,
+	enrollmentId: string,
+	startDate: string,
+	endDate: string,
+): Promise<void> {
+	const overlapping = await tx
+		.select()
+		.from(sprintPauses)
+		.where(
+			and(
+				eq(sprintPauses.enrollmentId, enrollmentId),
+				inArray(sprintPauses.lifecycleState, [
+					"active",
+					"scheduled",
+					"approved",
+					"approval_pending",
+				]),
+				lte(sprintPauses.startDate, endDate),
+				gte(sprintPauses.endDate, startDate),
+			),
+		)
+		.for("update")
+		.limit(1);
+
+	const conflict = overlapping[0];
+	if (conflict) {
+		throw new AppError(
+			409,
+			"PAUSE_OVERLAP",
+			`Requested pause dates (${startDate} to ${endDate}) overlap with an existing ${conflict.lifecycleState} pause (${conflict.startDate} to ${conflict.endDate}).`,
+			[{ path: "pauseId", message: conflict.id }],
+		);
+	}
+}
+
 /**
  * Computes versioned `pause_limits` usage & remaining quotas for an enrollment.
  */
@@ -212,6 +367,7 @@ export async function buildPauseQuotaSummary(
 	enrollment: Enrollment,
 	sprintDaysList: readonly SprintDay[],
 	asOfDate: Date = new Date(),
+	pausesList?: readonly SprintPause[],
 ): Promise<PauseQuotaSummary> {
 	const pauseLimitsConfig = await getActiveConfiguration(
 		"pause_limits",
@@ -226,6 +382,14 @@ export async function buildPauseQuotaSummary(
 	const passExpiryDate = enrollment.passExpiresAt
 		? toDhakaDateString(enrollment.passExpiresAt)
 		: null;
+
+	const effectivePauses =
+		pausesList ??
+		(await getDb()
+			.select()
+			.from(sprintPauses)
+			.where(eq(sprintPauses.enrollmentId, enrollment.id))
+			.orderBy(desc(sprintPauses.createdAt)));
 
 	let selfDeclaredRestDaysUsed = 0;
 	let scheduledRestDaysCount = 0;
@@ -286,7 +450,23 @@ export async function buildPauseQuotaSummary(
 		}
 	}
 
+	// Count pending extended pause days from range-level `sprint_pauses` (which do not mark sprint_days paused until approved)
+	const pendingFromRanges = effectivePauses
+		.filter((p) => p.lifecycleState === "approval_pending")
+		.reduce((sum, p) => sum + p.calendarDays, 0);
+	if (pendingFromRanges > pendingExtendedPauseDaysCount) {
+		pendingExtendedPauseDaysCount = pendingFromRanges;
+	}
+
+	const pauseOverview = buildPauseOverviewDto({
+		pauses: effectivePauses,
+		todayDhaka,
+		limits,
+		passExpiryDate,
+	});
+
 	return {
+		todayDate: todayDhaka,
 		config: {
 			id: pauseLimitsConfig.id,
 			version: pauseLimitsConfig.version,
@@ -327,6 +507,8 @@ export async function buildPauseQuotaSummary(
 			pendingExtendedPauseDaysCount,
 		},
 		upcomingAndActivePauses,
+		pauseHistory: pauseOverview.pauseHistory,
+		pauseOverview,
 	};
 }
 
@@ -338,18 +520,26 @@ export async function getEnrollmentPauseSummary(
 	asOfDate: Date = new Date(),
 ): Promise<PauseQuotaSummary> {
 	const db = getDb();
-	const allDays = await db
-		.select()
-		.from(sprintDays)
-		.where(eq(sprintDays.enrollmentId, enrollment.id))
-		.orderBy(asc(sprintDays.calendarDate));
+	const [allDays, allPauses] = await Promise.all([
+		db
+			.select()
+			.from(sprintDays)
+			.where(eq(sprintDays.enrollmentId, enrollment.id))
+			.orderBy(asc(sprintDays.calendarDate)),
+		db
+			.select()
+			.from(sprintPauses)
+			.where(eq(sprintPauses.enrollmentId, enrollment.id))
+			.orderBy(desc(sprintPauses.createdAt)),
+	]);
 
-	return buildPauseQuotaSummary(enrollment, allDays, asOfDate);
+	return buildPauseQuotaSummary(enrollment, allDays, asOfDate, allPauses);
 }
 
 /**
- * Self-declared rest days, examination pauses, and holiday pauses (Doc Feature 3, §4.13, §7.5–§7.6).
- * Strictly enforces versioned `pause_limits` configuration and NEVER extends 3-Month Pass expiry.
+ * Self-declared rest days, examination pauses, and holiday pauses (Phase 11).
+ * Persists a range-level `sprint_pauses` record, links overlapping `sprint_days`,
+ * enforces versioned `pause_limits` configuration + overlap checks, and NEVER extends pass expiry.
  */
 export async function declareSelfPause(
 	enrollmentId: string,
@@ -359,6 +549,7 @@ export async function declareSelfPause(
 ): Promise<DeclareSelfPauseResult> {
 	const db = getDb();
 	const todayDhaka = toDhakaDateString(asOfDate);
+	const { dayType, reasonType } = resolveSelfPauseDayType(input);
 	const startDate = input.startDate;
 	const endDate = input.endDate ?? input.startDate;
 	const requestedDates = enumerateCalendarDates(startDate, endDate);
@@ -375,7 +566,7 @@ export async function declareSelfPause(
 		throw new AppError(
 			422,
 			"CANNOT_PAUSE_PAST_DATE",
-			"Self-declared rest days and pauses cannot be applied to past calendar dates. Submit an extended pause request for exceptional circumstances.",
+			"Self-declared rest days and pauses cannot be applied to past calendar dates.",
 		);
 	}
 
@@ -401,8 +592,12 @@ export async function declareSelfPause(
 		if (!hasActivePaidPass(enrollment, asOfDate)) {
 			throw new AppError(
 				403,
-				"PAID_PASS_REQUIRED",
-				"An active 3-Month Pass is required to declare Sprint pauses.",
+				enrollment.accessTier === "paid_pass"
+					? "PASS_EXPIRED"
+					: "PAID_PASS_REQUIRED",
+				enrollment.accessTier === "paid_pass"
+					? "Your 3-Month Pass has expired. Purchase a new pass to manage pauses."
+					: "An active 3-Month Pass is required to declare Sprint pauses.",
 			);
 		}
 
@@ -420,6 +615,9 @@ export async function declareSelfPause(
 				`Pause dates cannot extend beyond your 3-Month Pass expiry date (${passExpiryDate}). Pauses do not extend pass expiry.`,
 			);
 		}
+
+		// Lock & reject overlapping active/scheduled/approved/pending pauses
+		await assertNoOverlappingPausesInTx(tx, enrollment.id, startDate, endDate);
 
 		const pauseLimitsConfig = await getActiveConfiguration(
 			"pause_limits",
@@ -446,7 +644,7 @@ export async function declareSelfPause(
 			if (!existing) {
 				continue;
 			}
-			if (existing.isActiveDay) {
+			if (existing.isActiveDay && dateStr !== todayDhaka) {
 				throw new AppError(
 					409,
 					"DAY_ALREADY_ACTIVE",
@@ -460,14 +658,14 @@ export async function declareSelfPause(
 			) {
 				throw new AppError(
 					409,
-					"PAUSE_CONFLICT",
+					"PAUSE_OVERLAP",
 					`${dateStr} is already part of an extended pause (${existing.pauseStatus}).`,
 				);
 			}
 		}
 
 		// Enforce versioned pause_limits configuration
-		if (input.dayType === "rest") {
+		if (dayType === "rest") {
 			const requestedByWeek = new Map<string, string[]>();
 			for (const dateStr of requestedDates) {
 				const monday = getMondayOfWeek(dateStr);
@@ -516,10 +714,7 @@ export async function declareSelfPause(
 				) {
 					continue;
 				}
-				if (
-					day.dayType === input.dayType &&
-					day.pauseStatus === "self_declared"
-				) {
+				if (day.dayType === dayType && day.pauseStatus === "self_declared") {
 					sameTypePassDates.add(day.calendarDate);
 				}
 				if (
@@ -536,15 +731,15 @@ export async function declareSelfPause(
 			}
 
 			const maxAllowedPerPass =
-				input.dayType === "exam_pause"
+				dayType === "exam_pause"
 					? limits.maxSelfDeclaredExamPauseDaysPerPass
 					: limits.maxSelfDeclaredHolidayPauseDaysPerPass;
 
 			if (sameTypePassDates.size > maxAllowedPerPass) {
 				throw new AppError(
 					422,
-					"PAUSE_LIMIT_EXCEEDED",
-					`Self-declared ${input.dayType} total (${sameTypePassDates.size} day(s)) exceeds your 3-Month Pass limit of ${maxAllowedPerPass} day(s). Submit an extended pause request for Platform Admin review.`,
+					"EXTENDED_PAUSE_APPROVAL_REQUIRED",
+					`Self-declared ${dayType} total (${sameTypePassDates.size} day(s)) exceeds your 3-Month Pass self-declared quota of ${maxAllowedPerPass} day(s). Submit an extended pause request for Platform Admin approval.`,
 				);
 			}
 
@@ -561,7 +756,51 @@ export async function declareSelfPause(
 			}
 		}
 
-		// Upsert sprint_days sequentially on tx (pg@9 safety)
+		const prefs = normalizeSprintPreferencesFromEnrollment(enrollment);
+		const calendarDays = requestedDates.length;
+		const preparationDays = countPreparationDaysInRange(
+			requestedDates,
+			prefs.preferredStudyDays,
+		);
+		const resumeDate = addCalendarDays(endDate, 1);
+		const lifecycleState: SprintPause["lifecycleState"] =
+			startDate <= todayDhaka ? "active" : "scheduled";
+
+		// Insert range-level sprint_pauses record
+		const insertedPauseRows = await tx
+			.insert(sprintPauses)
+			.values({
+				enrollmentId: enrollment.id,
+				userId: enrollment.userId,
+				reasonType,
+				pauseCategory:
+					reasonType === "examination"
+						? "exam"
+						: reasonType === "holiday"
+							? "holiday"
+							: null,
+				startDate,
+				endDate,
+				originalEndDate: endDate,
+				resumeDate,
+				calendarDays,
+				preparationDays,
+				requiresApproval: false,
+				lifecycleState,
+				note: input.note ?? null,
+			})
+			.returning();
+
+		const createdPause = insertedPauseRows[0];
+		if (!createdPause) {
+			throw new AppError(
+				500,
+				"PAUSE_CREATE_FAILED",
+				"Failed to create preparation pause record.",
+			);
+		}
+
+		// Update/insert overlapping sprint_days (preserving already-completed plannedTasks!)
 		const affectedRows: SprintDay[] = [];
 		for (const dateStr of requestedDates) {
 			const existing = existingByDate.get(dateStr);
@@ -569,9 +808,11 @@ export async function declareSelfPause(
 				const updatedRows = await tx
 					.update(sprintDays)
 					.set({
-						dayType: input.dayType,
+						dayType,
 						pauseStatus: "self_declared",
 						pauseReviewRequestId: null,
+						pauseRecordId: createdPause.id,
+						note: input.note ?? existing.note,
 					})
 					.where(eq(sprintDays.id, existing.id))
 					.returning();
@@ -586,9 +827,11 @@ export async function declareSelfPause(
 						userId: enrollment.userId,
 						calendarDate: dateStr,
 						sprintWeekNumber: computeSprintWeekNumber(enrollment, dateStr),
-						dayType: input.dayType,
+						dayType,
 						pauseStatus: "self_declared",
 						pauseReviewRequestId: null,
+						pauseRecordId: createdPause.id,
+						note: input.note ?? null,
 						plannedTasks: [],
 						focusedMinutes: 0,
 						isActiveDay: false,
@@ -621,14 +864,18 @@ export async function declareSelfPause(
 				targetId: enrollment.id,
 				action: "sprint.self_pause_declared",
 				metadata: {
+					pauseId: createdPause.id,
 					careerTrackId: enrollment.careerTrackId,
-					dayType: input.dayType,
+					dayType,
+					reasonType,
+					lifecycleState,
 					startDate,
 					endDate,
-					affectedDaysCount: requestedDates.length,
+					resumeDate,
+					calendarDays,
+					preparationDays,
 					pauseLimitsConfigId: pauseLimitsConfig.id,
 					pauseLimitsVersion: pauseLimitsConfig.version,
-					note: input.note ?? null,
 					passExpiresAtUnchanged: true,
 					passExpiresAt: enrollment.passExpiresAt?.toISOString() ?? null,
 				},
@@ -641,11 +888,18 @@ export async function declareSelfPause(
 			.from(sprintDays)
 			.where(eq(sprintDays.enrollmentId, enrollment.id))
 			.orderBy(asc(sprintDays.calendarDate));
+		const refreshedPauses = await tx
+			.select()
+			.from(sprintPauses)
+			.where(eq(sprintPauses.enrollmentId, enrollment.id))
+			.orderBy(desc(sprintPauses.createdAt));
 
 		return {
 			enrollment,
+			createdPause,
 			affectedRows,
 			refreshedDays,
+			refreshedPauses,
 			streak,
 		};
 	});
@@ -654,20 +908,27 @@ export async function declareSelfPause(
 		txResult.enrollment,
 		txResult.refreshedDays,
 		asOfDate,
+		txResult.refreshedPauses,
 	);
 
 	return {
 		enrollmentId: txResult.enrollment.id,
-		dayType: input.dayType,
+		dayType,
 		pauseStatus: "self_declared",
 		startDate,
 		endDate,
+		resumeDate: txResult.createdPause.resumeDate,
+		calendarDays: txResult.createdPause.calendarDays,
+		preparationDays: txResult.createdPause.preparationDays,
 		affectedDates: requestedDates,
 		passExpiresAtUnchanged: true,
 		passExpiresAt: txResult.enrollment.passExpiresAt,
 		streak: txResult.streak,
 		pauseQuotas,
-		days: txResult.affectedRows.map(formatSprintDayView),
+		days: txResult.affectedRows.map((d) =>
+			formatSprintDayViewForDate(d, todayDhaka),
+		),
+		pauseRecord: formatSprintPauseRecordDto(txResult.createdPause, todayDhaka),
 	};
 }
 
@@ -763,9 +1024,29 @@ export async function cancelSelfDeclaredPause(
 				dayType: "planned",
 				pauseStatus: "none",
 				pauseReviewRequestId: null,
+				pauseRecordId: null,
 			})
 			.where(eq(sprintDays.id, existing.id))
 			.returning();
+
+		if (existing.pauseRecordId) {
+			const linkedPauses = await tx
+				.select()
+				.from(sprintPauses)
+				.where(eq(sprintPauses.id, existing.pauseRecordId))
+				.limit(1);
+			const linked = linkedPauses[0];
+			if (
+				linked &&
+				linked.startDate === calendarDate &&
+				linked.endDate === calendarDate
+			) {
+				await tx
+					.update(sprintPauses)
+					.set({ lifecycleState: "cancelled", resumedAt: asOfDate })
+					.where(eq(sprintPauses.id, linked.id));
+			}
+		}
 
 		const updatedDay = updatedRows[0] ?? existing;
 
@@ -829,13 +1110,23 @@ export async function submitExtendedPauseRequest(
 	asOfDate: Date = new Date(),
 ): Promise<SubmitExtendedPauseResult> {
 	const db = getDb();
+	const todayDhaka = toDhakaDateString(asOfDate);
 	const calendarDates = enumerateCalendarDates(input.startDate, input.endDate);
+	const reasonText = (input.reason ?? input.explanation ?? "").trim();
 
 	if (calendarDates.length === 0) {
 		throw new AppError(
 			422,
 			"INVALID_DATE_RANGE",
 			"endDate must be on or after startDate.",
+		);
+	}
+
+	if (input.startDate < todayDhaka) {
+		throw new AppError(
+			422,
+			"CANNOT_PAUSE_PAST_DATE",
+			"Extended pause requests must start on or after today's Asia/Dhaka date.",
 		);
 	}
 
@@ -861,8 +1152,12 @@ export async function submitExtendedPauseRequest(
 		if (!hasActivePaidPass(enrollment, asOfDate)) {
 			throw new AppError(
 				403,
-				"PAID_PASS_REQUIRED",
-				"An active 3-Month Pass is required to submit an extended pause request.",
+				enrollment.accessTier === "paid_pass"
+					? "PASS_EXPIRED"
+					: "PAID_PASS_REQUIRED",
+				enrollment.accessTier === "paid_pass"
+					? "Your 3-Month Pass has expired. Purchase a new pass to manage pauses."
+					: "An active 3-Month Pass is required to submit an extended pause request.",
 			);
 		}
 
@@ -889,7 +1184,15 @@ export async function submitExtendedPauseRequest(
 			);
 		}
 
-		// Check overlapping open/in_review extended_pause requests for this enrollment
+		// Range-level overlap check across active/scheduled/approved/approval_pending pauses
+		await assertNoOverlappingPausesInTx(
+			tx,
+			enrollment.id,
+			input.startDate,
+			input.endDate,
+		);
+
+		// Also check legacy open/in_review extended_pause review_requests without sprint_pauses
 		const openRequests = await tx
 			.select()
 			.from(reviewRequests)
@@ -911,13 +1214,12 @@ export async function submitExtendedPauseRequest(
 			if (hasOverlap) {
 				throw new AppError(
 					409,
-					"OVERLAPPING_EXTENDED_PAUSE",
+					"PAUSE_OVERLAP",
 					`An extended pause request (${reqRow.id}) covering overlapping dates is already pending review.`,
 				);
 			}
 		}
 
-		// Load existing sprint_days within requested dates
 		const existingDays = await tx
 			.select()
 			.from(sprintDays)
@@ -928,24 +1230,6 @@ export async function submitExtendedPauseRequest(
 				),
 			)
 			.orderBy(asc(sprintDays.calendarDate));
-
-		const existingByDate = new Map<string, SprintDay>(
-			existingDays.map((day) => [day.calendarDate, day]),
-		);
-
-		for (const day of existingDays) {
-			if (
-				day.dayType === "extended_pause" &&
-				(day.pauseStatus === "pending_approval" ||
-					day.pauseStatus === "approved")
-			) {
-				throw new AppError(
-					409,
-					"OVERLAPPING_EXTENDED_PAUSE",
-					`${day.calendarDate} already has an extended pause (${day.pauseStatus}).`,
-				);
-			}
-		}
 
 		const priorDayStates = existingDays.map((day) => ({
 			calendarDate: day.calendarDate,
@@ -974,7 +1258,7 @@ export async function submitExtendedPauseRequest(
 				targetId: enrollment.id,
 				submittedByUserId: learnerUserId,
 				status: "open",
-				reason: input.reason,
+				reason: reasonText,
 				payload: requestPayload as unknown as Record<string, unknown>,
 			})
 			.returning();
@@ -988,48 +1272,41 @@ export async function submitExtendedPauseRequest(
 			);
 		}
 
-		const scoringWeightsConfig = await getActiveConfiguration(
-			"scoring_weights",
-			enrollment.careerTrackId,
+		const prefs = normalizeSprintPreferencesFromEnrollment(enrollment);
+		const preparationDays = countPreparationDaysInRange(
+			calendarDates,
+			prefs.preferredStudyDays,
 		);
+		const resumeDate = addCalendarDays(input.endDate, 1);
 
-		const affectedRows: SprintDay[] = [];
-		for (const dateStr of calendarDates) {
-			const existing = existingByDate.get(dateStr);
-			if (existing) {
-				const updatedRows = await tx
-					.update(sprintDays)
-					.set({
-						dayType: "extended_pause",
-						pauseStatus: "pending_approval",
-						pauseReviewRequestId: createdReview.id,
-					})
-					.where(eq(sprintDays.id, existing.id))
-					.returning();
-				if (updatedRows[0]) {
-					affectedRows.push(updatedRows[0]);
-				}
-			} else {
-				const insertedRows = await tx
-					.insert(sprintDays)
-					.values({
-						enrollmentId: enrollment.id,
-						userId: enrollment.userId,
-						calendarDate: dateStr,
-						sprintWeekNumber: computeSprintWeekNumber(enrollment, dateStr),
-						dayType: "extended_pause",
-						pauseStatus: "pending_approval",
-						pauseReviewRequestId: createdReview.id,
-						plannedTasks: [],
-						focusedMinutes: 0,
-						isActiveDay: false,
-						scoreConfigId: scoringWeightsConfig.id,
-					})
-					.returning();
-				if (insertedRows[0]) {
-					affectedRows.push(insertedRows[0]);
-				}
-			}
+		// Create linked sprint_pauses row (`approval_pending`); DO NOT mark sprint_days paused until approved!
+		const insertedPauseRows = await tx
+			.insert(sprintPauses)
+			.values({
+				enrollmentId: enrollment.id,
+				userId: enrollment.userId,
+				reasonType: "extended",
+				pauseCategory: input.pauseCategory,
+				startDate: input.startDate,
+				endDate: input.endDate,
+				originalEndDate: input.endDate,
+				resumeDate,
+				calendarDays: calendarDates.length,
+				preparationDays,
+				requiresApproval: true,
+				lifecycleState: "approval_pending",
+				reviewRequestId: createdReview.id,
+				note: reasonText,
+			})
+			.returning();
+
+		const createdPause = insertedPauseRows[0];
+		if (!createdPause) {
+			throw new AppError(
+				500,
+				"EXTENDED_PAUSE_REQUEST_FAILED",
+				"Failed to create extended pause tracking record.",
+			);
 		}
 
 		await recordAuditLog(
@@ -1040,11 +1317,14 @@ export async function submitExtendedPauseRequest(
 				targetId: createdReview.id,
 				action: "sprint.extended_pause_requested",
 				metadata: {
+					pauseId: createdPause.id,
 					enrollmentId: enrollment.id,
 					careerTrackId: enrollment.careerTrackId,
 					startDate: input.startDate,
 					endDate: input.endDate,
+					resumeDate,
 					requestedDays: calendarDates.length,
+					preparationDays,
 					pauseCategory: input.pauseCategory,
 					passExpiresAtUnchanged: true,
 					passExpiresAt: enrollment.passExpiresAt?.toISOString() ?? null,
@@ -1055,7 +1335,10 @@ export async function submitExtendedPauseRequest(
 
 		return {
 			reviewRequest: formatExtendedPauseRequestView(createdReview),
-			affectedDays: affectedRows.map(formatSprintDayView),
+			affectedDays: existingDays.map((d) =>
+				formatSprintDayViewForDate(d, todayDhaka),
+			),
+			pauseRecord: formatSprintPauseRecordDto(createdPause, todayDhaka),
 			passExpiresAtUnchanged: true,
 			passExpiresAt: enrollment.passExpiresAt,
 			policyNotice: EXTENDED_PAUSE_POLICY_NOTICE,
@@ -1268,76 +1551,111 @@ export async function reviewExtendedPauseRequest(
 			.returning();
 
 		const updatedReview = updatedReviewRows[0] ?? review;
-		const nextPauseStatus =
-			input.decision === "approved" ? "approved" : "rejected";
+		const todayDhaka = toDhakaDateString(asOfDate);
 
-		// Update all sprint_days linked to this review request
-		const updatedSprintRows = await tx
-			.update(sprintDays)
-			.set({
-				dayType: "extended_pause",
-				pauseStatus: nextPauseStatus,
-			})
-			.where(
-				and(
-					eq(sprintDays.enrollmentId, enrollment.id),
-					eq(sprintDays.pauseReviewRequestId, review.id),
-				),
-			)
-			.returning({
-				id: sprintDays.id,
-				calendarDate: sprintDays.calendarDate,
-			});
+		// Update linked sprint_pauses row
+		const linkedPauseRows = await tx
+			.select()
+			.from(sprintPauses)
+			.where(eq(sprintPauses.reviewRequestId, review.id))
+			.for("update")
+			.limit(1);
 
-		const updatedDatesSet = new Set(
-			updatedSprintRows.map((row) => row.calendarDate),
-		);
+		let updatedPause: SprintPause | null = linkedPauseRows[0] ?? null;
+		if (updatedPause) {
+			const nextLifecycle: SprintPause["lifecycleState"] =
+				input.decision === "approved"
+					? payload.startDate <= todayDhaka && payload.endDate >= todayDhaka
+						? "active"
+						: payload.endDate < todayDhaka
+							? "completed"
+							: "approved"
+					: "declined";
+			const pauseUpdateRows = await tx
+				.update(sprintPauses)
+				.set({
+					lifecycleState: nextLifecycle,
+					resolutionNote: input.resolutionNote,
+				})
+				.where(eq(sprintPauses.id, updatedPause.id))
+				.returning();
+			updatedPause = pauseUpdateRows[0] ?? updatedPause;
+		}
 
-		// Defensive reconciliation in case any payload date lacked the link
 		const scoringWeightsConfig = await getActiveConfiguration(
 			"scoring_weights",
 			enrollment.careerTrackId,
 		);
 
-		for (const dateStr of payload.calendarDates) {
-			if (updatedDatesSet.has(dateStr)) {
-				continue;
+		const updatedDatesSet = new Set<string>();
+
+		if (input.decision === "approved") {
+			// Only on approval do we mark overlapping sprint_days paused (preserving completed tasks!)
+			for (const dateStr of payload.calendarDates) {
+				const existingRows = await tx
+					.select()
+					.from(sprintDays)
+					.where(
+						and(
+							eq(sprintDays.enrollmentId, enrollment.id),
+							eq(sprintDays.calendarDate, dateStr),
+						),
+					)
+					.limit(1);
+				if (existingRows[0]) {
+					await tx
+						.update(sprintDays)
+						.set({
+							dayType: "extended_pause",
+							pauseStatus: "approved",
+							pauseReviewRequestId: review.id,
+							pauseRecordId: updatedPause?.id ?? null,
+						})
+						.where(eq(sprintDays.id, existingRows[0].id));
+				} else {
+					await tx.insert(sprintDays).values({
+						enrollmentId: enrollment.id,
+						userId: enrollment.userId,
+						calendarDate: dateStr,
+						sprintWeekNumber: computeSprintWeekNumber(enrollment, dateStr),
+						dayType: "extended_pause",
+						pauseStatus: "approved",
+						pauseReviewRequestId: review.id,
+						pauseRecordId: updatedPause?.id ?? null,
+						plannedTasks: [],
+						focusedMinutes: 0,
+						isActiveDay: false,
+						scoreConfigId: scoringWeightsConfig.id,
+					});
+				}
+				updatedDatesSet.add(dateStr);
 			}
-			const existingRows = await tx
+		} else {
+			// On rejection: leave regular sprint_days untouched; restore any legacy pending_approval rows
+			const legacyPendingRows = await tx
 				.select()
 				.from(sprintDays)
 				.where(
 					and(
 						eq(sprintDays.enrollmentId, enrollment.id),
-						eq(sprintDays.calendarDate, dateStr),
+						eq(sprintDays.pauseReviewRequestId, review.id),
 					),
-				)
-				.limit(1);
-			if (existingRows[0]) {
+				);
+			const prefs = normalizeSprintPreferencesFromEnrollment(enrollment);
+			const studySet = new Set<number>(prefs.preferredStudyDays);
+			for (const row of legacyPendingRows) {
 				await tx
 					.update(sprintDays)
 					.set({
-						dayType: "extended_pause",
-						pauseStatus: nextPauseStatus,
-						pauseReviewRequestId: review.id,
+						dayType: studySet.has(getIsoWeekdayOfDateKey(row.calendarDate))
+							? "planned"
+							: "rest",
+						pauseStatus: "rejected",
+						pauseRecordId: null,
 					})
-					.where(eq(sprintDays.id, existingRows[0].id));
-			} else {
-				await tx.insert(sprintDays).values({
-					enrollmentId: enrollment.id,
-					userId: enrollment.userId,
-					calendarDate: dateStr,
-					sprintWeekNumber: computeSprintWeekNumber(enrollment, dateStr),
-					dayType: "extended_pause",
-					pauseStatus: nextPauseStatus,
-					pauseReviewRequestId: review.id,
-					plannedTasks: [],
-					focusedMinutes: 0,
-					isActiveDay: false,
-					scoreConfigId: scoringWeightsConfig.id,
-				});
+					.where(eq(sprintDays.id, row.id));
+				updatedDatesSet.add(row.calendarDate);
 			}
-			updatedDatesSet.add(dateStr);
 		}
 
 		const affectedDates = Array.from(updatedDatesSet).sort();
@@ -1366,6 +1684,7 @@ export async function reviewExtendedPauseRequest(
 						? "sprint.extended_pause_approved"
 						: "sprint.extended_pause_rejected",
 				metadata: {
+					pauseId: updatedPause?.id ?? null,
 					enrollmentId: enrollment.id,
 					learnerUserId: enrollment.userId,
 					careerTrackId: enrollment.careerTrackId,
@@ -1393,6 +1712,9 @@ export async function reviewExtendedPauseRequest(
 		return {
 			decision: input.decision,
 			reviewRequest: formatExtendedPauseRequestView(updatedReview),
+			pauseRecord: updatedPause
+				? formatSprintPauseRecordDto(updatedPause, todayDhaka)
+				: null,
 			affectedDaysCount: affectedDates.length,
 			affectedDates,
 			freshnessDecaySuspendedForApprovedDates: input.decision === "approved",
@@ -1412,8 +1734,482 @@ export async function reviewExtendedPauseRequest(
 	});
 }
 
+/**
+ * Early pause resumption & scheduled/pending pause cancellation (Phase 11):
+ * - Scheduled/approved future pause (`startDate > todayDhaka`) -> transitions to `'cancelled'`,
+ *   restores pre-marked future days, and refunds quota immediately.
+ * - Active pause (`startDate <= todayDhaka <= endDate`) -> transitions to `'resumed_early'`,
+ *   keeps `< todayDhaka` permanently paused (Consistency & Freshness preserved!), restores
+ *   `[todayDhaka..originalEndDate]` with `resumedEarly: true`, and rebalances remaining week days
+ *   within daily minute caps.
+ * - `approval_pending` pause -> cancels pause and resolves linked `review_requests` as withdrawn.
+ * - NEVER modifies `enrollments.passExpiresAt`.
+ */
+export async function resumePreparation(
+	learnerUserId: string,
+	enrollmentId: string,
+	pauseId?: string,
+	input?: ResumePauseBody,
+	asOfDate: Date = new Date(),
+): Promise<ResumePreparationResult> {
+	const db = getDb();
+	const todayDhaka = toDhakaDateString(asOfDate);
+
+	const txResult = await db.transaction(async (tx) => {
+		const enrollmentRows = await tx
+			.select()
+			.from(enrollments)
+			.where(eq(enrollments.id, enrollmentId))
+			.for("update")
+			.limit(1);
+
+		const enrollment = enrollmentRows[0];
+		if (!enrollment) {
+			throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+		}
+		if (enrollment.userId !== learnerUserId) {
+			throw new AppError(
+				403,
+				"ENROLLMENT_ACCESS_DENIED",
+				"You do not have permission to resume preparation on this enrollment.",
+			);
+		}
+		if (!hasActivePaidPass(enrollment, asOfDate)) {
+			throw new AppError(
+				403,
+				enrollment.accessTier === "paid_pass"
+					? "PASS_EXPIRED"
+					: "PAID_PASS_REQUIRED",
+				enrollment.accessTier === "paid_pass"
+					? "Your 3-Month Pass has expired. Purchase a new pass to resume preparation."
+					: "An active 3-Month Pass is required to resume Sprint preparation.",
+			);
+		}
+
+		let targetPause: SprintPause | undefined;
+		if (pauseId) {
+			const rows = await tx
+				.select()
+				.from(sprintPauses)
+				.where(
+					and(
+						eq(sprintPauses.id, pauseId),
+						eq(sprintPauses.enrollmentId, enrollment.id),
+					),
+				)
+				.for("update")
+				.limit(1);
+			targetPause = rows[0];
+			if (!targetPause) {
+				throw new AppError(
+					404,
+					"PAUSE_NOT_FOUND",
+					"Preparation pause record not found for this enrollment.",
+				);
+			}
+		} else {
+			const candidateRows = await tx
+				.select()
+				.from(sprintPauses)
+				.where(
+					and(
+						eq(sprintPauses.enrollmentId, enrollment.id),
+						inArray(sprintPauses.lifecycleState, [
+							"active",
+							"scheduled",
+							"approved",
+							"approval_pending",
+						]),
+					),
+				)
+				.orderBy(asc(sprintPauses.startDate))
+				.for("update");
+
+			targetPause =
+				candidateRows.find(
+					(p) =>
+						(p.lifecycleState === "active" ||
+							p.lifecycleState === "scheduled" ||
+							p.lifecycleState === "approved") &&
+						p.startDate <= todayDhaka &&
+						p.endDate >= todayDhaka,
+				) ??
+				candidateRows.find(
+					(p) =>
+						(p.lifecycleState === "scheduled" ||
+							p.lifecycleState === "approved") &&
+						p.startDate > todayDhaka,
+				) ??
+				candidateRows.find((p) => p.lifecycleState === "approval_pending");
+		}
+
+		if (!targetPause) {
+			throw new AppError(
+				409,
+				"NO_ACTIVE_OR_SCHEDULED_PAUSE",
+				"There is no active, scheduled, or pending pause to resume or cancel.",
+			);
+		}
+
+		if (
+			targetPause.lifecycleState === "completed" ||
+			targetPause.lifecycleState === "resumed_early" ||
+			targetPause.lifecycleState === "cancelled" ||
+			targetPause.lifecycleState === "declined"
+		) {
+			throw new AppError(
+				409,
+				"NO_ACTIVE_OR_SCHEDULED_PAUSE",
+				`Pause ${targetPause.id} is already ${targetPause.lifecycleState} and cannot be resumed or cancelled.`,
+			);
+		}
+
+		const prefs = normalizeSprintPreferencesFromEnrollment(enrollment);
+		const studySet = new Set<number>(prefs.preferredStudyDays);
+		const scoringWeightsConfig = await getActiveConfiguration(
+			"scoring_weights",
+			enrollment.careerTrackId,
+		);
+		const pauseLimitsConfig = await getActiveConfiguration(
+			"pause_limits",
+			enrollment.careerTrackId,
+		);
+
+		let updatedPause = targetPause;
+		let restoredDates: string[] = [];
+		let auditAction = "sprint.pause_resumed_early";
+
+		if (targetPause.lifecycleState === "approval_pending") {
+			auditAction = "sprint.pause_cancelled";
+			const updatedRows = await tx
+				.update(sprintPauses)
+				.set({
+					lifecycleState: "cancelled",
+					resumedAt: asOfDate,
+					note: input?.note ?? targetPause.note,
+				})
+				.where(eq(sprintPauses.id, targetPause.id))
+				.returning();
+			updatedPause = updatedRows[0] ?? targetPause;
+
+			if (targetPause.reviewRequestId) {
+				await tx
+					.update(reviewRequests)
+					.set({
+						status: "resolved",
+						resolutionNote:
+							input?.note ??
+							"Withdrawn by learner before Platform Admin review.",
+						resolvedAt: asOfDate,
+					})
+					.where(eq(reviewRequests.id, targetPause.reviewRequestId));
+			}
+		} else if (targetPause.startDate > todayDhaka) {
+			// Future scheduled/approved pause -> cancel cleanly and refund quota
+			auditAction = "sprint.pause_cancelled";
+			restoredDates = enumerateCalendarDates(
+				targetPause.startDate,
+				targetPause.endDate,
+			);
+
+			const updatedRows = await tx
+				.update(sprintPauses)
+				.set({
+					lifecycleState: "cancelled",
+					resumedAt: asOfDate,
+					note: input?.note ?? targetPause.note,
+				})
+				.where(eq(sprintPauses.id, targetPause.id))
+				.returning();
+			updatedPause = updatedRows[0] ?? targetPause;
+
+			if (restoredDates.length > 0) {
+				const linkedDays = await tx
+					.select()
+					.from(sprintDays)
+					.where(
+						and(
+							eq(sprintDays.enrollmentId, enrollment.id),
+							inArray(sprintDays.calendarDate, restoredDates),
+						),
+					);
+				for (const day of linkedDays) {
+					const isStudy = studySet.has(
+						getIsoWeekdayOfDateKey(day.calendarDate),
+					);
+					await tx
+						.update(sprintDays)
+						.set({
+							dayType: isStudy ? "planned" : "rest",
+							pauseStatus: "none",
+							pauseRecordId: null,
+							pauseReviewRequestId: null,
+						})
+						.where(eq(sprintDays.id, day.id));
+				}
+			}
+		} else {
+			// Active pause (startDate <= todayDhaka <= endDate) -> early resume from todayDhaka
+			auditAction = "sprint.pause_resumed_early";
+			restoredDates =
+				todayDhaka <= targetPause.endDate
+					? enumerateCalendarDates(todayDhaka, targetPause.endDate)
+					: [];
+
+			const yesterdayDhaka = addCalendarDays(todayDhaka, -1);
+			const hasPastPausedDays = targetPause.startDate <= yesterdayDhaka;
+			const nextEndDate = hasPastPausedDays
+				? yesterdayDhaka
+				: targetPause.startDate;
+			const keptDates = hasPastPausedDays
+				? enumerateCalendarDates(targetPause.startDate, yesterdayDhaka)
+				: [targetPause.startDate];
+			const nextCalendarDays = Math.max(1, keptDates.length);
+			const nextPrepDays = hasPastPausedDays
+				? countPreparationDaysInRange(keptDates, prefs.preferredStudyDays)
+				: 0;
+
+			const updatedRows = await tx
+				.update(sprintPauses)
+				.set({
+					lifecycleState: "resumed_early",
+					endDate: nextEndDate,
+					resumeDate: todayDhaka,
+					calendarDays: nextCalendarDays,
+					preparationDays: nextPrepDays,
+					resumedAt: asOfDate,
+					note: input?.note ?? targetPause.note,
+				})
+				.where(eq(sprintPauses.id, targetPause.id))
+				.returning();
+			updatedPause = updatedRows[0] ?? targetPause;
+
+			// Restore [todayDhaka..originalEndDate] on sprint_days while keeping < todayDhaka permanently paused!
+			if (restoredDates.length > 0) {
+				const toRestoreDays = await tx
+					.select()
+					.from(sprintDays)
+					.where(
+						and(
+							eq(sprintDays.enrollmentId, enrollment.id),
+							inArray(sprintDays.calendarDate, restoredDates),
+						),
+					);
+				for (const day of toRestoreDays) {
+					const isStudy = studySet.has(
+						getIsoWeekdayOfDateKey(day.calendarDate),
+					);
+					await tx
+						.update(sprintDays)
+						.set({
+							dayType: isStudy ? "planned" : "rest",
+							pauseStatus: "none",
+							pauseRecordId: null,
+							pauseReviewRequestId: null,
+							resumedEarly: true,
+						})
+						.where(eq(sprintDays.id, day.id));
+				}
+			}
+
+			// Rebalance remaining unlocked days in current week strictly within daily minute budgets
+			const currentWeekBounds = getDhakaWeekBoundsForDate(
+				enrollment,
+				todayDhaka,
+			);
+			const passExpiryDate = enrollment.passExpiresAt
+				? toDhakaDateString(enrollment.passExpiresAt)
+				: null;
+
+			const weekDaysRows = await tx
+				.select()
+				.from(sprintDays)
+				.where(
+					and(
+						eq(sprintDays.enrollmentId, enrollment.id),
+						inArray(sprintDays.calendarDate, currentWeekBounds.calendarDates),
+					),
+				)
+				.orderBy(asc(sprintDays.calendarDate));
+			const otherActivePauses = await tx
+				.select()
+				.from(sprintPauses)
+				.where(
+					and(
+						eq(sprintPauses.enrollmentId, enrollment.id),
+						inArray(sprintPauses.lifecycleState, [
+							"active",
+							"scheduled",
+							"approved",
+						]),
+						lte(sprintPauses.startDate, currentWeekBounds.weekEndDate),
+						gte(sprintPauses.endDate, currentWeekBounds.weekStartDate),
+					),
+				);
+
+			const otherPausedDates = new Set<string>();
+			for (const p of otherActivePauses) {
+				if (p.id === targetPause.id) {
+					continue;
+				}
+				let cStart = p.startDate;
+				if (cStart.localeCompare(currentWeekBounds.weekStartDate) < 0) {
+					cStart = currentWeekBounds.weekStartDate;
+				}
+				let cEnd = p.endDate;
+				if (cEnd.localeCompare(currentWeekBounds.weekEndDate) > 0) {
+					cEnd = currentWeekBounds.weekEndDate;
+				}
+				for (const d of enumerateDhakaDateKeys(cStart, cEnd)) {
+					otherPausedDates.add(d);
+				}
+			}
+
+			const rebalanced = rebalanceRemainingWeekDays({
+				currentDays: weekDaysRows,
+				weekBounds: currentWeekBounds,
+				todayDhaka,
+				passExpiryDate,
+				newPreferences: {
+					preferredStudyDays: prefs.preferredStudyDays,
+					dailyMinutes: prefs.dailyMinutes,
+					dailyMinuteOverrides: prefs.dailyMinuteOverrides,
+					preferredPace: prefs.preferredPace,
+				},
+				pausedDates: otherPausedDates,
+			});
+
+			const existingWeekByDate = new Map(
+				weekDaysRows.map((d) => [d.calendarDate, d]),
+			);
+			const restoredSet = new Set(restoredDates);
+
+			for (const draft of rebalanced.updatedDays) {
+				const existing = existingWeekByDate.get(draft.calendarDate);
+				const sprintWeekNumber = computeSprintWeekNumber(
+					enrollment,
+					draft.calendarDate,
+				);
+				if (existing) {
+					await tx
+						.update(sprintDays)
+						.set({
+							sprintWeekNumber,
+							dayType: draft.dayType,
+							plannedBudgetMinutes: draft.plannedBudgetMinutes,
+							daySummary: draft.daySummary,
+							plannedTasks: draft.plannedTasks,
+							resumedEarly:
+								existing.resumedEarly || restoredSet.has(draft.calendarDate),
+						})
+						.where(eq(sprintDays.id, existing.id));
+				} else {
+					await tx.insert(sprintDays).values({
+						enrollmentId: enrollment.id,
+						userId: enrollment.userId,
+						calendarDate: draft.calendarDate,
+						sprintWeekNumber,
+						dayType: draft.dayType,
+						pauseStatus: "none",
+						pauseReviewRequestId: null,
+						plannedBudgetMinutes: draft.plannedBudgetMinutes,
+						daySummary: draft.daySummary,
+						plannedTasks: draft.plannedTasks,
+						resumedEarly: restoredSet.has(draft.calendarDate),
+						focusedMinutes: 0,
+						isActiveDay: false,
+						scoreConfigId: scoringWeightsConfig.id,
+					});
+				}
+			}
+		}
+
+		const streak = await syncEnrollmentStreak(
+			enrollment,
+			scoringWeightsConfig.payload.activeDayMinMinutes,
+			asOfDate,
+			tx,
+		);
+
+		await recalculateEnrollmentScoring(enrollment.id, {
+			asOfDate,
+			dbOrTx: tx,
+		});
+
+		await recordAuditLog(
+			{
+				category: "admin_action",
+				actorUserId: learnerUserId,
+				targetType: "enrollment",
+				targetId: enrollment.id,
+				action: auditAction,
+				metadata: {
+					pauseId: updatedPause.id,
+					previousLifecycleState: targetPause.lifecycleState,
+					newLifecycleState: updatedPause.lifecycleState,
+					resumedOnDate: todayDhaka,
+					restoredDatesCount: restoredDates.length,
+					passExpiresAtUnchanged: true,
+					passExpiresAt: enrollment.passExpiresAt?.toISOString() ?? null,
+				},
+			},
+			tx,
+		);
+
+		const refreshedDays = await tx
+			.select()
+			.from(sprintDays)
+			.where(eq(sprintDays.enrollmentId, enrollment.id))
+			.orderBy(asc(sprintDays.calendarDate));
+		const refreshedPauses = await tx
+			.select()
+			.from(sprintPauses)
+			.where(eq(sprintPauses.enrollmentId, enrollment.id))
+			.orderBy(desc(sprintPauses.createdAt));
+
+		return {
+			enrollment,
+			updatedPause,
+			restoredDates,
+			refreshedDays,
+			refreshedPauses,
+			streak,
+			pauseLimits: pauseLimitsConfig.payload,
+		};
+	});
+
+	const pauseQuotas = await buildPauseQuotaSummary(
+		txResult.enrollment,
+		txResult.refreshedDays,
+		asOfDate,
+		txResult.refreshedPauses,
+	);
+	const passExpiryDate = txResult.enrollment.passExpiresAt
+		? toDhakaDateString(txResult.enrollment.passExpiresAt)
+		: null;
+	const pauseOverview = buildPauseOverviewDto({
+		pauses: txResult.refreshedPauses,
+		todayDhaka,
+		limits: txResult.pauseLimits,
+		passExpiryDate,
+	});
+
+	return {
+		enrollmentId: txResult.enrollment.id,
+		resumedOnDate: todayDhaka,
+		restoredDates: txResult.restoredDates,
+		pauseRecord: formatSprintPauseRecordDto(txResult.updatedPause, todayDhaka),
+		passExpiresAtUnchanged: true,
+		passExpiresAt: txResult.enrollment.passExpiresAt,
+		streak: txResult.streak,
+		pauseQuotas,
+		pauseOverview,
+	};
+}
+
 export const sprintPauseService = {
 	formatSprintDayView,
+	formatSprintDayViewForDate,
 	buildPauseQuotaSummary,
 	getEnrollmentPauseSummary,
 	declareSelfPause,
@@ -1422,4 +2218,5 @@ export const sprintPauseService = {
 	listEnrollmentExtendedPauseRequests,
 	listAdminExtendedPauseRequests,
 	reviewExtendedPauseRequest,
+	resumePreparation,
 };

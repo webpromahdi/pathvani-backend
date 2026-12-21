@@ -68,9 +68,42 @@ async function updateBatch(req: Request, res: Response): Promise<void> {
 	});
 }
 
+async function getMyBatch(req: Request, res: Response): Promise<void> {
+	if (!req.user) {
+		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
+	}
+
+	const batch = await batchService.getLearnerActiveBatch(req.user.id);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Learner Batch fetched successfully.",
+		data: { batch },
+	});
+}
+
+async function getLearnerBatchForEnrollment(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	if (!req.enrollment) {
+		throw new AppError(404, "ENROLLMENT_NOT_FOUND", "Enrollment not found.");
+	}
+
+	const batch = await batchService.getLearnerBatchForEnrollment(req.enrollment);
+
+	sendResponse(res, {
+		statusCode: 200,
+		message: "Learner Batch fetched successfully.",
+		data: { batch },
+	});
+}
+
 export const batchController = {
 	listBatches,
 	getBatchById,
 	createBatch,
 	updateBatch,
+	getMyBatch,
+	getLearnerBatchForEnrollment,
 };

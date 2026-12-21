@@ -21,6 +21,7 @@ export const reviewRequestTypeEnum = pgEnum("review_request_type", [
 	"subscription_extension",
 	"job_report",
 	"user_report",
+	"payment_risk_review",
 ]);
 
 export const reviewRequestStatusEnum = pgEnum("review_request_status", [

@@ -19,7 +19,11 @@ import {
 	recruiterCompanies,
 } from "./schema/recruitment.js";
 import { configurations, scoreLedger } from "./schema/scoring.js";
-import { sprintDays } from "./schema/sprint.js";
+import {
+	sprintDays,
+	sprintGenerations,
+	sprintPauses,
+} from "./schema/sprint.js";
 
 export const usersRelations = relations(users, ({ one, many }) => ({
 	recruiterCompany: one(recruiterCompanies, {
@@ -30,6 +34,8 @@ export const usersRelations = relations(users, ({ one, many }) => ({
 	missionAttempts: many(missionAttempts),
 	diagnosticReports: many(diagnosticReports),
 	sprintDays: many(sprintDays),
+	sprintGenerations: many(sprintGenerations),
+	sprintPauses: many(sprintPauses),
 	scoreLedgerEntries: many(scoreLedger),
 	candidateInterviews: many(mockInterviews, {
 		relationName: "candidate_interviews",
@@ -71,6 +77,7 @@ export const careerTracksRelations = relations(
 		enrollments: many(enrollments),
 		questMissions: many(questMissions),
 		diagnosticReports: many(diagnosticReports),
+		sprintGenerations: many(sprintGenerations),
 		configurations: many(configurations),
 		jobPosts: many(jobPosts),
 	}),
@@ -91,6 +98,7 @@ export const roleKnowledgePacksRelations = relations(
 		questMissions: many(questMissions),
 		missionAttempts: many(missionAttempts),
 		diagnosticReports: many(diagnosticReports),
+		sprintGenerations: many(sprintGenerations),
 		scorecards: many(scorecards),
 	}),
 );
@@ -144,6 +152,8 @@ export const enrollmentsRelations = relations(enrollments, ({ one, many }) => ({
 	missionAttempts: many(missionAttempts),
 	diagnosticReport: one(diagnosticReports),
 	sprintDays: many(sprintDays),
+	sprintGenerations: many(sprintGenerations),
+	sprintPauses: many(sprintPauses),
 	scoreLedgerEntries: many(scoreLedger),
 	mockInterviews: many(mockInterviews),
 	readinessPassports: many(readinessPassports),
@@ -223,6 +233,47 @@ export const diagnosticReportsRelations = relations(
 	}),
 );
 
+export const sprintGenerationsRelations = relations(
+	sprintGenerations,
+	({ one }) => ({
+		enrollment: one(enrollments, {
+			fields: [sprintGenerations.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [sprintGenerations.userId],
+			references: [users.id],
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [sprintGenerations.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [sprintGenerations.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+	}),
+);
+
+export const sprintPausesRelations = relations(
+	sprintPauses,
+	({ one, many }) => ({
+		enrollment: one(enrollments, {
+			fields: [sprintPauses.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [sprintPauses.userId],
+			references: [users.id],
+		}),
+		reviewRequest: one(reviewRequests, {
+			fields: [sprintPauses.reviewRequestId],
+			references: [reviewRequests.id],
+		}),
+		sprintDays: many(sprintDays),
+	}),
+);
+
 export const sprintDaysRelations = relations(sprintDays, ({ one }) => ({
 	enrollment: one(enrollments, {
 		fields: [sprintDays.enrollmentId],
@@ -235,6 +286,10 @@ export const sprintDaysRelations = relations(sprintDays, ({ one }) => ({
 	pauseReviewRequest: one(reviewRequests, {
 		fields: [sprintDays.pauseReviewRequestId],
 		references: [reviewRequests.id],
+	}),
+	pauseRecord: one(sprintPauses, {
+		fields: [sprintDays.pauseRecordId],
+		references: [sprintPauses.id],
 	}),
 	scoreConfig: one(configurations, {
 		fields: [sprintDays.scoreConfigId],

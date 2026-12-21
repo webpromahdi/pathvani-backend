@@ -118,17 +118,44 @@ export const xpCapsPayloadSchema = z
 	})
 	.strict();
 
+export const passBenefitSchema = z
+	.object({
+		id: z.string().trim().min(1).max(64),
+		label: z.string().trim().min(2).max(160),
+	})
+	.strict();
+
+export type PassBenefit = z.infer<typeof passBenefitSchema>;
+
+export const DEFAULT_THREE_MONTH_PASS_BENEFITS: readonly PassBenefit[] = [
+	{ id: "sprint", label: "Personalized weekly Sprint" },
+	{ id: "career_quest", label: "Career Quest & practice" },
+	{ id: "ai_coach", label: "AI Coach & feedback" },
+	{ id: "peer_interviews", label: "Peer mock interviews & Squad Rooms" },
+	{ id: "cv_studio", label: "CV Studio" },
+	{ id: "pro_interviews", label: "Professional mock interviews" },
+	{ id: "readiness_passport", label: "Readiness Passport eligibility" },
+] as const;
+
 export const subscriptionPlansPayloadSchema = z
 	.object({
 		threeMonthPass: z
 			.object({
+				planName: z.string().trim().min(2).max(120).default("3-Month Pass"),
+				durationMonths: z.number().int().min(1).max(12).default(3),
 				durationDays: z.number().int().min(30).max(365),
 				pricePoisha: z.number().int().positive(),
 				currency: z.literal("BDT"),
+				isIllustrative: z.boolean().default(true),
 				maxProInterviewsTotal: z.number().int().min(1).max(52),
 				maxProInterviewsPerWeek: z.number().int().min(1).max(7),
 				interviewDurationMinutes: z.number().int().min(5).max(60),
 				refundCutoffCompletedProInterviews: z.number().int().min(0).max(20),
+				benefits: z.array(passBenefitSchema).optional(),
+				serviceConditions: z
+					.array(z.string().trim().min(5).max(500))
+					.optional(),
+				refundPolicyDisclosure: z.string().trim().min(10).max(1200).optional(),
 			})
 			.strict(),
 	})
@@ -235,13 +262,26 @@ export const DEFAULT_CONFIGURATION_PAYLOADS: ConfigurationPayloadMap = {
 	},
 	subscription_plans: {
 		threeMonthPass: {
+			planName: "3-Month Pass",
+			durationMonths: 3,
 			durationDays: 90,
 			pricePoisha: 299900,
 			currency: "BDT",
+			isIllustrative: true,
 			maxProInterviewsTotal: 13,
 			maxProInterviewsPerWeek: 1,
 			interviewDurationMinutes: 10,
 			refundCutoffCompletedProInterviews: 3,
+			benefits: [...DEFAULT_THREE_MONTH_PASS_BENEFITS],
+			serviceConditions: [
+				"One-time payment valid for 3 calendar months (Asia/Dhaka) with no automatic renewal.",
+				"Successful payment automatically places you into an eligible open Batch for your selected Career Track.",
+				"Includes up to 13 professional Mock Interviews (1 per eligible week, 10 minutes each); unused weeks do not carry forward.",
+				"Preparation pauses protect Consistency and Freshness but do not extend pass expiry.",
+				"When a pass expires, your diagnostic results, score history, achievements, valid Readiness Passports, and eligible Verified Jobs access remain preserved.",
+			],
+			refundPolicyDisclosure:
+				"Refund review is eligible only before completing 3 professional mock interviews, or for verified Pathvani service-delivery failures.",
 		},
 	},
 	ai_limits: {

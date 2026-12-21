@@ -5,6 +5,7 @@ import { recordAuditLog } from "../../modules/audit-log/audit-log.service.js";
 import {
 	type ConfigType,
 	DEFAULT_CONFIGURATION_PAYLOADS,
+	subscriptionPlansPayloadSchema,
 } from "../../modules/configuration/configuration.validation.js";
 import { hashPassword } from "../../utils/password.js";
 import { closeDb, getDb } from "../index.js";
@@ -135,12 +136,17 @@ async function ensureDefaultConfigurations(
 			continue;
 		}
 
+		const normalizedPayload =
+			configType === "subscription_plans"
+				? subscriptionPlansPayloadSchema.parse(payload)
+				: payload;
+
 		await db.insert(configurations).values({
 			configType,
 			careerTrackId: null,
 			version: 1,
 			isActive: true,
-			payload,
+			payload: normalizedPayload,
 			createdBy,
 			effectiveFrom: new Date(),
 		});

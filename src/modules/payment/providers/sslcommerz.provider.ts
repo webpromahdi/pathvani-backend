@@ -135,6 +135,50 @@ export function inferProviderFromSslCommerzChannel(
 	return fallback;
 }
 
+export function extractSafePaymentMethodLabel(
+	cardIssuer?: string,
+	cardType?: string,
+	cardBrand?: string,
+): string | null {
+	const combined =
+		`${cardType ?? ""} ${cardIssuer ?? ""} ${cardBrand ?? ""}`.toLowerCase();
+	if (!combined.trim()) {
+		return null;
+	}
+	if (combined.includes("bkash")) {
+		return "bKash";
+	}
+	if (combined.includes("nagad")) {
+		return "Nagad";
+	}
+	if (combined.includes("rocket")) {
+		return "Rocket";
+	}
+	if (combined.includes("upay")) {
+		return "Upay";
+	}
+	if (combined.includes("visa")) {
+		return "Visa";
+	}
+	if (combined.includes("master")) {
+		return "Mastercard";
+	}
+	if (combined.includes("amex") || combined.includes("american express")) {
+		return "American Express";
+	}
+	if (combined.includes("nexus")) {
+		return "NexusPay";
+	}
+
+	const raw = (cardIssuer || cardType || cardBrand || "").trim();
+	// Strip any accidental digit sequences (e.g. masked PAN fragments) before storing
+	const sanitized = raw
+		.replace(/\d{4,}/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	return sanitized ? sanitized.slice(0, 60) : null;
+}
+
 function toPoishaFromDecimalString(
 	value: string | undefined,
 ): number | undefined {
@@ -162,8 +206,12 @@ export function verifySslCommerzIpnSignature(
 	const verifyKey =
 		typeof payload.verify_key === "string" ? payload.verify_key.trim() : "";
 
-	if (!verifySign || !verifyKey) {
+	if (!verifySign && !verifyKey) {
 		return null;
+	}
+
+	if (!verifySign || !verifyKey) {
+		return false;
 	}
 
 	const password = storePassword ?? getEnvConfig().SSL_COMMERZ_STORE_PASSWORD;
@@ -209,6 +257,7 @@ export function verifySslCommerzIpnSignature(
 export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 	readonly gatewayDriver = "sslcommerz" as const;
 	readonly supportedProviders: readonly PaymentProviderName[] = [
+		"sslcommerz",
 		"bkash",
 		"nagad",
 		"card",
@@ -276,7 +325,8 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 		});
 
 		const shouldRestrictChannel =
-			input.restrictChannel ?? creds.restrictChannel;
+			(input.restrictChannel ?? creds.restrictChannel) &&
+			input.provider !== "sslcommerz";
 		if (shouldRestrictChannel) {
 			const multiCardName = mapProviderToMultiCardName(input.provider);
 			if (multiCardName) {
@@ -484,11 +534,13 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 		}
 
 		if (validationData.tran_id !== input.providerRef) {
-			throw new AppError(
-				409,
-				"PAYMENT_REFERENCE_MISMATCH",
-				"SSLCommerz validation transaction reference does not match this payment.",
-			);
+			return {
+				verified: false,
+				outcome: "failed",
+				resolvedProvider: input.provider,
+				failureReason:
+					"REFERENCE_MISMATCH: SSLCommerz validation transaction reference does not match this payment.",
+			};
 		}
 
 		const validatedCurrency = (
@@ -496,23 +548,25 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 			validationData.currency ??
 			""
 		).toUpperCase();
-		if (validatedCurrency && validatedCurrency !== input.expectedCurrency) {
-			throw new AppError(
-				409,
-				"PAYMENT_CURRENCY_MISMATCH",
-				`Expected currency ${input.expectedCurrency}, but SSLCommerz reported ${validatedCurrency}.`,
-			);
+		if (validatedCurrency !== input.expectedCurrency) {
+			return {
+				verified: false,
+				outcome: "failed",
+				resolvedProvider: input.provider,
+				failureReason: `AMOUNT_OR_CURRENCY_MISMATCH: Expected currency ${input.expectedCurrency}, received ${validatedCurrency || "UNKNOWN"}.`,
+			};
 		}
 
 		const validatedPoisha =
 			toPoishaFromDecimalString(validationData.currency_amount) ??
 			toPoishaFromDecimalString(validationData.amount);
 		if (validatedPoisha !== input.expectedAmountPoisha) {
-			throw new AppError(
-				409,
-				"PAYMENT_AMOUNT_MISMATCH",
-				"Validated payment amount from SSLCommerz does not match the expected 3-Month Pass price.",
-			);
+			return {
+				verified: false,
+				outcome: "failed",
+				resolvedProvider: input.provider,
+				failureReason: `AMOUNT_OR_CURRENCY_MISMATCH: Expected ${input.expectedAmountPoisha} poisha, received ${validatedPoisha ?? "invalid"}.`,
+			};
 		}
 
 		const resolvedProvider = inferProviderFromSslCommerzChannel(
@@ -520,6 +574,21 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 			validationData.card_brand,
 			input.provider,
 		);
+		const paymentMethodLabel = extractSafePaymentMethodLabel(
+			validationData.card_issuer,
+			validationData.card_type,
+			validationData.card_brand,
+		);
+
+		const parsedRiskLevel = Number(validationData.risk_level ?? 0);
+		const riskLevel = Number.isFinite(parsedRiskLevel) ? parsedRiskLevel : 1;
+		const riskTitle =
+			typeof validationData.risk_title === "string" &&
+			validationData.risk_title.trim().length > 0
+				? validationData.risk_title.trim()
+				: riskLevel >= 1
+					? "Flagged for risk review by SSLCommerz"
+					: "Safe";
 
 		const proof: GatewayProofMetadata = {
 			valId: validationData.val_id ?? valId,
@@ -528,18 +597,35 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 			cardBrand: validationData.card_brand,
 			cardIssuer: validationData.card_issuer,
 			cardIssuerCountry: validationData.card_issuer_country,
+			paymentMethodLabel,
 			storeAmount: validationData.store_amount,
-			riskLevel: validationData.risk_level,
-			riskTitle: validationData.risk_title,
+			riskLevel: String(riskLevel),
+			riskTitle,
 			validatedOn: validationData.validated_on,
 			settledVia: input.source,
 			verifiedAt: new Date().toISOString(),
 		};
 
+		if (riskLevel >= 1) {
+			return {
+				verified: false,
+				outcome: "risk_hold",
+				resolvedProvider,
+				riskLevel,
+				riskTitle,
+				paymentMethodLabel,
+				failureReason: `Transaction held for manual risk review (risk_level=${riskLevel}: ${riskTitle}).`,
+				proof,
+			};
+		}
+
 		return {
 			verified: true,
 			outcome: "completed",
 			resolvedProvider,
+			riskLevel: 0,
+			riskTitle,
+			paymentMethodLabel,
 			proof,
 		};
 	}

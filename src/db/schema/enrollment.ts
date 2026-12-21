@@ -46,10 +46,55 @@ export const intakeProfileJsonSchema = z.object({
 	weeklyHours: z.string().max(40).optional(),
 	preferredSchedule: z.string().max(80).optional(),
 	preferredStudyDays: z.array(z.number().int().min(1).max(7)).optional(),
+	dailyMinutes: z.number().int().min(10).max(240).optional(),
+	dailyMinuteOverrides: z
+		.record(z.string(), z.number().int().min(10).max(240))
+		.optional(),
+	preparationGoal: z
+		.enum([
+			"balanced",
+			"fundamentals",
+			"problem_solving",
+			"interview_performance",
+			"upcoming_interview",
+		])
+		.optional(),
+	upcomingInterviewDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
 	preparationPreferences: z.array(z.string().max(120)).optional(),
 });
 
 export type IntakeProfileJson = z.infer<typeof intakeProfileJsonSchema>;
+
+export const pendingScheduleChangeJsonSchema = z.object({
+	effectiveWeekStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	preferredStudyDays: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+	dailyMinutes: z.number().int().min(10).max(240),
+	dailyMinuteOverrides: z
+		.record(z.string(), z.number().int().min(10).max(240))
+		.default({}),
+	preferredPace: z.enum(["relaxed", "standard", "intensive"]),
+	preparationGoal: z.enum([
+		"balanced",
+		"fundamentals",
+		"problem_solving",
+		"interview_performance",
+		"upcoming_interview",
+	]),
+	upcomingInterviewDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable(),
+	totalWeeklyMinutes: z.number().int().positive(),
+	updatedAt: z.string(),
+});
+
+export type PendingScheduleChangeJson = z.infer<
+	typeof pendingScheduleChangeJsonSchema
+>;
 
 export const intakeDraftJsonSchema = z.object({
 	targetRole: z.string().max(160).optional(),
@@ -146,12 +191,19 @@ export const enrollments = pgTable(
 		batchId: uuid("batch_id").references(() => batches.id, {
 			onDelete: "set null",
 		}),
+		batchJoinedAt: timestamp("batch_joined_at", { withTimezone: true }),
 		squadId: uuid("squad_id").references((): AnyPgColumn => squads.id, {
 			onDelete: "set null",
 		}),
 		accessTier: accessTierEnum("access_tier").default("free").notNull(),
 		passStartedAt: timestamp("pass_started_at", { withTimezone: true }),
 		passExpiresAt: timestamp("pass_expires_at", { withTimezone: true }),
+		sprintSetupCompletedAt: timestamp("sprint_setup_completed_at", {
+			withTimezone: true,
+		}),
+		pendingScheduleChange: jsonb(
+			"pending_schedule_change",
+		).$type<PendingScheduleChangeJson | null>(),
 		status: enrollmentStatusEnum("status").default("active").notNull(),
 		intakeProfile: jsonb("intake_profile")
 			.$type<IntakeProfileJson>()
