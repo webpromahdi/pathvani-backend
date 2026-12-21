@@ -1,6 +1,8 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import {
+	type RoleKnowledgeChunk,
+	roleKnowledgeChunks,
 	type ScoringGuideJson,
 	type SkillNode,
 	skillNodes,
@@ -9,19 +11,37 @@ import {
 	type QuestMission,
 	questMissions,
 } from "../../db/schema/quest-mission.js";
-import { truncateToTokenBudget } from "../../lib/ai/token-budget.js";
+import {
+	estimateTokens,
+	truncateToTokenBudget,
+} from "../../lib/ai/token-budget.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 
 export type RagDifficultyFilter = QuestMission["difficulty"];
+export type RagChunkSectionType = RoleKnowledgeChunk["sectionType"];
 
 export interface RetrievePackContextInput {
 	careerTrackId: string;
 	skillNodeIds?: string[];
 	difficulty?: RagDifficultyFilter;
 	queryText?: string;
+	sectionTypes?: RagChunkSectionType[];
 	maxSkillNodes?: number;
 	maxMissions?: number;
+	maxChunks?: number;
 	maxContextTokens?: number;
+	/** Exclude answer-key-sensitive chunks (e.g., pre-submission assessment mode, Doc §11.1). */
+	excludeAnswerKeys?: boolean;
+}
+
+export interface RetrievedPackChunkRef {
+	id: string;
+	externalCode: string;
+	sectionType: RagChunkSectionType;
+	skillCode: string | null;
+	conceptCode: string | null;
+	title: string;
+	tokenCount: number;
 }
 
 export interface RetrievedPackContext {
@@ -45,6 +65,7 @@ export interface RetrievedPackContext {
 		weight: string;
 	}>;
 	retrievedMissionIds: string[];
+	retrievedChunks: RetrievedPackChunkRef[];
 	/** Compact, deterministic, prompt-cache-friendly grounding block for the system prompt. */
 	contextText: string;
 	estimatedTokens: number;
@@ -53,7 +74,17 @@ export interface RetrievedPackContext {
 
 const DEFAULT_MAX_SKILL_NODES = 18;
 const DEFAULT_MAX_MISSIONS = 5;
+const DEFAULT_MAX_CHUNKS = 8;
 const DEFAULT_MAX_CONTEXT_TOKENS = 1800;
+
+const DEFAULT_HIGH_SIGNAL_SECTIONS: readonly RagChunkSectionType[] = [
+	"concept_record",
+	"scoring_guide",
+	"workplace_task",
+	"interview_question",
+	"common_misconceptions",
+	"proficiency_expectation",
+];
 
 function extractSearchTerms(queryText: string): string[] {
 	const words = queryText
@@ -89,6 +120,38 @@ function scoreSkillNodeRelevance(
 		}
 	}
 	return score;
+}
+
+function collectDescendantNodeIds(
+	allNodes: readonly SkillNode[],
+	seedNodeIds: readonly string[],
+): string[] {
+	const childrenByParent = new Map<string, string[]>();
+	for (const node of allNodes) {
+		if (node.parentId) {
+			const bucket = childrenByParent.get(node.parentId) ?? [];
+			bucket.push(node.id);
+			childrenByParent.set(node.parentId, bucket);
+		}
+	}
+
+	const visited = new Set<string>(seedNodeIds);
+	const queue = [...seedNodeIds];
+	while (queue.length > 0) {
+		const current = queue.shift();
+		if (!current) {
+			continue;
+		}
+		const children = childrenByParent.get(current) ?? [];
+		for (const childId of children) {
+			if (!visited.has(childId)) {
+				visited.add(childId);
+				queue.push(childId);
+			}
+		}
+	}
+
+	return Array.from(visited);
 }
 
 function selectScopedSkillNodes(
@@ -201,12 +264,190 @@ function formatApprovedMissionReference(mission: QuestMission): string {
 	return parts.join("\n");
 }
 
+function buildSanitizedOrTsQuery(queryText: string): string | null {
+	const tokens = queryText
+		.toLowerCase()
+		.replace(/[^a-z0-9\s]/g, " ")
+		.split(/\s+/)
+		.filter((w) => w.length >= 2)
+		.slice(0, 12);
+	const unique = Array.from(new Set(tokens));
+	if (unique.length === 0) {
+		return null;
+	}
+	return unique.join(" | ");
+}
+
+function truncateCompact(value: string, maxChars: number): string {
+	const cleaned = value.replace(/\s+/g, " ").trim();
+	if (cleaned.length <= maxChars) {
+		return cleaned;
+	}
+	return `${cleaned.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+}
+
+function formatKnowledgeChunkCompact(chunk: RoleKnowledgeChunk): string {
+	const tags = [
+		chunk.externalCode,
+		chunk.sectionType,
+		chunk.skillCode,
+		chunk.difficulty,
+	]
+		.filter((v): v is string => Boolean(v))
+		.join(" | ");
+	return `[${tags}] ${chunk.title}\n${chunk.content}`;
+}
+
+async function fetchCandidateKnowledgeChunks(params: {
+	packId: string;
+	expandedNodeIds: string[];
+	input: RetrievePackContextInput;
+}): Promise<RoleKnowledgeChunk[]> {
+	const maxChunks = params.input.maxChunks ?? DEFAULT_MAX_CHUNKS;
+	if (maxChunks <= 0) {
+		return [];
+	}
+
+	const db = getDb();
+	const baseConditions: SQL[] = [eq(roleKnowledgeChunks.packId, params.packId)];
+
+	const allowedSections =
+		params.input.sectionTypes && params.input.sectionTypes.length > 0
+			? params.input.sectionTypes
+			: [...DEFAULT_HIGH_SIGNAL_SECTIONS];
+	baseConditions.push(
+		inArray(roleKnowledgeChunks.sectionType, allowedSections),
+	);
+
+	if (params.input.difficulty) {
+		const diffFilter = or(
+			eq(roleKnowledgeChunks.difficulty, params.input.difficulty),
+			sql`${roleKnowledgeChunks.difficulty} IS NULL`,
+		);
+		if (diffFilter) {
+			baseConditions.push(diffFilter);
+		}
+	}
+
+	if (params.input.excludeAnswerKeys) {
+		baseConditions.push(
+			sql`COALESCE((${roleKnowledgeChunks.metadata}->>'isAnswerKeySensitive')::boolean, false) = false`,
+		);
+	}
+
+	const hasExplicitScope =
+		Boolean(
+			params.input.skillNodeIds && params.input.skillNodeIds.length > 0,
+		) && params.expandedNodeIds.length > 0;
+	const queryText = params.input.queryText?.trim();
+	const collected: RoleKnowledgeChunk[] = [];
+	const seenIds = new Set<string>();
+
+	const appendUnique = (rows: readonly RoleKnowledgeChunk[]): void => {
+		for (const row of rows) {
+			if (seenIds.has(row.id)) {
+				continue;
+			}
+			seenIds.add(row.id);
+			collected.push(row);
+			if (collected.length >= maxChunks * 2) {
+				break;
+			}
+		}
+	};
+
+	// Strategy 1: Native PostgreSQL Full-Text Search (GIN index) when queryText is provided
+	if (queryText) {
+		const orTsQuery = buildSanitizedOrTsQuery(queryText);
+		if (orTsQuery) {
+			const tsVectorExpr = sql`to_tsvector('english', ${roleKnowledgeChunks.title} || ' ' || ${roleKnowledgeChunks.content})`;
+			const tsQueryExpr = sql`to_tsquery('english', ${orTsQuery})`;
+			const ftsConditions: SQL[] = [
+				...baseConditions,
+				sql`${tsVectorExpr} @@ ${tsQueryExpr}`,
+			];
+
+			if (hasExplicitScope) {
+				ftsConditions.push(
+					inArray(roleKnowledgeChunks.skillNodeId, params.expandedNodeIds),
+				);
+			}
+
+			const ftsRows = await db
+				.select()
+				.from(roleKnowledgeChunks)
+				.where(and(...ftsConditions))
+				.orderBy(
+					desc(sql`ts_rank_cd(${tsVectorExpr}, ${tsQueryExpr})`),
+					asc(roleKnowledgeChunks.sortOrder),
+				)
+				.limit(maxChunks * 2);
+			appendUnique(ftsRows);
+
+			// If scoped FTS was too narrow, broaden FTS across the entire active pack
+			if (collected.length < maxChunks && hasExplicitScope) {
+				const broadFtsRows = await db
+					.select()
+					.from(roleKnowledgeChunks)
+					.where(and(...baseConditions, sql`${tsVectorExpr} @@ ${tsQueryExpr}`))
+					.orderBy(
+						desc(sql`ts_rank_cd(${tsVectorExpr}, ${tsQueryExpr})`),
+						asc(roleKnowledgeChunks.sortOrder),
+					)
+					.limit(maxChunks * 2);
+				appendUnique(broadFtsRows);
+			}
+		}
+	}
+
+	// Strategy 2: Deterministic structural lookup scoped to selected Skill/Concept nodes
+	if (collected.length < maxChunks) {
+		const structuralConditions: SQL[] = [...baseConditions];
+		if (params.expandedNodeIds.length > 0) {
+			structuralConditions.push(
+				inArray(roleKnowledgeChunks.skillNodeId, params.expandedNodeIds),
+			);
+		}
+
+		// Prioritize scoring guides & concept records first for compact grounding
+		const sectionPriorityExpr = sql<number>`CASE ${roleKnowledgeChunks.sectionType}
+			WHEN 'scoring_guide' THEN 1
+			WHEN 'concept_record' THEN 2
+			WHEN 'common_misconceptions' THEN 3
+			WHEN 'proficiency_expectation' THEN 4
+			WHEN 'workplace_task' THEN 5
+			WHEN 'interview_question' THEN 6
+			ELSE 7
+		END`;
+
+		const relevancePriorityExpr = sql<number>`CASE ${roleKnowledgeChunks.roleRelevance}
+			WHEN 'essential' THEN 1
+			WHEN 'recommended' THEN 2
+			WHEN 'optional' THEN 3
+			ELSE 4
+		END`;
+
+		const structuralRows = await db
+			.select()
+			.from(roleKnowledgeChunks)
+			.where(and(...structuralConditions))
+			.orderBy(
+				asc(sectionPriorityExpr),
+				asc(relevancePriorityExpr),
+				asc(roleKnowledgeChunks.sortOrder),
+			)
+			.limit(maxChunks * 2);
+		appendUnique(structuralRows);
+	}
+
+	return collected;
+}
+
 /**
- * Phase 1 DB-Only Scoped RAG Retriever (Doc §10.2 & §11.4).
+ * DB-Only Scoped RAG Retriever (Doc §10.2 & §11.4).
  * Strictly retrieves approved PostgreSQL Role Knowledge Pack data (no online search),
- * formats it compactly for prompt-cache efficiency, and enforces a hard token budget.
- * Designed behind one clean interface so Stage 8/14 can layer `pgvector` semantic
- * retrieval underneath without changing any callers.
+ * pulls compact atomic chunks from `role_knowledge_chunks` via structural filtering and
+ * PostgreSQL GIN Full-Text Search, and enforces a hard token budget with zero wasted tokens.
  */
 export async function retrievePackContext(
 	input: RetrievePackContextInput,
@@ -229,6 +470,12 @@ export async function retrievePackContext(
 	);
 	const selectedNodeIds = selectedNodes.map((n) => n.id);
 
+	const scopeSeedIds =
+		input.skillNodeIds && input.skillNodeIds.length > 0
+			? input.skillNodeIds
+			: selectedNodeIds;
+	const expandedNodeIds = collectDescendantNodeIds(allNodes, scopeSeedIds);
+
 	const missionConditions = [
 		eq(questMissions.careerTrackId, careerTrack.id),
 		eq(questMissions.packId, activePack.id),
@@ -240,31 +487,45 @@ export async function retrievePackContext(
 	}
 
 	if (input.skillNodeIds && input.skillNodeIds.length > 0) {
-		missionConditions.push(inArray(questMissions.skillNodeId, selectedNodeIds));
+		missionConditions.push(
+			inArray(
+				questMissions.skillNodeId,
+				expandedNodeIds.length > 0 ? expandedNodeIds : selectedNodeIds,
+			),
+		);
 	}
 
 	const maxMissions = input.maxMissions ?? DEFAULT_MAX_MISSIONS;
-	const approvedMissions =
+	const [approvedMissions, candidateChunks] = await Promise.all([
 		maxMissions > 0
-			? await db
+			? db
 					.select()
 					.from(questMissions)
 					.where(and(...missionConditions))
 					.orderBy(asc(questMissions.difficulty), asc(questMissions.title))
 					.limit(maxMissions)
-			: [];
+			: Promise.resolve([]),
+		fetchCandidateKnowledgeChunks({
+			packId: activePack.id,
+			expandedNodeIds,
+			input,
+		}),
+	]);
 
-	const sections: string[] = [
+	const baseSections: string[] = [
 		`=== ROLE KNOWLEDGE PACK ===`,
 		`Career Track: ${careerTrack.name} (${careerTrack.category})`,
 		`Pack Version: ${activePack.version} (ID: ${activePack.id})`,
-		`Role Overview: ${careerTrack.description}`,
+		`Role Overview: ${truncateCompact(careerTrack.description, 320)}`,
 		`\n=== APPROVED SCORING GUIDE ===`,
 		formatScoringGuideCompact(activePack.scoringGuide),
 	];
 
 	if (selectedNodes.length > 0) {
-		const skillLines = selectedNodes.map((node) => {
+		// Keep hierarchy compact when rich knowledge chunks are available so chunks get >=50% of the token budget.
+		const hasChunks = candidateChunks.length > 0;
+		const displayNodes = hasChunks ? selectedNodes.slice(0, 10) : selectedNodes;
+		const skillLines = displayNodes.map((node) => {
 			const flags = [
 				node.nodeType,
 				node.isMustHave ? "must-have" : null,
@@ -272,21 +533,55 @@ export async function retrievePackContext(
 			]
 				.filter(Boolean)
 				.join(", ");
-			const desc = node.description ? ` — ${node.description}` : "";
+			const desc = node.description
+				? ` — ${truncateCompact(node.description, hasChunks ? 90 : 180)}`
+				: "";
 			return `- [${node.id}] ${node.name} (${flags})${desc}`;
 		});
-		sections.push(`\n=== SCOPED SKILL HIERARCHY ===\n${skillLines.join("\n")}`);
+		baseSections.push(
+			`\n=== SCOPED SKILL HIERARCHY ===\n${skillLines.join("\n")}`,
+		);
 	}
 
 	if (approvedMissions.length > 0) {
 		const missionLines = approvedMissions.map(formatApprovedMissionReference);
-		sections.push(
+		baseSections.push(
 			`\n=== APPROVED REFERENCE CONCEPTS ===\n${missionLines.join("\n")}`,
 		);
 	}
 
 	const maxContextTokens = input.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS;
-	const bounded = truncateToTokenBudget(sections.join("\n"), maxContextTokens);
+	const maxChunks = input.maxChunks ?? DEFAULT_MAX_CHUNKS;
+
+	// Token-aware chunk packing: only include complete chunks that fit within remaining budget
+	const baseText = baseSections.join("\n");
+	let remainingTokens = maxContextTokens - estimateTokens(baseText) - 20;
+	const packedChunks: RoleKnowledgeChunk[] = [];
+	const packedChunkBlocks: string[] = [];
+
+	for (const chunk of candidateChunks) {
+		if (packedChunks.length >= maxChunks) {
+			break;
+		}
+		const formatted = formatKnowledgeChunkCompact(chunk);
+		const blockTokens = estimateTokens(formatted) + 4;
+		if (blockTokens <= remainingTokens) {
+			packedChunks.push(chunk);
+			packedChunkBlocks.push(formatted);
+			remainingTokens -= blockTokens;
+		}
+	}
+
+	if (packedChunkBlocks.length > 0) {
+		baseSections.push(
+			`\n=== SCOPED ROLE KNOWLEDGE CHUNKS ===\n${packedChunkBlocks.join("\n\n")}`,
+		);
+	}
+
+	const bounded = truncateToTokenBudget(
+		baseSections.join("\n"),
+		maxContextTokens,
+	);
 
 	return {
 		careerTrackId: careerTrack.id,
@@ -309,6 +604,15 @@ export async function retrievePackContext(
 			weight: node.weight,
 		})),
 		retrievedMissionIds: approvedMissions.map((m) => m.id),
+		retrievedChunks: packedChunks.map((chunk) => ({
+			id: chunk.id,
+			externalCode: chunk.externalCode,
+			sectionType: chunk.sectionType,
+			skillCode: chunk.skillCode,
+			conceptCode: chunk.conceptCode,
+			title: chunk.title,
+			tokenCount: chunk.tokenCount,
+		})),
 		contextText: bounded.text,
 		estimatedTokens: bounded.estimatedTokens,
 		truncated: bounded.truncated,

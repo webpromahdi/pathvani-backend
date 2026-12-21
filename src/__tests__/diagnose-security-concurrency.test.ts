@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import zlib from "node:zlib";
+import { validateCvBuffer } from "../lib/storage/cv-storage.service.js";
 import {
 	DefaultCvTextExtractor,
 	isValidDocxZip,
 } from "../lib/storage/cv-text-extractor.js";
-import { validateCvBuffer } from "../lib/storage/cv-storage.service.js";
 import { SandboxStorageAdapter } from "../lib/storage/sandbox-storage.adapter.js";
 import {
 	diagnosticQuestionSetOutputSchema,
@@ -15,11 +15,11 @@ import {
 } from "../modules/ai-gateway/ai-gateway.validation.js";
 import { PROMPT_REGISTRY } from "../modules/ai-gateway/prompts/registry.js";
 import type { RetrievedPackContext } from "../modules/ai-gateway/rag.service.js";
-import { rankDiagnosticPriorities } from "../modules/diagnose/diagnose-priorities.service.js";
 import {
 	saveDiagnosticDraftBodySchema,
 	submitDiagnosticBodySchema,
 } from "../modules/diagnose/diagnose.validation.js";
+import { rankDiagnosticPriorities } from "../modules/diagnose/diagnose-priorities.service.js";
 import {
 	completeIntakeProfileSchema,
 	saveIntakeDraftSchema,
@@ -449,6 +449,7 @@ test("deterministic dev AI adapters produce schema-valid identical outputs for d
 			},
 		],
 		retrievedMissionIds: [],
+		retrievedChunks: [],
 	};
 
 	const gapInput = {

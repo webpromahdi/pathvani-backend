@@ -32,6 +32,38 @@ export const skillNodeTypeEnum = pgEnum("skill_node_type", [
 	"concept",
 ]);
 
+export const rkpChunkSectionTypeEnum = pgEnum("rkp_chunk_section_type", [
+	"role_overview",
+	"responsibilities",
+	"career_path",
+	"concept_record",
+	"tech_stack",
+	"skill_policy",
+	"skill_dependencies",
+	"proficiency_expectation",
+	"practical_project",
+	"workplace_task",
+	"interview_question",
+	"interview_patterns",
+	"assessment_guidelines",
+	"scoring_guide",
+	"assessment_fixture",
+	"common_misconceptions",
+	"references",
+]);
+
+export const rkpChunkDifficultyEnum = pgEnum("rkp_chunk_difficulty", [
+	"beginner",
+	"intermediate",
+	"advanced",
+]);
+
+export const rkpRoleRelevanceEnum = pgEnum("rkp_role_relevance", [
+	"essential",
+	"recommended",
+	"optional",
+]);
+
 export const scoringGuideJsonSchema = z.object({
 	levels: z
 		.array(
@@ -105,6 +137,21 @@ export const careerTrackMetadataJsonSchema = z.object({
 export type CareerTrackMetadataJson = z.infer<
 	typeof careerTrackMetadataJsonSchema
 >;
+
+export const rkpChunkMetadataJsonSchema = z.object({
+	packExternalId: z.string().max(80).optional(),
+	stack: z.string().max(40).optional(),
+	prerequisiteCodes: z.array(z.string().max(80)).optional(),
+	sourceIds: z.array(z.string().max(40)).optional(),
+	relatedQuestionCodes: z.array(z.string().max(80)).optional(),
+	questionCategory: z.string().max(80).optional(),
+	isAnswerKeySensitive: z.boolean().optional(),
+	reviewStatus: z.string().max(80).optional(),
+	skillCodes: z.array(z.string().max(24)).optional(),
+	conceptCodes: z.array(z.string().max(64)).optional(),
+});
+
+export type RkpChunkMetadataJson = z.infer<typeof rkpChunkMetadataJsonSchema>;
 
 export const careerTracks = pgTable(
 	"career_tracks",
@@ -218,9 +265,69 @@ export const skillNodes = pgTable(
 	],
 );
 
+export const roleKnowledgeChunks = pgTable(
+	"role_knowledge_chunks",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		packId: uuid("pack_id")
+			.notNull()
+			.references(() => roleKnowledgePacks.id, { onDelete: "cascade" }),
+		careerTrackId: uuid("career_track_id")
+			.notNull()
+			.references(() => careerTracks.id, { onDelete: "cascade" }),
+		skillNodeId: uuid("skill_node_id").references(() => skillNodes.id, {
+			onDelete: "set null",
+		}),
+		sectionType: rkpChunkSectionTypeEnum("section_type").notNull(),
+		externalCode: varchar("external_code", { length: 80 }).notNull(),
+		skillCode: varchar("skill_code", { length: 24 }),
+		conceptCode: varchar("concept_code", { length: 64 }),
+		difficulty: rkpChunkDifficultyEnum("difficulty"),
+		roleRelevance: rkpRoleRelevanceEnum("role_relevance"),
+		title: varchar("title", { length: 255 }).notNull(),
+		content: text("content").notNull(),
+		tokenCount: integer("token_count").notNull(),
+		sortOrder: integer("sort_order").default(0).notNull(),
+		metadata: jsonb("metadata")
+			.$type<RkpChunkMetadataJson>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
+		...timestamps,
+	},
+	(table) => [
+		uniqueIndex("role_knowledge_chunks_pack_external_code_unique").on(
+			table.packId,
+			table.externalCode,
+		),
+		index("role_knowledge_chunks_pack_section_idx").on(
+			table.packId,
+			table.sectionType,
+		),
+		index("role_knowledge_chunks_pack_skill_node_idx").on(
+			table.packId,
+			table.skillNodeId,
+		),
+		index("role_knowledge_chunks_pack_skill_code_idx").on(
+			table.packId,
+			table.skillCode,
+			table.sectionType,
+		),
+		index("role_knowledge_chunks_pack_concept_code_idx").on(
+			table.packId,
+			table.conceptCode,
+		),
+		index("role_knowledge_chunks_search_gin_idx").using(
+			"gin",
+			sql`to_tsvector('english', ${table.title} || ' ' || ${table.content})`,
+		),
+	],
+);
+
 export type CareerTrack = typeof careerTracks.$inferSelect;
 export type NewCareerTrack = typeof careerTracks.$inferInsert;
 export type RoleKnowledgePack = typeof roleKnowledgePacks.$inferSelect;
 export type NewRoleKnowledgePack = typeof roleKnowledgePacks.$inferInsert;
 export type SkillNode = typeof skillNodes.$inferSelect;
 export type NewSkillNode = typeof skillNodes.$inferInsert;
+export type RoleKnowledgeChunk = typeof roleKnowledgeChunks.$inferSelect;
+export type NewRoleKnowledgeChunk = typeof roleKnowledgeChunks.$inferInsert;

@@ -3,6 +3,7 @@ import { users } from "./schema/auth.js";
 import { batches } from "./schema/batch.js";
 import {
 	careerTracks,
+	roleKnowledgeChunks,
 	roleKnowledgePacks,
 	skillNodes,
 } from "./schema/career-track.js";
@@ -72,6 +73,7 @@ export const careerTracksRelations = relations(
 			relationName: "active_track_pack",
 		}),
 		packs: many(roleKnowledgePacks, { relationName: "track_packs" }),
+		chunks: many(roleKnowledgeChunks),
 		skillNodes: many(skillNodes),
 		batches: many(batches),
 		enrollments: many(enrollments),
@@ -95,6 +97,7 @@ export const roleKnowledgePacksRelations = relations(
 			fields: [roleKnowledgePacks.approvedBy],
 			references: [users.id],
 		}),
+		chunks: many(roleKnowledgeChunks),
 		questMissions: many(questMissions),
 		missionAttempts: many(missionAttempts),
 		diagnosticReports: many(diagnosticReports),
@@ -114,8 +117,27 @@ export const skillNodesRelations = relations(skillNodes, ({ one, many }) => ({
 		relationName: "skill_node_hierarchy",
 	}),
 	children: many(skillNodes, { relationName: "skill_node_hierarchy" }),
+	chunks: many(roleKnowledgeChunks),
 	questMissions: many(questMissions),
 }));
+
+export const roleKnowledgeChunksRelations = relations(
+	roleKnowledgeChunks,
+	({ one }) => ({
+		careerTrack: one(careerTracks, {
+			fields: [roleKnowledgeChunks.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [roleKnowledgeChunks.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+		skillNode: one(skillNodes, {
+			fields: [roleKnowledgeChunks.skillNodeId],
+			references: [skillNodes.id],
+		}),
+	}),
+);
 
 export const batchesRelations = relations(batches, ({ one, many }) => ({
 	careerTrack: one(careerTracks, {

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { careerTrackAssessmentAreaJsonSchema } from "../../db/schema/career-track.js";
+import {
+	careerTrackAssessmentAreaJsonSchema,
+	rkpChunkSectionTypeEnum,
+} from "../../db/schema/career-track.js";
 import {
 	difficultyEnum,
 	questChallengeJsonSchema,
@@ -230,9 +233,15 @@ export const ragPreviewBodySchema = z
 		skillNodeIds: z.array(z.uuid("Invalid skill node ID")).max(20).optional(),
 		difficulty: z.enum(difficultyEnum.enumValues).optional(),
 		queryText: z.string().trim().min(1).max(500).optional(),
+		sectionTypes: z
+			.array(z.enum(rkpChunkSectionTypeEnum.enumValues))
+			.max(17)
+			.optional(),
 		maxSkillNodes: z.number().int().min(1).max(50).optional(),
 		maxMissions: z.number().int().min(0).max(15).optional(),
+		maxChunks: z.number().int().min(0).max(20).optional(),
 		maxContextTokens: z.number().int().min(200).max(4000).optional(),
+		excludeAnswerKeys: z.boolean().optional(),
 	})
 	.strict();
 

@@ -26,6 +26,7 @@ import {
 	PROMPT_REGISTRY,
 } from "./prompts/registry.js";
 import {
+	type RagChunkSectionType,
 	type RagDifficultyFilter,
 	type RetrievedPackContext,
 	retrievePackContext,
@@ -49,9 +50,12 @@ export interface ExecuteWorkflowParams<W extends AiWorkflowName> {
 		skillNodeIds?: string[];
 		difficulty?: RagDifficultyFilter;
 		queryText?: string;
+		sectionTypes?: RagChunkSectionType[];
 		maxSkillNodes?: number;
 		maxMissions?: number;
+		maxChunks?: number;
 		maxContextTokens?: number;
+		excludeAnswerKeys?: boolean;
 	};
 	/** Bypass Redis response cache (defaults to false). */
 	bypassCache?: boolean;
@@ -143,9 +147,12 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 		skillNodeIds: params.ragOptions?.skillNodeIds,
 		difficulty: params.ragOptions?.difficulty,
 		queryText: params.ragOptions?.queryText,
+		sectionTypes: params.ragOptions?.sectionTypes,
 		maxSkillNodes: params.ragOptions?.maxSkillNodes,
 		maxMissions: params.ragOptions?.maxMissions,
+		maxChunks: params.ragOptions?.maxChunks,
 		maxContextTokens: params.ragOptions?.maxContextTokens,
+		excludeAnswerKeys: params.ragOptions?.excludeAnswerKeys,
 	});
 
 	// 3. Redis exact-key response cache for cacheable pack-scoped workflows
