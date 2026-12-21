@@ -20,6 +20,12 @@ export const batchIdParamsSchema = z
 	})
 	.strict();
 
+export const enrollmentBatchParamsSchema = z
+	.object({
+		enrollmentId: z.uuid("Invalid enrollment ID"),
+	})
+	.strict();
+
 export const listBatchesQuerySchema = z
 	.object({
 		page: z.coerce.number().int().min(1).default(1),
@@ -87,6 +93,7 @@ export const updateBatchSchema = z
 	);
 
 export type BatchIdParams = z.infer<typeof batchIdParamsSchema>;
+export type EnrollmentBatchParams = z.infer<typeof enrollmentBatchParamsSchema>;
 export type ListBatchesQuery = z.infer<typeof listBatchesQuerySchema>;
 export type CreateBatchInput = z.infer<typeof createBatchSchema>;
 export type UpdateBatchInput = z.infer<typeof updateBatchSchema>;

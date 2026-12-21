@@ -165,6 +165,31 @@ export const cvAnalysisOutputSchema = z.object({
 	groundingCheckPassed: z.boolean(),
 });
 
+export const sprintPlanRecommendationsOutputSchema = z.object({
+	whyThisSprint: z.object({
+		summary: z.string().min(10).max(500),
+		reasons: z.array(z.string().min(5).max(300)).min(1).max(6),
+		evidenceSources: z.array(z.string().min(2).max(160)).min(1).max(6),
+	}),
+	recommendedFocusOrder: z
+		.array(
+			z.object({
+				skillNodeId: z.uuid(),
+				priorityRank: z.number().int().min(1).max(12),
+				focusHint: z.string().min(5).max(240),
+				recommendedActivityType: z
+					.enum([
+						"quest_mission",
+						"independent_challenge",
+						"targeted_review",
+						"chapter_checkpoint",
+					])
+					.default("quest_mission"),
+			}),
+		)
+		.max(10),
+});
+
 export type DiagnosticSkillGapOutput = z.infer<
 	typeof diagnosticSkillGapOutputSchema
 >;
@@ -185,6 +210,9 @@ export type PeerFeedbackQualityOutput = z.infer<
 >;
 export type AiCoachReplyOutput = z.infer<typeof aiCoachReplyOutputSchema>;
 export type CvAnalysisOutput = z.infer<typeof cvAnalysisOutputSchema>;
+export type SprintPlanRecommendationsOutput = z.infer<
+	typeof sprintPlanRecommendationsOutputSchema
+>;
 
 // ============================================================================
 // HTTP Request Validation Schemas for /api/v1/ai-gateway

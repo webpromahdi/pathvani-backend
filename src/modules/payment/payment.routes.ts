@@ -14,6 +14,7 @@ import {
 	paymentIdParamsSchema,
 	processRefundSchema,
 	requestRefundSchema,
+	reviewRiskPaymentSchema,
 	verifyPaymentSchema,
 } from "./payment.validation.js";
 
@@ -83,6 +84,19 @@ router.post(
 	paymentController.syncEnrollmentExpiry,
 );
 
+// Platform Admin scheduled-operations triggers (mounted before /:id)
+router.post(
+	"/admin/sync-expired-passes",
+	requireAuth("platform_admin"),
+	paymentController.syncAllExpiredPassesAdmin,
+);
+
+router.post(
+	"/admin/reconcile-pending",
+	requireAuth("platform_admin"),
+	paymentController.reconcilePendingPaymentsAdmin,
+);
+
 // Platform Admin payments directory
 router.get(
 	"/",
@@ -109,6 +123,17 @@ router.post(
 		body: verifyPaymentSchema,
 	}),
 	paymentController.verifyPayment,
+);
+
+// Platform Admin manual risk review decision for risk_level >= 1 held payments
+router.post(
+	"/:id/risk-review",
+	requireAuth("platform_admin"),
+	validateRequest({
+		params: paymentIdParamsSchema,
+		body: reviewRiskPaymentSchema,
+	}),
+	paymentController.reviewRiskPayment,
 );
 
 // Learner refund request (enforces Doc §5.1 completed professional Mock Interview cutoff)

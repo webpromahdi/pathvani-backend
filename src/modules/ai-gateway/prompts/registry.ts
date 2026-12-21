@@ -21,6 +21,8 @@ import {
 	peerFeedbackQualityOutputSchema,
 	type PeerInterviewGuideOutput,
 	peerInterviewGuideOutputSchema,
+	type SprintPlanRecommendationsOutput,
+	sprintPlanRecommendationsOutputSchema,
 } from "../ai-gateway.validation.js";
 import type { RetrievedPackContext } from "../rag.service.js";
 import { PATHVANI_BASE_SYSTEM_RULES } from "./base-rules.js";
@@ -106,6 +108,40 @@ export interface CvAnalysisInput {
 	jobDescription?: string;
 }
 
+export interface SprintPlanRecommendationsInput {
+	careerTrackTitle: string;
+	preparationGoal:
+		| "balanced"
+		| "fundamentals"
+		| "problem_solving"
+		| "interview_performance"
+		| "upcoming_interview";
+	preferredPace: "relaxed" | "standard" | "intensive";
+	upcomingInterviewDate?: string | null;
+	weeklyMinutes: number;
+	assessedWeakSkills: Array<{
+		skillNodeId: string;
+		name: string;
+		score: number | null;
+		status: string;
+		isMustHave: boolean;
+	}>;
+	assessedStrongSkills: Array<{
+		skillNodeId: string;
+		name: string;
+		score: number | null;
+	}>;
+	unassessedAreaTitles: string[];
+	diagnosticPriorities: Array<{
+		rank: number;
+		title: string;
+		skillNodeId: string;
+	}>;
+	missingCheckpointNames: string[];
+	recentFeedbackPoints?: string[];
+	customGoalsText?: string;
+}
+
 export interface AiWorkflowInputMap {
 	diagnostic_skill_gap: DiagnosticSkillGapInput;
 	diagnostic_question_set: DiagnosticQuestionSetInput;
@@ -114,6 +150,7 @@ export interface AiWorkflowInputMap {
 	peer_feedback_quality: PeerFeedbackQualityInput;
 	ai_coach_reply: AiCoachReplyInput;
 	cv_analysis: CvAnalysisInput;
+	sprint_plan_recommendations: SprintPlanRecommendationsInput;
 }
 
 export interface AiWorkflowOutputMap {
@@ -124,6 +161,7 @@ export interface AiWorkflowOutputMap {
 	peer_feedback_quality: PeerFeedbackQualityOutput;
 	ai_coach_reply: AiCoachReplyOutput;
 	cv_analysis: CvAnalysisOutput;
+	sprint_plan_recommendations: SprintPlanRecommendationsOutput;
 }
 
 export type AiWorkflowName = keyof AiWorkflowInputMap;
@@ -872,6 +910,162 @@ export const PROMPT_REGISTRY: {
 					"Use standard section headings (Experience, Projects, Skills, Education) and single-column text layout.",
 				],
 				groundingCheckPassed: true,
+			};
+		},
+	},
+
+	sprint_plan_recommendations: {
+		workflow: "sprint_plan_recommendations",
+		promptVersion: "1.0.0",
+		tier: "standard",
+		maxOutputTokens: 900,
+		maxDynamicInputTokens: 2000,
+		quotaBucket: "general",
+		cacheable: false,
+		outputSchema: sprintPlanRecommendationsOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Recommend skill focus ordering and a clear, evidence-backed `whyThisSprint` explanation for a learner's personalized weekly Sprint strictly grounded in the Role Knowledge Pack.",
+			"INSTRUCTIONS:",
+			"1. Prioritize assessed weak skills, must-have skills, diagnostic priorities, and missing Chapter Checkpoints aligned with the learner's preparationGoal and optional upcomingInterviewDate.",
+			"2. CRITICAL EVIDENCE GUARD: Areas listed under 'NOT ASSESSED — DO NOT TREAT AS WEAKNESS' were never answered. NEVER call them weaknesses, gaps, or low-scoring areas.",
+			"3. Only return `skillNodeId` UUIDs that explicitly appear in SCOPED SKILL HIERARCHY or the provided assessed skills list.",
+			"4. Never infer personality, emotions, or personal traits. Keep focus hints actionable and technical.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const sections: string[] = [
+				`Career Track: ${input.careerTrackTitle}`,
+				`Preparation Goal: ${input.preparationGoal}`,
+				`Preferred Pace: ${input.preferredPace}`,
+				`Weekly Time Budget: ${input.weeklyMinutes} minutes`,
+			];
+			if (input.upcomingInterviewDate) {
+				sections.push(`Target Interview Date: ${input.upcomingInterviewDate}`);
+			}
+			if (input.customGoalsText) {
+				sections.push(
+					`Learner Goal Note: ${maybeRedact(input.customGoalsText, redactPii)}`,
+				);
+			}
+			if (input.assessedWeakSkills.length > 0) {
+				sections.push(
+					`Assessed Skills Needing Focus:\n${input.assessedWeakSkills
+						.map(
+							(s) =>
+								`- [${s.skillNodeId}] ${s.name} (status=${s.status}, score=${s.score ?? "n/a"}, mustHave=${s.isMustHave})`,
+						)
+						.join("\n")}`,
+				);
+			} else {
+				sections.push(
+					"Assessed Skills Needing Focus: None yet (baseline exploratory Sprint).",
+				);
+			}
+			if (input.diagnosticPriorities.length > 0) {
+				sections.push(
+					`Diagnostic Preparation Priorities:\n${input.diagnosticPriorities
+						.map((p) => `- #${p.rank} [${p.skillNodeId}] ${p.title}`)
+						.join("\n")}`,
+				);
+			}
+			if (input.assessedStrongSkills.length > 0) {
+				sections.push(
+					`Assessed Stronger Areas:\n${input.assessedStrongSkills
+						.map(
+							(s) =>
+								`- [${s.skillNodeId}] ${s.name} (score=${s.score ?? "n/a"})`,
+						)
+						.join("\n")}`,
+				);
+			}
+			if (input.missingCheckpointNames.length > 0) {
+				sections.push(
+					`Remaining Mandatory Chapter Checkpoints:\n- ${input.missingCheckpointNames.join("\n- ")}`,
+				);
+			}
+			if (input.recentFeedbackPoints && input.recentFeedbackPoints.length > 0) {
+				sections.push(
+					`Recent Interview Feedback:\n- ${input.recentFeedbackPoints
+						.map((pt) => maybeRedact(pt, redactPii))
+						.join("\n- ")}`,
+				);
+			}
+			if (input.unassessedAreaTitles.length > 0) {
+				sections.push(
+					`NOT ASSESSED — DO NOT TREAT AS WEAKNESS:\n- ${input.unassessedAreaTitles.join("\n- ")}`,
+				);
+			}
+			return sections.join("\n\n");
+		},
+		sandboxGenerator: (input, rag) => {
+			const focusTargets =
+				input.assessedWeakSkills.length > 0
+					? input.assessedWeakSkills
+					: input.diagnosticPriorities.map((p) => ({
+							skillNodeId: p.skillNodeId,
+							name: p.title,
+							score: null,
+							status: "developing",
+							isMustHave: true,
+						}));
+
+			const topNames = focusTargets.slice(0, 2).map((s) => s.name);
+			const reasons: string[] = [];
+
+			if (topNames.length > 0) {
+				reasons.push(
+					`Prioritizes your assessed focus areas (${topNames.join(" and ")}) from your persisted diagnostic results.`,
+				);
+			} else {
+				reasons.push(
+					`Starts with neutral ${rag.careerTrackName} baseline exploration grounded in Role Knowledge Pack v${rag.packVersion}.`,
+				);
+			}
+
+			if (input.missingCheckpointNames.length > 0) {
+				reasons.push(
+					`Preserves mandatory Chapter Checkpoint readiness (${input.missingCheckpointNames[0]}).`,
+				);
+			}
+
+			if (input.upcomingInterviewDate) {
+				reasons.push(
+					`Calibrates topic sequencing ahead of your target interview date (${input.upcomingInterviewDate}).`,
+				);
+			} else {
+				reasons.push(
+					`Matches your ${input.preferredPace} pace and ${input.weeklyMinutes}-minute weekly time budget without overloading any day.`,
+				);
+			}
+
+			const evidenceSources = [
+				`Role Knowledge Pack v${rag.packVersion}`,
+				...(input.assessedWeakSkills.length > 0 ||
+				input.diagnosticPriorities.length > 0
+					? ["Persisted Diagnostic Report"]
+					: ["Career Track Baseline Curriculum"]),
+				...(input.recentFeedbackPoints && input.recentFeedbackPoints.length > 0
+					? ["Recent Mock Interview Scorecards"]
+					: []),
+			];
+
+			return {
+				whyThisSprint: {
+					summary:
+						topNames.length > 0
+							? `Focused on ${topNames.join(" and ")} within your ${input.weeklyMinutes}-minute weekly budget for ${rag.careerTrackName}.`
+							: `Structured baseline ${rag.careerTrackName} Sprint tailored to your ${input.weeklyMinutes}-minute weekly schedule.`,
+					reasons,
+					evidenceSources,
+				},
+				recommendedFocusOrder: focusTargets.slice(0, 6).map((skill, idx) => ({
+					skillNodeId: skill.skillNodeId,
+					priorityRank: idx + 1,
+					focusHint: `Strengthen practical reasoning and edge cases in ${skill.name}.`,
+					recommendedActivityType:
+						input.preferredPace === "intensive" && idx % 2 === 1
+							? "independent_challenge"
+							: "quest_mission",
+				})),
 			};
 		},
 	},

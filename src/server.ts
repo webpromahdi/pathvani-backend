@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import app from "./app.js";
 import { getEnvConfig } from "./config/index.js";
 import { closeDb, getPool } from "./db/index.js";
+import { startBackgroundJobs, stopBackgroundJobs } from "./jobs/index.js";
 import { verifyEmailConnection } from "./lib/email.js";
 import { closeRedis, getRedisClient } from "./lib/redis.js";
 import { seedDefaultRoles } from "./utils/seed.js";
@@ -21,6 +22,10 @@ async function main(): Promise<void> {
 
 	await seedDefaultRoles();
 
+	if (startBackgroundJobs()) {
+		console.log("Background job scheduler started (Asia/Dhaka).");
+	}
+
 	const server: Server = app.listen(config.PORT, () => {
 		console.log(`Server is running on port ${config.PORT}`);
 	});
@@ -32,6 +37,7 @@ async function main(): Promise<void> {
 		}
 		shuttingDown = true;
 		console.log(`Received ${signal}. Shutting down gracefully...`);
+		stopBackgroundJobs();
 		server.close(async () => {
 			await Promise.allSettled([closeRedis(), closeDb()]);
 			process.exit(0);
@@ -52,6 +58,7 @@ main().catch(async (error) => {
 		"[Server] Failed to start:",
 		error instanceof Error ? error.message : error,
 	);
+	stopBackgroundJobs();
 	await Promise.allSettled([closeRedis(), closeDb()]);
 	process.exit(1);
 });

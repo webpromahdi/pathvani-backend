@@ -28,6 +28,7 @@ export const paymentProviderEnum = pgEnum("payment_provider", [
 	"nagad",
 	"card",
 	"manual_sandbox",
+	"sslcommerz",
 ]);
 
 export const paymentStatusEnum = pgEnum("payment_status", [
@@ -70,6 +71,12 @@ export const payments = pgTable(
 		uniqueIndex("payments_provider_ref_unique").on(table.providerRef),
 		index("payments_user_type_idx").on(table.userId, table.paymentType),
 		index("payments_status_idx").on(table.status),
+		index("payments_enrollment_type_status_idx").on(
+			table.enrollmentId,
+			table.paymentType,
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 

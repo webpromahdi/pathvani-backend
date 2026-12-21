@@ -1,6 +1,7 @@
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, max } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
+import { batches } from "../../db/schema/batch.js";
 import {
 	type DiagnosticReport,
 	diagnosticReports,
@@ -13,6 +14,7 @@ import {
 	type IntakeProfileJson,
 	type OnboardingStateJson,
 } from "../../db/schema/enrollment.js";
+import { type Payment, payments } from "../../db/schema/payment.js";
 import {
 	type MissionAttempt,
 	missionAttempts,
@@ -27,6 +29,18 @@ import {
 } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import { getCareerTrackById } from "../career-track/career-track.service.js";
+import {
+	buildCareerTrackSubscriptionSummary,
+	buildDiagnosticSummaryFromReport,
+	buildPendingPaymentSummary,
+	type CareerTrackBatchSummaryDto,
+	type CareerTrackSprintSummaryDto,
+	type CareerTrackSubscriptionSummaryDto,
+	type DiagnosticSummaryDto,
+	type LearnerEntitlementsDto,
+	type NextPreparationActionDto,
+	resolveNextPreparationAction,
+} from "./diagnostic-summary.helper.js";
 import {
 	buildEnrollmentAccessState,
 	type EnrollmentAccessState,
@@ -144,7 +158,13 @@ export interface CareerTrackOverviewResponse {
 	assessmentCoverage: OverviewAssessmentCoverageItem[];
 	expectedOutcomes: OverviewExpectedOutcomeItem[];
 	diagnostic: Omit<DiagnosticSummarySnapshot, "currentStage">;
+	diagnosticSummary: DiagnosticSummaryDto | null;
 	entitlement: FreeDiagnosticEntitlement;
+	entitlements: LearnerEntitlementsDto;
+	subscription: CareerTrackSubscriptionSummaryDto;
+	batch: CareerTrackBatchSummaryDto | null;
+	sprintSummary: CareerTrackSprintSummaryDto;
+	nextPreparationAction: NextPreparationActionDto | null;
 	recommendedAction: RecommendedActionView;
 }
 
@@ -161,6 +181,10 @@ export interface JourneySafeCvSummary {
 export interface JourneyEnrollmentSummary {
 	id: string;
 	careerTrackId: string;
+	careerTrackSlug: string;
+	batchId: string | null;
+	batchJoinedAt: Enrollment["batchJoinedAt"];
+	sprintSetupCompletedAt: Enrollment["sprintSetupCompletedAt"];
 	accessTier: Enrollment["accessTier"];
 	status: Enrollment["status"];
 	passStartedAt: Enrollment["passStartedAt"];
@@ -192,7 +216,13 @@ export interface LearnerJourneyResponse {
 	careerTrack: OverviewCareerTrackSummary | null;
 	onboarding: OverviewOnboardingSummary;
 	diagnostic: Omit<DiagnosticSummarySnapshot, "currentStage">;
+	diagnosticSummary: DiagnosticSummaryDto | null;
 	entitlement: FreeDiagnosticEntitlement;
+	entitlements: LearnerEntitlementsDto;
+	subscription: CareerTrackSubscriptionSummaryDto | null;
+	batch: CareerTrackBatchSummaryDto | null;
+	sprintSummary: CareerTrackSprintSummaryDto | null;
+	nextPreparationAction: NextPreparationActionDto | null;
 	recommendedAction: RecommendedActionView;
 }
 
@@ -744,6 +774,7 @@ export async function loadEnrollmentDiagnosticContext(
 	onboarding: OverviewOnboardingSummary;
 	diagnostic: DiagnosticSummarySnapshot;
 	entitlement: FreeDiagnosticEntitlement;
+	report: DiagnosticReport | null;
 }> {
 	const { attempts, reports } = await loadUserDiagnosticRecords(
 		enrollment.userId,
@@ -780,18 +811,97 @@ export async function loadEnrollmentDiagnosticContext(
 		onboarding,
 		diagnostic,
 		entitlement,
+		report: currentReport,
 	};
 }
 
-async function countSprintDaysForEnrollment(
-	enrollmentId: string,
-): Promise<number> {
+async function loadSprintOverviewStats(enrollmentId: string): Promise<{
+	sprintDaysCount: number;
+	currentWeekNumber: number | null;
+}> {
 	const db = getDb();
 	const rows = await db
-		.select({ total: count() })
+		.select({
+			total: count(),
+			latestWeek: max(sprintDays.sprintWeekNumber),
+		})
 		.from(sprintDays)
 		.where(eq(sprintDays.enrollmentId, enrollmentId));
-	return rows[0]?.total ?? 0;
+	const row = rows[0];
+	const sprintDaysCount = row?.total ?? 0;
+	return {
+		sprintDaysCount,
+		currentWeekNumber: sprintDaysCount > 0 ? (row?.latestWeek ?? 1) : null,
+	};
+}
+
+async function loadLatestPendingPassPayment(
+	enrollmentId: string,
+): Promise<Payment | null> {
+	const db = getDb();
+	const rows = await db
+		.select()
+		.from(payments)
+		.where(
+			and(
+				eq(payments.enrollmentId, enrollmentId),
+				eq(payments.paymentType, "pass_purchase"),
+				eq(payments.status, "pending"),
+			),
+		)
+		.orderBy(desc(payments.createdAt))
+		.limit(1);
+	return rows[0] ?? null;
+}
+
+async function loadNonPiiBatchSummary(params: {
+	enrollment: Enrollment;
+	careerTrackSlug: string;
+	careerTrackName: string;
+}): Promise<CareerTrackBatchSummaryDto | null> {
+	const { enrollment, careerTrackSlug, careerTrackName } = params;
+	if (!enrollment.batchId) {
+		return null;
+	}
+
+	const db = getDb();
+	const [batchRows, countRows] = await Promise.all([
+		db
+			.select()
+			.from(batches)
+			.where(eq(batches.id, enrollment.batchId))
+			.limit(1),
+		db
+			.select({ total: count() })
+			.from(enrollments)
+			.where(eq(enrollments.batchId, enrollment.batchId)),
+	]);
+
+	const batch = batchRows[0];
+	if (!batch) {
+		return null;
+	}
+
+	const enrolledCount = countRows[0]?.total ?? 0;
+	return {
+		id: batch.id,
+		code: batch.code,
+		name: batch.name,
+		careerTrackId: batch.careerTrackId,
+		careerTrackSlug,
+		careerTrackName,
+		status: batch.status,
+		capacity: batch.capacity,
+		enrolledCount,
+		remainingCapacity: Math.max(0, batch.capacity - enrolledCount),
+		startDate: batch.startDate,
+		endDate: batch.endDate,
+		joinedAt:
+			enrollment.batchJoinedAt ??
+			enrollment.passStartedAt ??
+			enrollment.updatedAt,
+		squadRoomAvailable: false,
+	};
 }
 
 function toSafeJourneyCv(
@@ -820,16 +930,22 @@ export async function getCareerTrackOverview(
 	options?: { includeInactiveTrack?: boolean },
 ): Promise<CareerTrackOverviewResponse> {
 	const now = new Date();
-	const [trackDetail, diagContext, sprintDaysCount] = await Promise.all([
-		getCareerTrackById(
-			enrollment.careerTrackId,
-			options?.includeInactiveTrack ?? true,
-		),
-		loadEnrollmentDiagnosticContext(enrollment, now),
-		enrollment.accessTier === "paid_pass"
-			? countSprintDaysForEnrollment(enrollment.id)
-			: Promise.resolve(0),
-	]);
+	const [trackDetail, diagContext, sprintStats, pendingPaymentRow] =
+		await Promise.all([
+			getCareerTrackById(
+				enrollment.careerTrackId,
+				options?.includeInactiveTrack ?? true,
+			),
+			loadEnrollmentDiagnosticContext(enrollment, now),
+			loadSprintOverviewStats(enrollment.id),
+			loadLatestPendingPassPayment(enrollment.id),
+		]);
+
+	const batch = await loadNonPiiBatchSummary({
+		enrollment,
+		careerTrackSlug: trackDetail.careerTrack.slug,
+		careerTrackName: trackDetail.careerTrack.name,
+	});
 
 	const totalQuestions =
 		diagContext.diagnostic.totalQuestions > 0
@@ -852,11 +968,51 @@ export async function getCareerTrackOverview(
 		retryEligible: diagContext.diagnostic.retryEligible,
 	};
 
+	const diagnosticSummary = buildDiagnosticSummaryFromReport({
+		report: diagContext.report,
+		diagnostic,
+		trackTitle: trackDetail.title,
+		fallbackTotalAreasCount: trackDetail.assessmentAreas.length,
+	});
+
+	const pendingPayment = buildPendingPaymentSummary(pendingPaymentRow);
+	const subscription = buildCareerTrackSubscriptionSummary({
+		enrollment,
+		pendingPayment,
+		now,
+	});
+
+	const sprintSetupCompleted =
+		Boolean(enrollment.sprintSetupCompletedAt) ||
+		sprintStats.sprintDaysCount > 0;
+	const sprintSummary: CareerTrackSprintSummaryDto = {
+		setupCompleted: sprintSetupCompleted,
+		hasGeneratedSprint: sprintStats.sprintDaysCount > 0,
+		currentWeekNumber: sprintStats.currentWeekNumber,
+		activePause: null,
+	};
+
+	const entitlements: LearnerEntitlementsDto = {
+		freeDiagnosticRemaining: diagContext.entitlement.remainingFreeAttempts,
+		hasActiveDiagnosticReport:
+			diagContext.report?.analysisStatus === "completed",
+	};
+
+	const nextPreparationAction = resolveNextPreparationAction({
+		enrollment,
+		diagnostic,
+		pendingPayment,
+		sprintSummary,
+		now,
+	});
+
 	const stage = deriveLearnerStage({
 		enrollment,
 		onboarding: diagContext.onboarding,
 		diagnostic,
-		sprintDaysCount,
+		sprintDaysCount: sprintSetupCompleted
+			? Math.max(1, sprintStats.sprintDaysCount)
+			: sprintStats.sprintDaysCount,
 		now,
 	});
 
@@ -890,7 +1046,13 @@ export async function getCareerTrackOverview(
 		})),
 		expectedOutcomes: EXPECTED_DIAGNOSTIC_OUTCOMES,
 		diagnostic,
+		diagnosticSummary,
 		entitlement: diagContext.entitlement,
+		entitlements,
+		subscription,
+		batch,
+		sprintSummary,
+		nextPreparationAction,
 		recommendedAction,
 	};
 }
@@ -1016,7 +1178,16 @@ export async function getLearnerJourney(
 				submittedAt: null,
 				retryEligible: false,
 			},
+			diagnosticSummary: null,
 			entitlement,
+			entitlements: {
+				freeDiagnosticRemaining: entitlement.remainingFreeAttempts,
+				hasActiveDiagnosticReport: false,
+			},
+			subscription: null,
+			batch: null,
+			sprintSummary: null,
+			nextPreparationAction: null,
 			recommendedAction,
 		};
 	}
@@ -1033,6 +1204,10 @@ export async function getLearnerJourney(
 		enrollment: {
 			id: selectedEnrollment.id,
 			careerTrackId: selectedEnrollment.careerTrackId,
+			careerTrackSlug: overview.careerTrack.slug,
+			batchId: selectedEnrollment.batchId,
+			batchJoinedAt: selectedEnrollment.batchJoinedAt,
+			sprintSetupCompletedAt: selectedEnrollment.sprintSetupCompletedAt,
 			accessTier: selectedEnrollment.accessTier,
 			status: selectedEnrollment.status,
 			passStartedAt: selectedEnrollment.passStartedAt,
@@ -1048,7 +1223,13 @@ export async function getLearnerJourney(
 		careerTrack: overview.careerTrack,
 		onboarding: overview.onboarding,
 		diagnostic: overview.diagnostic,
+		diagnosticSummary: overview.diagnosticSummary,
 		entitlement: overview.entitlement,
+		entitlements: overview.entitlements,
+		subscription: overview.subscription,
+		batch: overview.batch,
+		sprintSummary: overview.sprintSummary,
+		nextPreparationAction: overview.nextPreparationAction,
 		recommendedAction: overview.recommendedAction,
 	};
 }

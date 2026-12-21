@@ -12,6 +12,7 @@ const sslCommerzProvider = new SslCommerzPaymentProvider();
 const sandboxProvider = new SandboxPaymentProvider();
 
 export const SUPPORTED_PAYMENT_PROVIDERS: readonly PaymentProviderName[] = [
+	"sslcommerz",
 	"bkash",
 	"nagad",
 	"card",
@@ -88,6 +89,7 @@ export function resolvePaymentProvider(
 
 export { SandboxPaymentProvider } from "./sandbox.provider.js";
 export {
+	extractSafePaymentMethodLabel,
 	inferProviderFromSslCommerzChannel,
 	SslCommerzPaymentProvider,
 	verifySslCommerzIpnSignature,

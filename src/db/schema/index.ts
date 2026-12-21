@@ -5,6 +5,7 @@ export * from "./diagnose.js";
 export * from "./enrollment.js";
 export * from "./governance.js";
 export * from "./interview.js";
+export * from "./jobs.js";
 export * from "./passport.js";
 export * from "./payment.js";
 export * from "./quest-mission.js";

@@ -19,6 +19,10 @@ import {
 	getOnboardingCompletionStatus,
 } from "../modules/diagnose/diagnose.service.js";
 import {
+	buildDiagnosticSummaryFromReport,
+	resolveNextPreparationAction,
+} from "../modules/enrollment/diagnostic-summary.helper.js";
+import {
 	buildRecommendedAction,
 	computeFreeDiagnosticEntitlementFromRecords,
 	countAnsweredDiagnosticResponses,
@@ -66,11 +70,14 @@ function makeEnrollment(overrides: Partial<Enrollment> = {}): Enrollment {
 		userId: "u1000000-0000-4000-8000-000000000001",
 		careerTrackId: "c1000000-0000-4000-8000-000000000001",
 		batchId: null,
+		batchJoinedAt: null,
 		squadId: null,
 		accessTier: "free",
 		status: "active",
 		passStartedAt: null,
 		passExpiresAt: null,
+		sprintSetupCompletedAt: null,
+		pendingScheduleChange: null,
 		intakeProfile: {
 			weeklyStudyDays: 5,
 			preferredPace: "standard",
@@ -673,4 +680,82 @@ test("mapPersistedDiagnosticReport preserves 4-quadrant findings, unassessed not
 	assert.equal(mapped.unassessedAreas.length, 1);
 	assert.deepEqual(mapped.skillGapReport.strengths, ["REST API design"]);
 	assert.equal(mapped.generatorMode, "dev_deterministic_adapter");
+
+	// Phase 01: verify buildDiagnosticSummaryFromReport stays 1:1 with mapped diagnostic report
+	// On a report without assessed skillMapNodes, strongestSkill stays null (no hallucination)
+	const summaryEmptyNodes = buildDiagnosticSummaryFromReport({
+		report,
+		diagnostic: {
+			status: "completed",
+			analysisStatus: "completed",
+			answeredCount: report.answeredCount,
+			totalQuestions: report.totalQuestions,
+			retryEligible: false,
+		},
+		trackTitle: "Backend Developer",
+	});
+	assert.ok(summaryEmptyNodes);
+	assert.equal(summaryEmptyNodes.reportAvailable, true);
+	assert.equal(summaryEmptyNodes.answeredCount, mapped.answeredCount);
+	assert.equal(summaryEmptyNodes.totalQuestions, mapped.totalQuestions);
+	assert.equal(summaryEmptyNodes.strongestSkill, null);
+
+	// With assessed skillMapNodes + priorities, strongestSkill & topPriorities match 1:1
+	const summaryPopulated = buildDiagnosticSummaryFromReport({
+		report: {
+			...report,
+			skillMapNodes: [
+				{
+					areaId: "api-design",
+					skillNodeId: "s1000000-0000-4000-8000-000000000001",
+					title: "REST API Design",
+					icon: "server",
+					proficiency: "proficient",
+					estimate: 84,
+					questionNumbers: [1, 2],
+					answeredQuestionNumbers: [1, 2],
+					unassessedQuestionNumbers: [],
+				},
+			],
+			priorities: [
+				{
+					id: "prio-1",
+					rank: 1,
+					skillNodeId: "s1000000-0000-4000-8000-000000000002",
+					areaId: "auth-security",
+					title: "Auth & Security",
+					whatToImprove: "Enforce ownership checks",
+					whyItMatters: "Prevents IDOR",
+					practiceNext: "Review RBAC middleware",
+					questionNumbers: [6],
+					isMustHave: true,
+				},
+			],
+		},
+		diagnostic: {
+			status: "completed",
+			analysisStatus: "completed",
+			answeredCount: report.answeredCount,
+			totalQuestions: report.totalQuestions,
+			retryEligible: false,
+		},
+		trackTitle: "Backend Developer",
+	});
+	assert.ok(summaryPopulated);
+	assert.equal(summaryPopulated.strongestSkill?.title, "REST API design");
+	assert.equal(summaryPopulated.topPriorities[0]?.title, "Auth & Security");
+	assert.ok(summaryPopulated.summaryLines.report.includes("REST API design"));
+
+	const freeAction = resolveNextPreparationAction({
+		enrollment,
+		diagnostic: {
+			status: "completed",
+			analysisStatus: "completed",
+		},
+		pendingPayment: null,
+		sprintSummary: { setupCompleted: false },
+	});
+	assert.ok(freeAction);
+	assert.equal(freeAction.state, "free_learner");
+	assert.equal(freeAction.ctaHref, "/learner/subscription");
 });

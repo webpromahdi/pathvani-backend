@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { reviewRequestStatusEnum } from "../../db/schema/governance.js";
+import { getDhakaDateString } from "../../utils/dhaka-date.js";
 import { diffCalendarDays } from "../scoring/scoring.types.js";
 import { isValidCalendarDate } from "./sprint.types.js";
 
@@ -43,18 +44,138 @@ export const pauseDateParamsSchema = z
 	})
 	.strict();
 
+export const resumePauseParamsSchema = z
+	.object({
+		enrollmentId: z.uuid("Invalid enrollment ID"),
+		pauseId: z.uuid("Invalid pause ID"),
+	})
+	.strict();
+
+export const resumePauseBodySchema = z
+	.object({
+		note: z.string().trim().min(2).max(300).optional(),
+	})
+	.strict();
+
 export const reviewRequestIdParamsSchema = z
 	.object({
 		reviewRequestId: z.uuid("Invalid review request ID"),
 	})
 	.strict();
 
+export const generationIdParamsSchema = z
+	.object({
+		enrollmentId: z.uuid("Invalid enrollment ID"),
+		generationId: z.uuid("Invalid generation ID"),
+	})
+	.strict();
+
+export const sprintPreferencesBodySchema = z
+	.object({
+		preferredStudyDays: preferredStudyDaysField,
+		dailyMinutes: z
+			.number()
+			.int("dailyMinutes must be a whole number")
+			.min(10, "dailyMinutes must be at least 10 minutes")
+			.max(240, "dailyMinutes cannot exceed 240 minutes"),
+		dailyMinuteOverrides: z
+			.record(
+				z.string(),
+				z
+					.number()
+					.int("Override minutes must be a whole number")
+					.min(10, "Override minutes must be at least 10")
+					.max(240, "Override minutes cannot exceed 240"),
+			)
+			.default({}),
+		preferredPace: z.enum(["relaxed", "standard", "intensive"]),
+		preparationGoal: z.enum([
+			"balanced",
+			"fundamentals",
+			"problem_solving",
+			"interview_performance",
+			"upcoming_interview",
+		]),
+		upcomingInterviewDate: calendarDateField.nullable().optional(),
+	})
+	.strict()
+	.superRefine((data, ctx) => {
+		const studySet = new Set(data.preferredStudyDays);
+		for (const rawKey of Object.keys(data.dailyMinuteOverrides)) {
+			if (!/^[1-7]$/.test(rawKey)) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["dailyMinuteOverrides", rawKey],
+					message:
+						"Override weekday key must be an ISO weekday between 1 and 7",
+				});
+				continue;
+			}
+			const dayNumber = Number(rawKey);
+			if (!studySet.has(dayNumber)) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["dailyMinuteOverrides", rawKey],
+					message:
+						"Daily minute overrides can only be set for selected preferredStudyDays",
+				});
+			}
+		}
+
+		if (
+			typeof data.upcomingInterviewDate === "string" &&
+			data.upcomingInterviewDate.length > 0
+		) {
+			const todayDhaka = getDhakaDateString(new Date());
+			if (data.upcomingInterviewDate < todayDhaka) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["upcomingInterviewDate"],
+					message: `upcomingInterviewDate cannot be earlier than today (${todayDhaka} Asia/Dhaka)`,
+				});
+			}
+		}
+	});
+
 export const generateSprintBodySchema = z
 	.object({
 		weekStartDate: calendarDateField.optional(),
 		weekNumber: z.number().int().min(1).max(104).optional(),
 		preferredStudyDays: preferredStudyDaysField.optional(),
+		dailyMinutes: z
+			.number()
+			.int("dailyMinutes must be a whole number")
+			.min(10, "dailyMinutes must be at least 10 minutes")
+			.max(240, "dailyMinutes cannot exceed 240 minutes")
+			.optional(),
+		dailyMinuteOverrides: z
+			.record(
+				z.string(),
+				z
+					.number()
+					.int("Override minutes must be a whole number")
+					.min(10, "Override minutes must be at least 10")
+					.max(240, "Override minutes cannot exceed 240"),
+			)
+			.optional(),
+		preferredPace: z.enum(["relaxed", "standard", "intensive"]).optional(),
+		preparationGoal: z
+			.enum([
+				"balanced",
+				"fundamentals",
+				"problem_solving",
+				"interview_performance",
+				"upcoming_interview",
+			])
+			.optional(),
+		upcomingInterviewDate: calendarDateField.nullable().optional(),
 		regenerate: z.boolean().default(false),
+		idempotencyKey: z
+			.string()
+			.trim()
+			.min(4, "idempotencyKey must be at least 4 characters")
+			.max(160, "idempotencyKey cannot exceed 160 characters")
+			.optional(),
 	})
 	.strict()
 	.superRefine((data, ctx) => {
@@ -64,6 +185,45 @@ export const generateSprintBodySchema = z
 				path: ["weekStartDate"],
 				message: "Provide either weekStartDate or weekNumber, not both",
 			});
+		}
+
+		if (data.dailyMinuteOverrides) {
+			const studySet = data.preferredStudyDays
+				? new Set(data.preferredStudyDays)
+				: null;
+			for (const rawKey of Object.keys(data.dailyMinuteOverrides)) {
+				if (!/^[1-7]$/.test(rawKey)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["dailyMinuteOverrides", rawKey],
+						message:
+							"Override weekday key must be an ISO weekday between 1 and 7",
+					});
+					continue;
+				}
+				if (studySet && !studySet.has(Number(rawKey))) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["dailyMinuteOverrides", rawKey],
+						message:
+							"Daily minute overrides can only be set for selected preferredStudyDays",
+					});
+				}
+			}
+		}
+
+		if (
+			typeof data.upcomingInterviewDate === "string" &&
+			data.upcomingInterviewDate.length > 0
+		) {
+			const todayDhaka = getDhakaDateString(new Date());
+			if (data.upcomingInterviewDate < todayDhaka) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["upcomingInterviewDate"],
+					message: `upcomingInterviewDate cannot be earlier than today (${todayDhaka} Asia/Dhaka)`,
+				});
+			}
 		}
 	});
 
@@ -125,8 +285,34 @@ export const getSprintDaysQuerySchema = z
 export const updateSprintScheduleBodySchema = z
 	.object({
 		weeklyStudyDays: z.number().int().min(1).max(7).optional(),
-		preferredPace: z.enum(["relaxed", "standard", "intensive"]).optional(),
 		preferredStudyDays: preferredStudyDaysField.optional(),
+		dailyMinutes: z
+			.number()
+			.int("dailyMinutes must be a whole number")
+			.min(10, "dailyMinutes must be at least 10 minutes")
+			.max(240, "dailyMinutes cannot exceed 240 minutes")
+			.optional(),
+		dailyMinuteOverrides: z
+			.record(
+				z.string(),
+				z
+					.number()
+					.int("Override minutes must be a whole number")
+					.min(10, "Override minutes must be at least 10")
+					.max(240, "Override minutes cannot exceed 240"),
+			)
+			.optional(),
+		preferredPace: z.enum(["relaxed", "standard", "intensive"]).optional(),
+		preparationGoal: z
+			.enum([
+				"balanced",
+				"fundamentals",
+				"problem_solving",
+				"interview_performance",
+				"upcoming_interview",
+			])
+			.optional(),
+		upcomingInterviewDate: calendarDateField.nullable().optional(),
 		goals: z
 			.string()
 			.trim()
@@ -139,17 +325,29 @@ export const updateSprintScheduleBodySchema = z
 	})
 	.strict()
 	.superRefine((data, ctx) => {
+		if (!data.applyToCurrentWeek && !data.applyToNextWeek) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["applyToCurrentWeek"],
+				message:
+					"Select at least one scope: applyToCurrentWeek or applyToNextWeek must be true",
+			});
+		}
+
 		if (
 			data.weeklyStudyDays === undefined &&
 			data.preferredPace === undefined &&
 			data.preferredStudyDays === undefined &&
+			data.dailyMinutes === undefined &&
+			data.dailyMinuteOverrides === undefined &&
+			data.preparationGoal === undefined &&
+			data.upcomingInterviewDate === undefined &&
 			data.goals === undefined
 		) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["weeklyStudyDays"],
-				message:
-					"Provide at least one schedule field to update (weeklyStudyDays, preferredPace, preferredStudyDays, or goals)",
+				path: ["preferredStudyDays"],
+				message: "Provide at least one schedule field to update",
 			});
 		}
 
@@ -164,6 +362,45 @@ export const updateSprintScheduleBodySchema = z
 				message:
 					"preferredStudyDays length must match weeklyStudyDays when both are supplied",
 			});
+		}
+
+		if (data.dailyMinuteOverrides) {
+			const studySet = data.preferredStudyDays
+				? new Set(data.preferredStudyDays)
+				: null;
+			for (const rawKey of Object.keys(data.dailyMinuteOverrides)) {
+				if (!/^[1-7]$/.test(rawKey)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["dailyMinuteOverrides", rawKey],
+						message:
+							"Override weekday key must be an ISO weekday between 1 and 7",
+					});
+					continue;
+				}
+				if (studySet && !studySet.has(Number(rawKey))) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["dailyMinuteOverrides", rawKey],
+						message:
+							"Daily minute overrides can only be set for selected preferredStudyDays",
+					});
+				}
+			}
+		}
+
+		if (
+			typeof data.upcomingInterviewDate === "string" &&
+			data.upcomingInterviewDate.length > 0
+		) {
+			const todayDhaka = getDhakaDateString(new Date());
+			if (data.upcomingInterviewDate < todayDhaka) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["upcomingInterviewDate"],
+					message: `upcomingInterviewDate cannot be earlier than today (${todayDhaka} Asia/Dhaka)`,
+				});
+			}
 		}
 	});
 
@@ -180,11 +417,14 @@ export const logPreparationActivityBodySchema = z
 		completedTaskType: z
 			.enum([
 				"quest_mission",
+				"independent_challenge",
 				"chapter_checkpoint",
 				"daily_quest",
 				"targeted_review",
 				"peer_interview",
+				"peer_interviewer",
 				"mentor_interview",
+				"diagnostic_review",
 			])
 			.optional(),
 		completedTaskReferenceId: z.uuid("Invalid referenceId").optional(),
@@ -209,13 +449,22 @@ export const logPreparationActivityBodySchema = z
 
 export const declareSelfPauseBodySchema = z
 	.object({
-		dayType: z.enum(["rest", "exam_pause", "holiday_pause"]),
+		dayType: z.enum(["rest", "exam_pause", "holiday_pause"]).optional(),
+		reasonType: z.enum(["examination", "holiday"]).optional(),
 		startDate: calendarDateField,
 		endDate: calendarDateField.optional(),
 		note: z.string().trim().min(2).max(500).optional(),
 	})
 	.strict()
 	.superRefine((data, ctx) => {
+		if (!data.dayType && !data.reasonType) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["dayType"],
+				message: "Provide either dayType or reasonType",
+			});
+			return;
+		}
 		const resolvedEnd = data.endDate ?? data.startDate;
 		const span = diffCalendarDays(data.startDate, resolvedEnd);
 		if (span < 0) {
@@ -241,16 +490,39 @@ export const requestExtendedPauseBodySchema = z
 		startDate: calendarDateField,
 		endDate: calendarDateField,
 		pauseCategory: z
-			.enum(["medical", "exam", "family_emergency", "travel", "other"])
+			.enum([
+				"medical",
+				"exam",
+				"holiday",
+				"family_emergency",
+				"travel",
+				"other",
+			])
 			.default("other"),
 		reason: z
 			.string()
 			.trim()
 			.min(10, "Please provide a clear reason (at least 10 characters)")
-			.max(1000, "Reason must be at most 1000 characters"),
+			.max(1000, "Reason must be at most 1000 characters")
+			.optional(),
+		explanation: z
+			.string()
+			.trim()
+			.min(10, "Please provide a clear explanation (at least 10 characters)")
+			.max(1000, "Explanation must be at most 1000 characters")
+			.optional(),
 	})
 	.strict()
 	.superRefine((data, ctx) => {
+		if (!data.reason && !data.explanation) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["reason"],
+				message:
+					"Provide a clear reason or explanation (at least 10 characters)",
+			});
+			return;
+		}
 		const span = diffCalendarDays(data.startDate, data.endDate);
 		if (span < 0) {
 			ctx.addIssue({
@@ -299,10 +571,21 @@ export const reviewExtendedPauseBodySchema = z
 	})
 	.strict();
 
+export const adminRolloverBodySchema = z
+	.object({
+		targetMondayDate: calendarDateField.optional(),
+		enrollmentId: z.uuid("Invalid enrollment ID").optional(),
+	})
+	.strict();
+
 export type EnrollmentIdParams = z.infer<typeof enrollmentIdParamsSchema>;
 export type WeekNumberParams = z.infer<typeof weekNumberParamsSchema>;
 export type PauseDateParams = z.infer<typeof pauseDateParamsSchema>;
+export type ResumePauseParams = z.infer<typeof resumePauseParamsSchema>;
+export type ResumePauseBody = z.infer<typeof resumePauseBodySchema>;
 export type ReviewRequestIdParams = z.infer<typeof reviewRequestIdParamsSchema>;
+export type GenerationIdParams = z.infer<typeof generationIdParamsSchema>;
+export type SprintPreferencesBody = z.infer<typeof sprintPreferencesBodySchema>;
 export type GenerateSprintBody = z.infer<typeof generateSprintBodySchema>;
 export type GetSprintDaysQuery = z.infer<typeof getSprintDaysQuerySchema>;
 export type UpdateSprintScheduleBody = z.infer<
@@ -324,3 +607,4 @@ export type ListAdminExtendedPausesQuery = z.infer<
 export type ReviewExtendedPauseBody = z.infer<
 	typeof reviewExtendedPauseBodySchema
 >;
+export type AdminRolloverBody = z.infer<typeof adminRolloverBodySchema>;

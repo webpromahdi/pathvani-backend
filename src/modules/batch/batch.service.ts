@@ -20,10 +20,18 @@ import {
 } from "../../db/schema/career-track.js";
 import { type Enrollment, enrollments } from "../../db/schema/enrollment.js";
 import { AppError } from "../../utils/app-error.js";
+import {
+	addCalendarMonthsInDhaka,
+	diffCalendarDaysInDhaka,
+	getDhakaDateString,
+} from "../../utils/dhaka-date.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
 import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
-import { DEFAULT_CONFIGURATION_PAYLOADS } from "../configuration/configuration.validation.js";
+import {
+	DEFAULT_CONFIGURATION_PAYLOADS,
+	subscriptionPlansPayloadSchema,
+} from "../configuration/configuration.validation.js";
 import type {
 	CreateBatchInput,
 	ListBatchesQuery,
@@ -31,7 +39,11 @@ import type {
 } from "./batch.validation.js";
 
 const DEFAULT_AUTO_BATCH_CAPACITY = 60;
-const DHAKA_TIMEZONE = "Asia/Dhaka";
+const ACTIVE_BATCH_REUSE_STATUSES: ReadonlySet<Batch["status"]> = new Set([
+	"open",
+	"full",
+	"active",
+]);
 
 const ALLOWED_BATCH_STATUS_TRANSITIONS: Record<
 	Batch["status"],
@@ -119,6 +131,24 @@ export interface AssignEnrollmentToBatchResult {
 	enrollment: Enrollment;
 }
 
+export interface LearnerBatchView {
+	id: string;
+	code: string;
+	name: string;
+	careerTrackId: string;
+	careerTrackSlug: string;
+	careerTrackName: string;
+	status: Batch["status"];
+	capacity: number;
+	enrolledCount: number;
+	remainingCapacity: number;
+	startDate: string;
+	endDate: string | null;
+	joinedAt: Date | null;
+	cycleDurationDays: number;
+	squadRoomAvailable: false;
+}
+
 interface PgUniqueError {
 	code?: string;
 	constraint?: string;
@@ -149,25 +179,6 @@ function roundTwoDecimals(value: number): number {
 	return Math.round(value * 100) / 100;
 }
 
-function formatDateInDhaka(date: Date): string {
-	const formatter = new Intl.DateTimeFormat("en-CA", {
-		timeZone: DHAKA_TIMEZONE,
-		year: "numeric",
-		month: "2-digit",
-		day: "2-digit",
-	});
-	return formatter.format(date);
-}
-
-function addDaysToIsoDate(isoDate: string, days: number): string {
-	const [yearStr, monthStr, dayStr] = isoDate.split("-");
-	const year = Number(yearStr);
-	const month = Number(monthStr);
-	const day = Number(dayStr);
-	const utcDate = new Date(Date.UTC(year, month - 1, day + days));
-	return utcDate.toISOString().slice(0, 10);
-}
-
 function assertEnrollmentHasActivePaidPass(
 	enrollment: Enrollment,
 	now: Date = new Date(),
@@ -193,7 +204,7 @@ function assertEnrollmentHasActivePaidPass(
 	}
 }
 
-async function resolveDefaultPassDurationDays(
+async function resolveDefaultPassDurationMonths(
 	careerTrackId: string,
 ): Promise<number> {
 	try {
@@ -201,10 +212,13 @@ async function resolveDefaultPassDurationDays(
 			"subscription_plans",
 			careerTrackId,
 		);
-		return config.payload.threeMonthPass.durationDays;
+		return subscriptionPlansPayloadSchema.parse(config.payload).threeMonthPass
+			.durationMonths;
 	} catch {
-		return DEFAULT_CONFIGURATION_PAYLOADS.subscription_plans.threeMonthPass
-			.durationDays;
+		return (
+			DEFAULT_CONFIGURATION_PAYLOADS.subscription_plans.threeMonthPass
+				.durationMonths ?? 3
+		);
 	}
 }
 
@@ -699,9 +713,10 @@ async function runAutoPlacementInTx(
 		);
 	}
 
-	assertEnrollmentHasActivePaidPass(enrollment);
+	const now = new Date();
+	assertEnrollmentHasActivePaidPass(enrollment, now);
 
-	// Idempotent check: if already assigned to a non-archived batch for this track, keep it.
+	// Idempotent check: if already assigned to an active/open/full batch for this track, keep it.
 	if (enrollment.batchId) {
 		const currentBatchRows = await tx
 			.select()
@@ -713,7 +728,7 @@ async function runAutoPlacementInTx(
 		if (
 			currentBatch &&
 			currentBatch.careerTrackId === enrollment.careerTrackId &&
-			currentBatch.status !== "archived"
+			ACTIVE_BATCH_REUSE_STATUSES.has(currentBatch.status)
 		) {
 			return {
 				batch: currentBatch,
@@ -723,6 +738,10 @@ async function runAutoPlacementInTx(
 			};
 		}
 	}
+
+	// Serialize per-track automatic placement & overflow batch creation across concurrent transactions
+	const lockKey = `batch_auto_place:${enrollment.careerTrackId}`;
+	await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
 
 	const trackRows = await tx
 		.select({
@@ -775,9 +794,11 @@ async function runAutoPlacementInTx(
 	let autoCreatedBatch = false;
 
 	if (!selectedBatch) {
-		const startDate = formatDateInDhaka(new Date());
-		const durationDays = await resolveDefaultPassDurationDays(track.id);
-		const endDate = addDaysToIsoDate(startDate, durationDays);
+		const startDate = getDhakaDateString(now);
+		const durationMonths = await resolveDefaultPassDurationMonths(track.id);
+		const endDate = getDhakaDateString(
+			addCalendarMonthsInDhaka(now, durationMonths),
+		);
 
 		const existingTrackBatchCountRows = await tx
 			.select({ total: count() })
@@ -826,6 +847,8 @@ async function runAutoPlacementInTx(
 					careerTrackId: createdBatch.careerTrackId,
 					code: createdBatch.code,
 					capacity: createdBatch.capacity,
+					startDate,
+					endDate,
 					triggeredByEnrollmentId: enrollment.id,
 				},
 			},
@@ -837,6 +860,7 @@ async function runAutoPlacementInTx(
 		.update(enrollments)
 		.set({
 			batchId: selectedBatch.id,
+			batchJoinedAt: now,
 			squadId:
 				enrollment.batchId && enrollment.batchId !== selectedBatch.id
 					? null
@@ -997,6 +1021,7 @@ export async function assignEnrollmentToBatch(
 			.update(enrollments)
 			.set({
 				batchId: targetBatch.id,
+				batchJoinedAt: new Date(),
 				// Squads belong to a specific Batch, so moving Batches clears squad membership.
 				squadId: null,
 			})
@@ -1064,6 +1089,108 @@ export async function assignEnrollmentToBatch(
 	});
 }
 
+async function buildLearnerBatchViewForEnrollmentRow(
+	enrollment: Enrollment,
+): Promise<LearnerBatchView | null> {
+	if (!enrollment.batchId) {
+		return null;
+	}
+
+	const db = getDb();
+	const [batchRows, trackRows, enrolledCount] = await Promise.all([
+		db
+			.select()
+			.from(batches)
+			.where(eq(batches.id, enrollment.batchId))
+			.limit(1),
+		db
+			.select({
+				id: careerTracks.id,
+				slug: careerTracks.slug,
+				name: careerTracks.name,
+			})
+			.from(careerTracks)
+			.where(eq(careerTracks.id, enrollment.careerTrackId))
+			.limit(1),
+		countBatchEnrollments(db, enrollment.batchId),
+	]);
+
+	const batch = batchRows[0];
+	if (!batch) {
+		return null;
+	}
+
+	const track = trackRows[0];
+	const cycleDurationDays = batch.endDate
+		? Math.max(1, diffCalendarDaysInDhaka(batch.startDate, batch.endDate))
+		: 90;
+
+	return {
+		id: batch.id,
+		code: batch.code,
+		name: batch.name,
+		careerTrackId: batch.careerTrackId,
+		careerTrackSlug: track?.slug ?? "",
+		careerTrackName: track?.name ?? "",
+		status: batch.status,
+		capacity: batch.capacity,
+		enrolledCount,
+		remainingCapacity: Math.max(0, batch.capacity - enrolledCount),
+		startDate: batch.startDate,
+		endDate: batch.endDate,
+		joinedAt:
+			enrollment.batchJoinedAt ??
+			enrollment.passStartedAt ??
+			enrollment.updatedAt,
+		cycleDurationDays,
+		squadRoomAvailable: false,
+	};
+}
+
+/**
+ * Privacy-preserving learner Batch view for a specific enrollment.
+ * Never exposes peer lists, names, emails, scores, or rankings.
+ */
+export async function getLearnerBatchForEnrollment(
+	enrollment: Enrollment,
+): Promise<LearnerBatchView | null> {
+	return buildLearnerBatchViewForEnrollmentRow(enrollment);
+}
+
+/**
+ * Privacy-preserving learner Batch view resolving the signed-in learner's active enrollment.
+ */
+export async function getLearnerActiveBatch(
+	userId: string,
+): Promise<LearnerBatchView | null> {
+	const db = getDb();
+	const activeRows = await db
+		.select()
+		.from(enrollments)
+		.where(
+			and(eq(enrollments.userId, userId), eq(enrollments.status, "active")),
+		)
+		.orderBy(desc(enrollments.updatedAt), desc(enrollments.createdAt))
+		.limit(1);
+
+	let selected = activeRows[0] ?? null;
+	if (!selected) {
+		const fallbackRows = await db
+			.select()
+			.from(enrollments)
+			.where(eq(enrollments.userId, userId))
+			.orderBy(desc(enrollments.updatedAt), desc(enrollments.createdAt))
+			.limit(1);
+		selected = fallbackRows[0] ?? null;
+	}
+
+	if (!selected) {
+		return null;
+	}
+
+	return buildLearnerBatchViewForEnrollmentRow(selected);
+}
+
 export const batchService = {
 	listBatches,
 	getBatchById,
@@ -1071,4 +1198,6 @@ export const batchService = {
 	updateBatch,
 	placeEnrollmentInOpenBatch,
 	assignEnrollmentToBatch,
+	getLearnerBatchForEnrollment,
+	getLearnerActiveBatch,
 };

@@ -26,6 +26,7 @@ import {
 } from "../scoring/scoring.types.js";
 import {
 	computeSprintWeekNumber,
+	type InternalCompletedActivityPayload,
 	type PlannedTaskItem,
 	type PlannedTaskType,
 	type RecordPreparationActivityInput,
@@ -37,11 +38,14 @@ const MAX_FOCUSED_MINUTES_PER_DAY = 720;
 
 const DEFAULT_TASK_TITLES: Readonly<Record<PlannedTaskType, string>> = {
 	quest_mission: "Completed Career Quest Mission",
+	independent_challenge: "Completed Independent Challenge",
 	chapter_checkpoint: "Completed Chapter Checkpoint",
 	daily_quest: "Completed Daily Quest",
 	targeted_review: "Completed Targeted Review",
 	peer_interview: "Completed Peer-to-Peer Mock Interview",
+	peer_interviewer: "Completed Peer Interviewer Session",
 	mentor_interview: "Completed Professional Mock Interview",
+	diagnostic_review: "Reviewed Diagnostic Skill Map",
 };
 
 /**
@@ -431,7 +435,20 @@ export async function recordPreparationActivity(
 					`Planned task "${input.completedTaskId}" was not found on ${calendarDate}.`,
 				);
 			}
+			if (
+				input.blockDeferredTasks &&
+				matched.availableInCurrentPhase === false
+			) {
+				throw new AppError(
+					409,
+					"ACTIVITY_MODULE_NOT_AVAILABLE",
+					matched.availabilityNote ??
+						"This activity belongs to a future Pathvani module and cannot be completed manually.",
+				);
+			}
 			matched.completed = true;
+			matched.status = "completed";
+			matched.completedAt = occurredAt.toISOString();
 			if (input.completedTaskReferenceId && !matched.referenceId) {
 				matched.referenceId = input.completedTaskReferenceId;
 			}
@@ -467,12 +484,35 @@ export async function recordPreparationActivity(
 			}
 
 			if (matched) {
+				if (
+					input.blockDeferredTasks &&
+					matched.availableInCurrentPhase === false
+				) {
+					throw new AppError(
+						409,
+						"ACTIVITY_MODULE_NOT_AVAILABLE",
+						matched.availabilityNote ??
+							"This activity belongs to a future Pathvani module and cannot be completed manually.",
+					);
+				}
 				matched.completed = true;
+				matched.status = "completed";
+				matched.completedAt = occurredAt.toISOString();
 				if (input.completedTaskReferenceId && !matched.referenceId) {
 					matched.referenceId = input.completedTaskReferenceId;
 				}
 				completedTask = matched;
 			} else {
+				if (
+					input.blockDeferredTasks &&
+					input.completedTaskType !== "diagnostic_review"
+				) {
+					throw new AppError(
+						409,
+						"ACTIVITY_MODULE_NOT_AVAILABLE",
+						"This activity type launches in an upcoming Pathvani milestone and cannot be manually completed.",
+					);
+				}
 				const addedTask: PlannedTaskItem = {
 					id: crypto.randomUUID(),
 					taskType: input.completedTaskType,
@@ -483,6 +523,8 @@ export async function recordPreparationActivity(
 						? { referenceId: input.completedTaskReferenceId }
 						: {}),
 					completed: true,
+					status: "completed",
+					completedAt: occurredAt.toISOString(),
 				};
 				nextTasks.push(addedTask);
 				completedTask = addedTask;
@@ -617,9 +659,53 @@ export async function recordPreparationActivity(
 	return db.transaction(async (tx) => execute(tx));
 }
 
+/**
+ * Internal verified-module completion hook (WORKFLOW.md §22.4).
+ * Future Career Quest, Chapter Checkpoint, Daily Quest, and Mock Interview services
+ * invoke this inside their own DB transaction to synchronize Sprint progress without
+ * tripping the direct-client deferred-module guard.
+ */
+export async function recordCompletedActivityInternal(
+	tx: DbOrTx,
+	payload: InternalCompletedActivityPayload,
+): Promise<RecordPreparationActivityResult> {
+	const sourceMap: Readonly<
+		Record<PlannedTaskType, RecordPreparationActivityInput["source"]>
+	> = {
+		quest_mission: "quest_mission",
+		independent_challenge: "quest_mission",
+		chapter_checkpoint: "chapter_checkpoint",
+		daily_quest: "daily_quest",
+		targeted_review: "targeted_review",
+		peer_interview: "peer_interview",
+		peer_interviewer: "peer_interview",
+		mentor_interview: "mentor_interview",
+		diagnostic_review: "sprint_task",
+	};
+
+	return recordPreparationActivity(
+		{
+			enrollmentId: payload.enrollmentId,
+			occurredAt: payload.completedAt ?? new Date(),
+			calendarDate: payload.calendarDateDhaka,
+			focusedMinutesDelta: payload.minutesSpent ?? 0,
+			completedTaskId: payload.taskId,
+			completedTaskType: payload.taskType,
+			completedTaskReferenceId: payload.sourceEntityId,
+			completedTaskTitle: payload.taskTitle,
+			source: sourceMap[payload.taskType],
+			summary: payload.summary,
+			skipScoreRecalculation: payload.skipScoreRecalculation,
+			blockDeferredTasks: false,
+		},
+		tx,
+	);
+}
+
 export const sprintActivityService = {
 	computeEnrollmentStreak,
 	syncEnrollmentStreak,
 	getEnrollmentStreakSummary,
 	recordPreparationActivity,
+	recordCompletedActivityInternal,
 };

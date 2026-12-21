@@ -13,12 +13,20 @@ export type SubscriptionPlansPayload =
 export type ThreeMonthPassPlanConfig =
 	SubscriptionPlansPayload["threeMonthPass"];
 
+export interface PassPlanBenefit {
+	id: string;
+	label: string;
+}
+
 export interface PassPlanSnapshot {
 	configId: string;
 	configVersion: number;
+	planName?: string;
+	durationMonths?: number;
 	durationDays: number;
 	pricePoisha: number;
 	currency: "BDT";
+	isIllustrative?: boolean;
 	maxProInterviewsTotal: number;
 	maxProInterviewsPerWeek: number;
 	interviewDurationMinutes: number;
@@ -51,6 +59,7 @@ export interface GatewayProofMetadata {
 	cardBrand?: string;
 	cardIssuer?: string;
 	cardIssuerCountry?: string;
+	paymentMethodLabel?: string | null;
 	storeAmount?: string;
 	riskLevel?: string;
 	riskTitle?: string;
@@ -62,6 +71,8 @@ export interface GatewayProofMetadata {
 
 export interface PassPaymentMetadata extends Record<string, unknown> {
 	gatewayDriver?: PaymentGatewayDriver;
+	paymentGateway?: "SSLCommerz";
+	paymentMethod?: string | null;
 	requestedProvider?: PaymentProviderName;
 	planSnapshot?: PassPlanSnapshot;
 	idempotencyKey?: string;
@@ -69,15 +80,26 @@ export interface PassPaymentMetadata extends Record<string, unknown> {
 	gatewaySessionKey?: string;
 	gatewayUrl?: string;
 	initiatedAt?: string;
+	activatedAt?: string | null;
+	expiresAt?: string | null;
 	sandboxTokenHash?: string;
 	gatewayProof?: GatewayProofMetadata;
 	failureReason?: string;
 	cancelledByUser?: boolean;
+	riskReviewRequired?: boolean;
+	riskLevel?: number;
+	riskTitle?: string | null;
+	riskReviewRequestId?: string;
+	riskClearedByAdminId?: string;
+	riskClearedAt?: string;
+	reconciledAt?: string;
+	gatewayExpiredAt?: string;
 	duplicateActivePassDetected?: boolean;
 	needsManualRefundReview?: boolean;
 	batchPlacement?: {
 		batchId: string;
 		batchCode: string;
+		batchName?: string;
 		autoCreatedBatch: boolean;
 		alreadyPlaced: boolean;
 	};
@@ -126,15 +148,19 @@ export interface VerifyGatewayPaymentInput {
 	valId?: string;
 	sandboxToken?: string;
 	expectedSandboxTokenHash?: string;
-	outcome?: "completed" | "failed" | "cancelled";
+	outcome?: "completed" | "failed" | "cancelled" | "risk_hold";
 	source: "sslcommerz_callback" | "sslcommerz_ipn" | "manual_verify";
 }
 
 export interface VerifyGatewayPaymentResult {
 	verified: boolean;
-	outcome: "completed" | "failed" | "cancelled" | "pending";
+	outcome: "completed" | "failed" | "cancelled" | "pending" | "risk_hold";
 	resolvedProvider: PaymentProviderName;
 	failureReason?: string;
+	riskLevel?: number;
+	riskTitle?: string | null;
+	paymentMethodLabel?: string | null;
+	cancelledByUser?: boolean;
 	proof?: GatewayProofMetadata;
 }
 
@@ -176,16 +202,22 @@ export interface PassPlanDisclosure {
 	configId: string;
 	configVersion: number;
 	careerTrackId: string | null;
+	careerTrackSlug: string | null;
 	planName: string;
+	durationMonths: number;
 	durationDays: number;
 	pricePoisha: number;
 	priceBdt: string;
 	currency: "BDT";
+	paymentGateway: "SSLCommerz";
 	autoRenewal: false;
+	isIllustrative: boolean;
+	isTestMode: boolean;
 	maxProInterviewsTotal: number;
 	maxProInterviewsPerWeek: number;
 	interviewDurationMinutes: number;
 	refundCutoffCompletedProInterviews: number;
+	benefits: PassPlanBenefit[];
 	supportedProviders: readonly PaymentProviderName[];
 	gateway: {
 		mode: "auto" | "sslcommerz" | "sandbox";
@@ -204,12 +236,19 @@ export interface SanitizedPaymentRecord {
 	recruiterCompanyId: string | null;
 	paymentType: PaymentType;
 	provider: PaymentProviderName;
+	paymentGateway: "SSLCommerz";
+	paymentMethod: string | null;
 	providerRef: string;
 	amountPoisha: number;
 	amountBdt: string;
 	currency: string;
 	status: PaymentStatus;
 	settledAt: Date | null;
+	activatedAt: string | null;
+	expiresAt: string | null;
+	cancelledByUser: boolean;
+	riskReviewRequired: boolean;
+	riskTitle: string | null;
 	createdAt: Date;
 	updatedAt: Date;
 	gatewayDriver: PaymentGatewayDriver | null;
@@ -249,6 +288,15 @@ export interface EnrollmentBatchSummary {
 	status: Batch["status"];
 	startDate: Batch["startDate"];
 	endDate: Batch["endDate"];
+	careerTrackId?: string;
+	careerTrackSlug?: string;
+	careerTrackName?: string;
+	capacity?: number;
+	enrolledCount?: number;
+	remainingCapacity?: number;
+	joinedAt?: Date | null;
+	cycleDurationDays?: number;
+	squadRoomAvailable?: false;
 }
 
 export interface EnrollmentSubscriptionStatus {
@@ -257,6 +305,7 @@ export interface EnrollmentSubscriptionStatus {
 		id: string;
 		name: string;
 		slug: string;
+		category?: string;
 	} | null;
 	batch: EnrollmentBatchSummary | null;
 	accessTier: Enrollment["accessTier"];
@@ -269,6 +318,7 @@ export interface EnrollmentSubscriptionStatus {
 	daysRemaining: number;
 	autoRenewal: false;
 	canPurchaseNewPass: boolean;
+	canRepurchasePass: boolean;
 	professionalInterviewUsage: {
 		completedInCurrentPass: number;
 		maxAllowedInPass: number;
@@ -292,16 +342,32 @@ export interface EnrollmentSubscriptionStatus {
 		currentMentorScore: number | null;
 		currentReadinessScore: number;
 	};
+	preservedOnExpiry: {
+		diagnosticResultsAvailable: boolean;
+		scoreHistoryPreserved: true;
+		validPassportsPreserved: boolean;
+		verifiedJobsEligible: boolean;
+	};
 	activePlanOffer: {
 		configId: string;
 		configVersion: number;
+		planName: string;
+		durationMonths: number;
 		durationDays: number;
 		pricePoisha: number;
 		priceBdt: string;
 		currency: "BDT";
+		paymentGateway: "SSLCommerz";
+		isIllustrative: boolean;
+		isTestMode: boolean;
+		benefits: PassPlanBenefit[];
 		refundCutoffCompletedProInterviews: number;
 	};
+	serviceConditions: string[];
+	refundPolicyDisclosure: string;
 	refundEligibility: RefundEligibilityEvaluation;
+	pendingPayment: SanitizedPaymentRecord | null;
+	latestCompletedPayment: SanitizedPaymentRecord | null;
 	latestPassPayment: SanitizedPaymentRecord | null;
 }
 
@@ -309,7 +375,9 @@ export interface CheckoutInitiationResult {
 	payment: SanitizedPaymentRecord;
 	checkout: {
 		gatewayDriver: PaymentGatewayDriver;
+		paymentGateway: "SSLCommerz";
 		environment: "sandbox" | "live";
+		gatewaySessionKey: string | null;
 		gatewayUrl: string;
 		providerRef: string;
 		amountPoisha: number;
@@ -321,8 +389,10 @@ export interface CheckoutInitiationResult {
 	planTerms: {
 		configId: string;
 		configVersion: number;
+		durationMonths: number;
 		durationDays: number;
 		autoRenewal: false;
+		isIllustrative: boolean;
 		refundCutoffCompletedProInterviews: number;
 		refundPolicyDisclosure: string;
 	};
@@ -331,8 +401,9 @@ export interface CheckoutInitiationResult {
 export interface PaymentSettlementResult {
 	payment: SanitizedPaymentRecord;
 	alreadySettled: boolean;
-	outcome: "completed" | "failed" | "cancelled" | "pending";
+	outcome: "completed" | "failed" | "cancelled" | "pending" | "under_review";
 	passActivated: boolean;
+	riskReviewRequestId?: string | null;
 	enrollment: {
 		id: string;
 		accessTier: Enrollment["accessTier"];
@@ -348,6 +419,15 @@ export interface PaymentSettlementResult {
 		autoCreatedBatch: boolean;
 		alreadyPlaced: boolean;
 	} | null;
+}
+
+export interface ReviewRiskPaymentResult {
+	decision: "approved" | "rejected";
+	payment: SanitizedPaymentRecord;
+	reviewRequestId: string | null;
+	passActivated: boolean;
+	enrollment: PaymentSettlementResult["enrollment"];
+	batchPlacement: PaymentSettlementResult["batchPlacement"];
 }
 
 export interface PassExtensionResult {
