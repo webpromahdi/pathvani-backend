@@ -78,9 +78,11 @@ const envSchema = z
 
 		// AI Gateway — LangChain multi-provider configuration + model tier routing
 		AI_PROVIDER: z
-			.enum(["auto", "sandbox", "google-genai", "openai"])
+			.enum(["auto", "sandbox", "puku", "google-genai", "openai"])
 			.default("auto"),
 		AI_CUSTOM_PROVIDER: optionalNonEmptyString,
+		PUKU_API_KEY: optionalNonEmptyString,
+		PUKU_BASE_URL: optionalNonEmptyString,
 		GOOGLE_API_KEY: optionalNonEmptyString,
 		OPENAI_API_KEY: optionalNonEmptyString,
 		AI_MODEL_FAST: optionalNonEmptyString,
