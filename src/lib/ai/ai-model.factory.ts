@@ -1,11 +1,13 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { initChatModel } from "langchain";
-
-export type PortableChatModel = Awaited<ReturnType<typeof initChatModel>>;
-
 import { getEnvConfig } from "../../config/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { sanitizeForTrace } from "./pii-sanitizer.js";
+import { DEFAULT_PUKU_BASE_URL, PukuChatModel } from "./puku-chat-model.js";
+
+export type PortableChatModel =
+	| Awaited<ReturnType<typeof initChatModel>>
+	| PukuChatModel;
 
 export type AiModelTier = "fast" | "standard" | "reasoning";
 
@@ -32,6 +34,11 @@ export interface CreateModelOptions {
 }
 
 const DEFAULT_TIER_MODELS: Record<string, Record<AiModelTier, string>> = {
+	puku: {
+		fast: "puku-ai-2.7",
+		standard: "puku-ai-2.8",
+		reasoning: "opus-4.8",
+	},
 	"google-genai": {
 		fast: "gemini-2.5-flash-lite",
 		standard: "gemini-2.5-flash",
@@ -74,7 +81,9 @@ export function resolveAiConfig(): ResolvedAiConfig {
 	if (config.AI_CUSTOM_PROVIDER) {
 		provider = config.AI_CUSTOM_PROVIDER;
 	} else if (provider === "auto") {
-		if (config.GOOGLE_API_KEY) {
+		if (config.PUKU_API_KEY) {
+			provider = "puku";
+		} else if (config.GOOGLE_API_KEY) {
 			provider = "google-genai";
 		} else if (config.OPENAI_API_KEY) {
 			provider = "openai";
@@ -150,6 +159,30 @@ export async function createLangChainChatModel(
 
 	const modelName = resolved.models[options.tier];
 	const temperature = options.temperature ?? resolved.temperature;
+
+	if (resolved.provider === "puku") {
+		if (!env.PUKU_API_KEY) {
+			throw new AppError(
+				500,
+				"AI_PROVIDER_NOT_CONFIGURED",
+				"PUKU_API_KEY is required when AI_PROVIDER is puku.",
+			);
+		}
+		const model = new PukuChatModel({
+			apiKey: env.PUKU_API_KEY,
+			baseURL: env.PUKU_BASE_URL ?? DEFAULT_PUKU_BASE_URL,
+			model: modelName,
+			maxTokens: options.maxTokens,
+			temperature,
+			timeoutMs: resolved.timeoutMs,
+			maxRetries: 1,
+		});
+		return {
+			model,
+			provider: resolved.provider,
+			modelName,
+		};
+	}
 
 	const providerFields: Record<string, unknown> = {
 		modelProvider: resolved.provider,

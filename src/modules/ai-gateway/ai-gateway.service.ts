@@ -5,6 +5,7 @@ import {
 	createLangChainChatModel,
 	resolveAiConfig,
 } from "../../lib/ai/ai-model.factory.js";
+import { PukuChatModel } from "../../lib/ai/puku-chat-model.js";
 import {
 	estimateTokens,
 	extractTokenUsage,
@@ -262,13 +263,16 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 		providerName = provider;
 		modelName = resolvedModelName;
 
-		const structuredModel = model.withStructuredOutput(
-			definition.outputSchema,
-			{
-				includeRaw: true,
-				name: definition.workflow,
-			},
-		);
+		const structuredModel =
+			model instanceof PukuChatModel
+				? model.withStructuredOutputSchema(definition.outputSchema, {
+						includeRaw: true,
+						name: definition.workflow,
+					})
+				: model.withStructuredOutput(definition.outputSchema, {
+						includeRaw: true,
+						name: definition.workflow,
+					});
 
 		const runConfig = buildLangChainRunConfig({
 			workflow: definition.workflow,
