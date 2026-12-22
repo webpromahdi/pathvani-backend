@@ -3,11 +3,8 @@ import { initChatModel } from "langchain";
 import { getEnvConfig } from "../../config/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { sanitizeForTrace } from "./pii-sanitizer.js";
-import { DEFAULT_PUKU_BASE_URL, PukuChatModel } from "./puku-chat-model.js";
 
-export type PortableChatModel =
-	| Awaited<ReturnType<typeof initChatModel>>
-	| PukuChatModel;
+export type PortableChatModel = Awaited<ReturnType<typeof initChatModel>>;
 
 export type AiModelTier = "fast" | "standard" | "reasoning";
 
@@ -34,15 +31,10 @@ export interface CreateModelOptions {
 }
 
 const DEFAULT_TIER_MODELS: Record<string, Record<AiModelTier, string>> = {
-	puku: {
-		fast: "puku-ai-2.7",
-		standard: "puku-ai-2.8",
-		reasoning: "puku-ai-2.8",
-	},
 	"google-genai": {
-		fast: "gemini-2.5-flash-lite",
-		standard: "gemini-2.5-flash",
-		reasoning: "gemini-2.5-pro",
+		fast: "gemini-3.5-flash-lite",
+		standard: "gemini-3.5-flash-lite",
+		reasoning: "gemini-3.5-flash-lite",
 	},
 	openai: {
 		fast: "gpt-4o-mini",
@@ -55,6 +47,12 @@ const DEFAULT_TIER_MODELS: Record<string, Record<AiModelTier, string>> = {
 		reasoning: "sandbox-reasoning-v1",
 	},
 };
+
+const GEMINI_MAX_OUTPUT_TOKENS = 8192;
+
+function isGeminiThinkingModel(modelName: string): boolean {
+	return modelName.startsWith("gemini-2.5") || modelName.startsWith("gemini-3");
+}
 
 function syncLangSmithEnv(enabled: boolean): void {
 	// Guard against accidental tracing when LANGSMITH_TRACING=false
@@ -80,10 +78,10 @@ export function resolveAiConfig(): ResolvedAiConfig {
 	let provider: string = config.AI_PROVIDER;
 	if (config.AI_CUSTOM_PROVIDER) {
 		provider = config.AI_CUSTOM_PROVIDER;
+	} else if (provider === "gemini") {
+		provider = "google-genai";
 	} else if (provider === "auto") {
-		if (config.PUKU_API_KEY) {
-			provider = "puku";
-		} else if (config.GOOGLE_API_KEY) {
+		if (config.GOOGLE_API_KEY || config.GEMINI_API_KEY) {
 			provider = "google-genai";
 		} else if (config.OPENAI_API_KEY) {
 			provider = "openai";
@@ -160,49 +158,34 @@ export async function createLangChainChatModel(
 	const modelName = resolved.models[options.tier];
 	const temperature = options.temperature ?? resolved.temperature;
 
-	if (resolved.provider === "puku") {
-		if (!env.PUKU_API_KEY) {
-			throw new AppError(
-				500,
-				"AI_PROVIDER_NOT_CONFIGURED",
-				"PUKU_API_KEY is required when AI_PROVIDER is puku.",
-			);
-		}
-		const model = new PukuChatModel({
-			apiKey: env.PUKU_API_KEY,
-			baseURL: env.PUKU_BASE_URL ?? DEFAULT_PUKU_BASE_URL,
-			model: modelName,
-			maxTokens: options.maxTokens,
-			temperature,
-			timeoutMs: resolved.timeoutMs,
-			maxRetries: 1,
-		});
-		return {
-			model,
-			provider: resolved.provider,
-			modelName,
-		};
-	}
-
 	const providerFields: Record<string, unknown> = {
 		modelProvider: resolved.provider,
 		temperature,
-		maxTokens: options.maxTokens,
-		timeout: resolved.timeoutMs,
 		maxRetries: 1,
 	};
 
 	if (resolved.provider === "google-genai") {
-		if (!env.GOOGLE_API_KEY) {
+		const googleApiKey = env.GOOGLE_API_KEY ?? env.GEMINI_API_KEY;
+		if (!googleApiKey) {
 			throw new AppError(
 				500,
 				"AI_PROVIDER_NOT_CONFIGURED",
-				"GOOGLE_API_KEY is required when AI_PROVIDER is google-genai.",
+				"GOOGLE_API_KEY (or GEMINI_API_KEY) is required when AI_PROVIDER is google-genai.",
 			);
 		}
-		providerFields.apiKey = env.GOOGLE_API_KEY;
-		// Gemini uses maxOutputTokens rather than maxTokens
-		providerFields.maxOutputTokens = options.maxTokens;
+		providerFields.apiKey = googleApiKey;
+		// Enforce native JSON MIME type so Gemini returns valid JSON without OpenAPI 3.0 responseSchema rejections on z.record/anyOf
+		providerFields.json = true;
+		// Gemini 2.5/3 thinking models count thinking tokens inside maxOutputTokens; reserve headroom so JSON is not truncated
+		const thinkingHeadroom = isGeminiThinkingModel(modelName)
+			? options.tier === "reasoning"
+				? 3072
+				: 1536
+			: 0;
+		providerFields.maxOutputTokens = Math.min(
+			GEMINI_MAX_OUTPUT_TOKENS,
+			options.maxTokens + thinkingHeadroom,
+		);
 	} else if (resolved.provider === "openai") {
 		if (!env.OPENAI_API_KEY) {
 			throw new AppError(
@@ -212,8 +195,13 @@ export async function createLangChainChatModel(
 			);
 		}
 		providerFields.apiKey = env.OPENAI_API_KEY;
+		providerFields.maxTokens = options.maxTokens;
+		providerFields.timeout = resolved.timeoutMs;
 		// Doc §12.7: Instruct OpenAI not to store completions for retention/training
 		providerFields.modelKwargs = { store: false };
+	} else {
+		providerFields.maxTokens = options.maxTokens;
+		providerFields.timeout = resolved.timeoutMs;
 	}
 
 	const model = await initChatModel(modelName, providerFields);

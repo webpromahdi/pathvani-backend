@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
 import {
@@ -361,8 +362,10 @@ export async function runDiagnosticAnalysis(params: {
 				input: aiInput,
 				ragOptions: {
 					skillNodeIds: Array.from(rootSkillIds),
-					maxSkillNodes: 50,
-					maxMissions: 3,
+					maxSkillNodes: 20,
+					maxMissions: 0,
+					maxChunks: 4,
+					maxContextTokens: 900,
 				},
 				bypassCache: true,
 			});
@@ -811,11 +814,18 @@ export async function retryDiagnosticAnalysis(
 			);
 		}
 		if (row.report.analysisStatus === "processing") {
-			throw new AppError(
-				409,
-				"ANALYSIS_IN_PROGRESS",
-				"Diagnostic analysis is currently processing.",
+			const staleThresholdMs = Math.max(
+				90_000,
+				getEnvConfig().AI_TIMEOUT_MS * 2 + 15_000,
 			);
+			const processingAgeMs = Date.now() - row.report.updatedAt.getTime();
+			if (processingAgeMs < staleThresholdMs) {
+				throw new AppError(
+					409,
+					"ANALYSIS_IN_PROGRESS",
+					"Diagnostic analysis is currently processing.",
+				);
+			}
 		}
 		if (row.attempt.status !== "submitted") {
 			throw new AppError(
@@ -833,6 +843,7 @@ export async function retryDiagnosticAnalysis(
 				analysisAttempts: row.report.analysisAttempts + 1,
 				lastErrorCode: null,
 				lastErrorMessage: null,
+				updatedAt: new Date(),
 			})
 			.where(eq(diagnosticReports.id, row.report.id));
 

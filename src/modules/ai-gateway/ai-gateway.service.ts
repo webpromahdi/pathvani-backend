@@ -1,11 +1,11 @@
-import { HumanMessage } from "@langchain/core/messages";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { z } from "zod";
 import {
 	type AiModelTier,
 	buildLangChainRunConfig,
 	createLangChainChatModel,
 	resolveAiConfig,
 } from "../../lib/ai/ai-model.factory.js";
-import { PukuChatModel } from "../../lib/ai/puku-chat-model.js";
 import {
 	estimateTokens,
 	extractTokenUsage,
@@ -111,6 +111,161 @@ export interface AiGatewayStatusResult {
 interface StructuredInvokeResponse {
 	raw?: unknown;
 	parsed?: unknown;
+}
+
+function buildCleanJsonSchema(schema: z.ZodType): Record<string, unknown> {
+	const raw = z.toJSONSchema(schema, {
+		target: "draft-2020-12",
+		unrepresentable: "any",
+	}) as Record<string, unknown>;
+	const { $schema: _ignored, ...clean } = raw;
+	return clean;
+}
+
+/**
+ * Builds a concise JSON-Schema instruction appended inside the single SystemMessage
+ * for Gemini native JSON mode (`responseMimeType: "application/json"`).
+ * Avoids Gemini OpenAPI 3.0 `responseSchema` rejections on `z.record` (`propertyNames`) and `anyOf`.
+ */
+function buildGeminiJsonSchemaInstruction(
+	workflow: string,
+	cleanSchema: Record<string, unknown>,
+): string {
+	return [
+		`OUTPUT FORMAT (${workflow}): Return ONLY a single valid JSON object matching this exact JSON Schema.`,
+		"Do not wrap the JSON in markdown code fences or include any text outside the JSON object.",
+		"Omit optional fields rather than setting them to null unless the schema explicitly allows null, and strictly respect every required field, enum, UUID format, min/max, maxLength, and maxItems constraint.",
+		`JSON_SCHEMA:\n${JSON.stringify(cleanSchema)}`,
+	].join("\n");
+}
+
+function extractTextFromAiMessage(rawMessage: unknown): string {
+	if (
+		!rawMessage ||
+		typeof rawMessage !== "object" ||
+		!("content" in rawMessage)
+	) {
+		return "";
+	}
+	const content = (rawMessage as { content?: unknown }).content;
+	if (typeof content === "string") {
+		return content;
+	}
+	if (!Array.isArray(content)) {
+		return "";
+	}
+	return content
+		.map((part) => {
+			if (typeof part === "string") {
+				return part;
+			}
+			if (
+				part &&
+				typeof part === "object" &&
+				"type" in part &&
+				(part as { type?: unknown }).type === "thinking"
+			) {
+				return "";
+			}
+			if (part && typeof part === "object" && "text" in part) {
+				const textVal = (part as { text?: unknown }).text;
+				return typeof textVal === "string" ? textVal : "";
+			}
+			return "";
+		})
+		.filter((chunk) => chunk.length > 0)
+		.join("\n");
+}
+
+function extractJsonObjectFromText(rawText: string): unknown {
+	const trimmed = rawText.trim();
+	if (!trimmed) {
+		return undefined;
+	}
+	try {
+		return JSON.parse(trimmed);
+	} catch {
+		// Fall through to fence/brace extraction
+	}
+	const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+	if (fenceMatch?.[1]) {
+		try {
+			return JSON.parse(fenceMatch[1].trim());
+		} catch {
+			// Fall through
+		}
+	}
+	const firstBrace = trimmed.indexOf("{");
+	const lastBrace = trimmed.lastIndexOf("}");
+	if (firstBrace >= 0 && lastBrace > firstBrace) {
+		try {
+			return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+		} catch {
+			return undefined;
+		}
+	}
+	return undefined;
+}
+
+function clampStringAtWordBoundary(value: string, maxLength: number): string {
+	const trimmed = value.trim();
+	if (trimmed.length <= maxLength) {
+		return trimmed;
+	}
+	if (maxLength <= 3) {
+		return trimmed.slice(0, maxLength);
+	}
+	const slice = trimmed.slice(0, maxLength - 3);
+	const lastSpace = slice.lastIndexOf(" ");
+	const cut = lastSpace > maxLength * 0.7 ? slice.slice(0, lastSpace) : slice;
+	return `${cut.trimEnd()}...`;
+}
+
+function clampToSchemaLimits(
+	value: unknown,
+	schemaNode: Record<string, unknown> | undefined,
+): unknown {
+	if (!schemaNode || value === null || value === undefined) {
+		return value;
+	}
+	if (typeof value === "string") {
+		const maxLen = schemaNode.maxLength;
+		if (typeof maxLen === "number" && value.length > maxLen) {
+			return clampStringAtWordBoundary(value, maxLen);
+		}
+		return value;
+	}
+	if (Array.isArray(value)) {
+		const maxItems = schemaNode.maxItems;
+		const bounded =
+			typeof maxItems === "number" && value.length > maxItems
+				? value.slice(0, maxItems)
+				: value;
+		const itemSchema =
+			schemaNode.items && typeof schemaNode.items === "object"
+				? (schemaNode.items as Record<string, unknown>)
+				: undefined;
+		return bounded.map((item) => clampToSchemaLimits(item, itemSchema));
+	}
+	if (typeof value === "object") {
+		const props =
+			schemaNode.properties && typeof schemaNode.properties === "object"
+				? (schemaNode.properties as Record<string, Record<string, unknown>>)
+				: undefined;
+		if (!props) {
+			return value;
+		}
+		const out: Record<string, unknown> = {
+			...(value as Record<string, unknown>),
+		};
+		for (const [key, propSchema] of Object.entries(props)) {
+			if (key in out) {
+				out[key] = clampToSchemaLimits(out[key], propSchema);
+			}
+		}
+		return out;
+	}
+	return value;
 }
 
 /**
@@ -263,16 +418,23 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 		providerName = provider;
 		modelName = resolvedModelName;
 
-		const structuredModel =
-			model instanceof PukuChatModel
-				? model.withStructuredOutputSchema(definition.outputSchema, {
-						includeRaw: true,
-						name: definition.workflow,
-					})
-				: model.withStructuredOutput(definition.outputSchema, {
-						includeRaw: true,
-						name: definition.workflow,
-					});
+		const isGemini = providerName === "google-genai";
+		const cleanJsonSchema = isGemini
+			? buildCleanJsonSchema(definition.outputSchema)
+			: null;
+		const structuredModel = isGemini
+			? null
+			: model.withStructuredOutput(definition.outputSchema, {
+					includeRaw: true,
+					name: definition.workflow,
+				});
+
+		const geminiSystemMessage =
+			isGemini && cleanJsonSchema
+				? new SystemMessage(
+						`${systemText}\n\n${buildGeminiJsonSchemaInstruction(definition.workflow, cleanJsonSchema)}`,
+					)
+				: null;
 
 		const runConfig = buildLangChainRunConfig({
 			workflow: definition.workflow,
@@ -288,20 +450,53 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 
 		for (let attempt = 1; attempt <= 2; attempt += 1) {
 			try {
-				const invokeMessages =
-					attempt === 1
-						? messages
-						: [
-								...messages,
-								new HumanMessage(
-									"Your previous response did not match the required JSON schema. Return strictly valid JSON matching all required fields and types.",
-								),
-							];
+				const attemptRunConfig = {
+					...runConfig,
+					signal: AbortSignal.timeout(resolvedConfig.timeoutMs),
+				};
 
-				response = (await structuredModel.invoke(
-					invokeMessages,
-					runConfig,
-				)) as StructuredInvokeResponse;
+				if (isGemini && geminiSystemMessage && cleanJsonSchema) {
+					const retryHint =
+						attempt === 2
+							? `\n\nIMPORTANT RETRY FIX: Your previous JSON response failed schema validation (${
+									lastError instanceof z.ZodError
+										? lastError.issues
+												.map(
+													(i) => `${i.path.join(".") || "root"}: ${i.message}`,
+												)
+												.slice(0, 5)
+												.join("; ")
+										: "invalid JSON structure"
+								}). Return strictly valid JSON matching every required field and type.`
+							: "";
+					const invokeMessages = [
+						geminiSystemMessage,
+						new HumanMessage(`${userText}${retryHint}`),
+					];
+					const rawAiMessage = await model.invoke(
+						invokeMessages,
+						attemptRunConfig,
+					);
+					const extracted = extractJsonObjectFromText(
+						extractTextFromAiMessage(rawAiMessage),
+					);
+					const clamped = clampToSchemaLimits(extracted, cleanJsonSchema);
+					response = { raw: rawAiMessage, parsed: clamped };
+				} else if (structuredModel) {
+					const invokeMessages =
+						attempt === 1
+							? messages
+							: [
+									messages[0],
+									new HumanMessage(
+										`${userText}\n\nIMPORTANT RETRY FIX: Your previous response did not match the required JSON schema. Return strictly valid JSON matching all required fields and types.`,
+									),
+								];
+					response = (await structuredModel.invoke(
+						invokeMessages,
+						attemptRunConfig,
+					)) as StructuredInvokeResponse;
+				}
 
 				const check = definition.outputSchema.safeParse(response?.parsed);
 				if (check.success) {

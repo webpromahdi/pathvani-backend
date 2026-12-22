@@ -12,14 +12,14 @@ import {
 	type CvAnalysisOutput,
 	cvAnalysisOutputSchema,
 	type DiagnosticQuestionSetOutput,
-	diagnosticQuestionSetOutputSchema,
 	type DiagnosticSkillGapV2Output,
+	diagnosticQuestionSetOutputSchema,
 	diagnosticSkillGapV2OutputSchema,
 	type MissionEvaluationOutput,
 	missionEvaluationOutputSchema,
 	type PeerFeedbackQualityOutput,
-	peerFeedbackQualityOutputSchema,
 	type PeerInterviewGuideOutput,
+	peerFeedbackQualityOutputSchema,
 	peerInterviewGuideOutputSchema,
 	type SprintPlanRecommendationsOutput,
 	sprintPlanRecommendationsOutputSchema,
@@ -234,8 +234,8 @@ export const PROMPT_REGISTRY: {
 		workflow: "diagnostic_skill_gap",
 		promptVersion: "2.0.0",
 		tier: "reasoning",
-		maxOutputTokens: 1400,
-		maxDynamicInputTokens: 3200,
+		maxOutputTokens: 1600,
+		maxDynamicInputTokens: 2000,
 		quotaBucket: "general",
 		cacheable: false,
 		outputSchema: diagnosticSkillGapV2OutputSchema,
@@ -256,7 +256,7 @@ export const PROMPT_REGISTRY: {
 				);
 			}
 			if (input.cvText) {
-				const compact = compactCvText(input.cvText, 6000);
+				const compact = compactCvText(input.cvText, 1800);
 				parts.push(`Extracted CV Summary:\n${maybeRedact(compact, redactPii)}`);
 			}
 			const formattedResponses = input.answeredQuestions

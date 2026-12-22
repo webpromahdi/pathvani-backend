@@ -4,6 +4,7 @@ import { mock, test } from "node:test";
 
 // Set sandbox test credentials BEFORE loading src/config/index.ts so provider unit tests run deterministically offline
 process.env.NODE_ENV = "test";
+process.env.AI_PROVIDER = "sandbox";
 process.env.DATABASE_URL ??=
 	"postgresql://test:test@127.0.0.1:5432/pathvani_test";
 process.env.JWT_ACCESS_SECRET ??= "test-access-secret";

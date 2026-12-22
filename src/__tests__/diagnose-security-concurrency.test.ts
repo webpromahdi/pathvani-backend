@@ -394,6 +394,7 @@ try {
 			NODE_ENV: "production",
 			AI_PROVIDER: "auto",
 			GOOGLE_API_KEY: "",
+			GEMINI_API_KEY: "",
 			OPENAI_API_KEY: "",
 			DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/pathvani_test",
 			JWT_ACCESS_SECRET: "prod-test-secret-1",
