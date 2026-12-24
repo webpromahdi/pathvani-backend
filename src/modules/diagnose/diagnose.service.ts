@@ -34,6 +34,7 @@ import {
 	DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
 	deleteCachedCvText,
 	extractRedactedCvText,
+	getCachedCvText,
 	isCvAssetExpired,
 } from "../../lib/storage/index.js";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
@@ -1938,6 +1939,18 @@ export async function getDiagnosticReport(
 				questionFeedback: persisted.questionFeedback,
 			});
 
+		const needsCvEnrichment =
+			Boolean(enrollment.cvAsset) &&
+			!isCvAssetExpired(enrollment.cvAsset as CvAssetJson) &&
+			(!persisted.cvComparison?.extractedDetails ||
+				persisted.cvComparison.items.length === 0);
+		const cachedCvText = needsCvEnrichment
+			? await getCachedCvText(
+					enrollment.id,
+					enrollment.cvAsset?.extractedTextCacheKey,
+				)
+			: null;
+
 		return mapPersistedDiagnosticReport({
 			report: persisted,
 			attempt,
@@ -1946,6 +1959,7 @@ export async function getDiagnosticReport(
 			activePack,
 			rootSkills,
 			cvAsset: enrollment.cvAsset ?? null,
+			cachedCvText,
 			missingEvaluationQuestionNumbers,
 			initialSkillMap,
 			readinessBaseline,

@@ -24,6 +24,7 @@ import {
 	type SprintPlanRecommendationsOutput,
 	sprintPlanRecommendationsOutputSchema,
 } from "../ai-gateway.validation.js";
+import { extractGroundedCvSkills } from "../../diagnose/diagnose-cv-extractor.service.js";
 import type { RetrievedPackContext } from "../rag.service.js";
 import { PATHVANI_BASE_SYSTEM_RULES } from "./base-rules.js";
 
@@ -298,108 +299,24 @@ export const PROMPT_REGISTRY: {
 				if (!input.cvText?.trim()) {
 					return [];
 				}
-				const lowerCv = input.cvText.toLowerCase();
-				const found: Array<{
-					skill: string;
-					matchedAreaId: string | null;
-					matchedSkillNodeId: string | null;
-				}> = [];
-				const seen = new Set<string>();
-				const addMatch = (
-					skill: string,
-					matchedAreaId: string | null,
-					matchedSkillNodeId: string | null,
-				) => {
-					const key = skill.toLowerCase();
-					if (seen.has(key) || found.length >= 8) return;
-					seen.add(key);
-					found.push({ skill, matchedAreaId, matchedSkillNodeId });
-				};
-
-				const explicitTechLexicon: ReadonlyArray<{
-					label: string;
-					pattern: RegExp;
-					areaHint: readonly string[];
-				}> = [
-					{
-						label: "JavaScript",
-						pattern: /\bjavascript\b/i,
-						areaHint: ["javascript"],
-					},
-					{
-						label: "TypeScript",
-						pattern: /\btypescript\b/i,
-						areaHint: ["typescript"],
-					},
-					{
-						label: "React",
-						pattern: /\breact(?:\.js)?\b/i,
-						areaHint: ["frontend", "react"],
-					},
-					{
-						label: "Next.js",
-						pattern: /\bnext(?:\.js)?\b/i,
-						areaHint: ["frontend", "react"],
-					},
-					{
-						label: "Node.js",
-						pattern: /\bnode(?:\.js)?\b/i,
-						areaHint: ["backend", "server"],
-					},
-					{
-						label: "REST APIs",
-						pattern: /\brest(?:ful)?\s+apis?\b|\bexpress(?:\.js)?\b/i,
-						areaHint: ["api"],
-					},
-					{
-						label: "PostgreSQL",
-						pattern: /\bpostgres(?:ql)?\b/i,
-						areaHint: ["database", "data"],
-					},
-					{ label: "SQL", pattern: /\bsql\b/i, areaHint: ["database", "data"] },
-					{
-						label: "Git",
-						pattern: /\bgit(?:hub|lab)?\b/i,
-						areaHint: ["version", "tooling", "git"],
-					},
-					{
-						label: "Docker",
-						pattern: /\bdocker\b/i,
-						areaHint: ["deployment", "operations"],
-					},
-					{
-						label: "HTML & CSS",
-						pattern: /\bhtml5?\b.*\bcss3?\b|\bcss3?\b.*\bhtml5?\b/i,
-						areaHint: ["web"],
-					},
-					{
-						label: "Python",
-						pattern: /\bpython\b/i,
-						areaHint: ["python", "backend"],
-					},
-				];
-
-				for (const item of explicitTechLexicon) {
-					if (!item.pattern.test(input.cvText)) continue;
+				const matches = extractGroundedCvSkills(
+					input.cvText,
+					input.assessmentAreas.map((area) => ({
+						title: area.title,
+						areaId: area.id,
+					})),
+				);
+				return matches.slice(0, 12).map((match) => {
 					const matchedArea = input.assessmentAreas.find((area) => {
 						const hay = `${area.id} ${area.title}`.toLowerCase();
-						return item.areaHint.some((hint) => hay.includes(hint));
+						return match.areaHints.some((hint) => hay.includes(hint));
 					});
-					addMatch(
-						item.label,
-						matchedArea?.id ?? null,
-						matchedArea?.skillNodeId ?? null,
-					);
-				}
-
-				for (const area of input.assessmentAreas) {
-					const titleLower = area.title.toLowerCase();
-					if (titleLower.length >= 4 && lowerCv.includes(titleLower)) {
-						addMatch(area.title, area.id, area.skillNodeId);
-					}
-				}
-
-				return found;
+					return {
+						skill: match.skill,
+						matchedAreaId: matchedArea?.id ?? null,
+						matchedSkillNodeId: matchedArea?.skillNodeId ?? null,
+					};
+				});
 			};
 
 			if (input.answeredQuestions.length === 0) {

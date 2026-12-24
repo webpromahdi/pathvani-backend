@@ -28,8 +28,10 @@ import {
 } from "../modules/diagnose/diagnose-config.service.js";
 import {
 	buildDiagnosticCvComparison,
+	enrichCvComparisonWithCachedText,
 	resolveLegacyDiagnosticCvComparison,
 } from "../modules/diagnose/diagnose-cv-comparison.service.js";
+import { extractGroundedCvDetails } from "../modules/diagnose/diagnose-cv-extractor.service.js";
 import {
 	rankDiagnosticPriorities,
 	resolveDiagnosticPrioritiesView,
@@ -1233,4 +1235,181 @@ test("matchQuestionEvaluationsToAnsweredQuestions recovers Q6/Q8 on questionId d
 	});
 	// Only Q6 and Q8 were answered without evaluation; skipped Q5 and Q7 are NOT missing evaluations
 	assert.deepEqual(missing, [6, 8]);
+});
+
+test("DefaultCvTextExtractor resolves per-font ToUnicode CMaps and Tm positioning without cross-font collisions", async () => {
+	const extractor = new DefaultCvTextExtractor();
+
+	// Font F1 maps <0001..0004> -> "Java", Font F2 maps <0001..0006> -> "Python"
+	// Without per-font CMap resolution, F2 would overwrite F1's <0001..0004> glyphs!
+	const cmap1 = zlib.deflateSync(
+		Buffer.from(
+			[
+				"beginbfchar",
+				"<0001> <004A>", // J
+				"<0002> <0061>", // a
+				"<0003> <0076>", // v
+				"<0004> <0053>", // S
+				"<0005> <0063>", // c
+				"<0006> <0072>", // r
+				"<0007> <0069>", // i
+				"<0008> <0070>", // p
+				"<0009> <0074>", // t
+				"endbfchar",
+			].join("\n"),
+			"latin1",
+		),
+	);
+	const cmap2 = zlib.deflateSync(
+		Buffer.from(
+			[
+				"beginbfchar",
+				"<0001> <0050>", // P
+				"<0002> <0079>", // y
+				"<0003> <0074>", // t
+				"<0004> <0068>", // h
+				"<0005> <006F>", // o
+				"<0006> <006E>", // n
+				"endbfchar",
+			].join("\n"),
+			"latin1",
+		),
+	);
+	const contentStream = zlib.deflateSync(
+		Buffer.from(
+			[
+				"BT",
+				"/F1 12 Tf 1 0 0 1 72 720 Tm <0001000200030002000400050006000700080009> Tj",
+				"/F2 12 Tf 1 0 0 1 72 700 Tm <000100020003000400050006> Tj",
+				"ET",
+			].join("\n"),
+			"latin1",
+		),
+	);
+
+	const pdfBuffer = Buffer.concat([
+		Buffer.from(
+			"%PDF-1.7\n1 0 obj\n<< /Type /Page /Resources << /Font << /F1 2 0 R /F2 3 0 R >> >> >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from(
+			"2 0 obj\n<< /Type /Font /ToUnicode 4 0 R >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from(
+			"3 0 obj\n<< /Type /Font /ToUnicode 5 0 R >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from("4 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"),
+		cmap1,
+		Buffer.from(
+			"\nendstream\nendobj\n5 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		cmap2,
+		Buffer.from(
+			"\nendstream\nendobj\n6 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		contentStream,
+		Buffer.from("\nendstream\nendobj\n%%EOF", "latin1"),
+	]);
+
+	const extracted = await extractor.extractText(pdfBuffer, "application/pdf");
+	assert.ok(extracted);
+	assert.match(extracted, /JavaScript/);
+	assert.match(extracted, /Python/);
+});
+
+test("extractGroundedCvDetails and buildDiagnosticCvComparison extract accurate CV details and keep CV skills distinct from test proficiency", () => {
+	const cvText = [
+		"Technical Skills",
+		"JavaScript, TypeScript, React.js, Next.js, Tailwind CSS",
+		"Education",
+		"B.Sc. in Computer Science and Engineering, Dhaka University",
+		"Experience",
+		"Frontend Developer Intern at Acme Labs (2025 - Present)",
+		"Projects",
+		"Built a real-time analytics dashboard with Next.js and Tailwind CSS",
+	].join("\n");
+
+	const details = extractGroundedCvDetails(cvText);
+	assert.deepEqual(details.skills, [
+		"JavaScript",
+		"TypeScript",
+		"React.js",
+		"Next.js",
+		"Tailwind CSS",
+	]);
+	assert.equal(details.education.length, 1);
+	assert.match(details.education[0] ?? "", /Computer Science/);
+	assert.equal(details.experience.length, 1);
+	assert.equal(details.projects.length, 1);
+
+	// Track is Machine Learning Engineer: none of the frontend CV skills were assessed in the test
+	const mlNodes = [
+		{
+			areaId: "checking-predictions",
+			skillNodeId: SKILL_IDS[0],
+			title: "Checking predictions",
+			icon: "code",
+			proficiency: "developing" as const,
+			estimate: 45,
+			questionNumbers: [1],
+			answeredQuestionNumbers: [1],
+			unassessedQuestionNumbers: [],
+		},
+		{
+			areaId: "python-programming",
+			skillNodeId: SKILL_IDS[1],
+			title: "Python programming",
+			icon: "code",
+			proficiency: "not_assessed" as const,
+			estimate: null,
+			questionNumbers: [2],
+			answeredQuestionNumbers: [],
+			unassessedQuestionNumbers: [2],
+		},
+	];
+
+	const comparison = buildDiagnosticCvComparison({
+		cvAsset: {
+			cloudinaryPublicId: "cv/ml",
+			url: "https://example.com/cv.pdf",
+			fileName: "mahdi_cv.pdf",
+			extractionStatus: "extracted",
+			uploadedAt: NOW.toISOString(),
+			expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString(),
+		},
+		cvTextAvailable: true,
+		cvUsedInAnalysis: true,
+		cvText,
+		aiClaimedSkills: [],
+		skillMapNodes: mlNodes,
+	});
+
+	assert.equal(comparison.status, "compared");
+	assert.equal(comparison.items.length, 5);
+	assert.equal(
+		comparison.items.every((item) => item.testResult === "not_tested"),
+		true,
+	);
+	assert.equal(comparison.extractedDetails?.skills.length, 5);
+	assert.equal(comparison.extractedDetails?.education.length, 1);
+
+	// Read-time enrichment recovers details when cached CV text exists on older reports
+	const enriched = enrichCvComparisonWithCachedText({
+		comparison: {
+			status: "legacy_unconfirmed",
+			cvTextExtracted: true,
+			cvUsedInAnalysis: null,
+			items: [],
+			note: "Legacy report",
+		},
+		cachedCvText: cvText,
+		skillMapNodes: mlNodes,
+	});
+	assert.equal(enriched.status, "compared");
+	assert.equal(enriched.items.length, 5);
+	assert.equal(enriched.extractedDetails?.skills.length, 5);
 });

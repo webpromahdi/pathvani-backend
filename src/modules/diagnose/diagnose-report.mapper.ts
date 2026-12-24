@@ -9,7 +9,10 @@ import type {
 } from "../../db/schema/diagnose.js";
 import type { CvAssetJson, Enrollment } from "../../db/schema/enrollment.js";
 import type { MissionAttempt } from "../../db/schema/quest-mission.js";
-import { resolveLegacyDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
+import {
+	enrichCvComparisonWithCachedText,
+	resolveLegacyDiagnosticCvComparison,
+} from "./diagnose-cv-comparison.service.js";
 
 export interface MappedDiagnosticReport {
 	id: string;
@@ -104,6 +107,7 @@ export function mapPersistedDiagnosticReport(params: {
 	activePack: RoleKnowledgePack | null;
 	rootSkills: SkillNode[];
 	cvAsset: CvAssetJson | null;
+	cachedCvText?: string | null;
 	missingEvaluationQuestionNumbers?: number[];
 	initialSkillMap: MappedDiagnosticReport["initialSkillMap"];
 	readinessBaseline: MappedDiagnosticReport["readinessBaseline"];
@@ -151,11 +155,16 @@ export function mapPersistedDiagnosticReport(params: {
 		};
 	});
 
-	const cvComparison =
+	const baseCvComparison =
 		report.cvComparison ??
 		resolveLegacyDiagnosticCvComparison({
 			cvAsset: params.cvAsset,
 		});
+	const cvComparison = enrichCvComparisonWithCachedText({
+		comparison: baseCvComparison,
+		cachedCvText: params.cachedCvText ?? null,
+		skillMapNodes: report.skillMapNodes,
+	});
 	const unassessedQuestionNumbers = report.skippedQuestionNumbers;
 	const unassessedAreas =
 		report.unassessedAreas.length > 0

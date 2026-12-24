@@ -480,8 +480,13 @@ export async function runDiagnosticAnalysis(params: {
 			promptVersion: string;
 		};
 
+		// Always resolve redacted CV text if available (used for grounded CV extraction even on 0-answer path; never affects grading)
+		const effectiveCvText = await resolveEffectiveCvTextForAnalysis(
+			params.enrollment,
+			params.cvTextOverride,
+		);
+
 		// Phase 09 Zero-Answers Fast Path: bypass LLM & learner quota when 0 answers submitted
-		let effectiveCvText: string | undefined;
 		if (answeredQuestions.length === 0) {
 			let generatorMode: DiagnosticReport["generatorMode"] =
 				"dev_deterministic_adapter";
@@ -532,10 +537,6 @@ export async function runDiagnosticAnalysis(params: {
 				promptVersion: "2.1.0",
 			};
 		} else {
-			effectiveCvText = await resolveEffectiveCvTextForAnalysis(
-				params.enrollment,
-				params.cvTextOverride,
-			);
 			const aiInput: DiagnosticSkillGapInput = {
 				careerTrackTitle: careerTrack.name,
 				intakeSummary: buildIntakeSummaryText(
@@ -804,6 +805,7 @@ export async function runDiagnosticAnalysis(params: {
 			cvTextAvailable: Boolean(effectiveCvText),
 			cvUsedInAnalysis:
 				Boolean(effectiveCvText) && answeredQuestions.length > 0,
+			cvText: effectiveCvText,
 			aiClaimedSkills: aiData.cvClaimedSkills ?? [],
 			skillMapNodes,
 		});
