@@ -1,7 +1,10 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import { skillNodes } from "../../db/schema/career-track.js";
-import { diagnosticReports } from "../../db/schema/diagnose.js";
+import {
+	type DiagnosticQuestionFeedbackJson,
+	diagnosticReports,
+} from "../../db/schema/diagnose.js";
 import type { Enrollment } from "../../db/schema/enrollment.js";
 import {
 	missionAttempts,
@@ -11,6 +14,11 @@ import { AppError } from "../../utils/app-error.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
 import { getEnrollmentProgress } from "../scoring/scoring.service.js";
+import {
+	type DiagnosticAssessmentAreaView,
+	mapDiagnosticChallenges,
+	type ResolvedDiagnosticChallengeMapping,
+} from "./diagnose-config.service.js";
 
 export interface DiagnosticSkillMapNodeView {
 	areaId: string;
@@ -58,6 +66,145 @@ export interface DiagnosticSkillMapView {
 	hierarchy: Awaited<
 		ReturnType<typeof getEnrollmentProgress>
 	>["skillMap"]["skills"];
+}
+
+function hasNonEmptyResponse(response: unknown): boolean {
+	if (typeof response === "string") {
+		return response.trim().length > 0;
+	}
+	if (response && typeof response === "object") {
+		const candidate = response as Record<string, unknown>;
+		if (typeof candidate.text === "string") {
+			return candidate.text.trim().length > 0;
+		}
+		if (typeof candidate.optionId === "string") {
+			return candidate.optionId.trim().length > 0;
+		}
+	}
+	return false;
+}
+
+/**
+ * Pure builder mapping every diagnostic question to its single authoritative
+ * configured assessment area without arbitrary `.slice(0, 6)` truncation or
+ * zero-score fallbacks for unassessed questions.
+ */
+export function buildDiagnosticSkillMapNodes(params: {
+	assessmentAreas: readonly Pick<
+		DiagnosticAssessmentAreaView,
+		"id" | "skillNodeId" | "title" | "icon"
+	>[];
+	challengeMappings: readonly Pick<
+		ResolvedDiagnosticChallengeMapping,
+		"challenge" | "questionNumber" | "skillNodeId" | "areaId"
+	>[];
+	answeredQuestionIds: ReadonlySet<string>;
+	questionFeedback: readonly Pick<
+		DiagnosticQuestionFeedbackJson,
+		"questionId" | "questionNumber" | "status" | "score"
+	>[];
+}): DiagnosticSkillMapNodeView[] {
+	const {
+		assessmentAreas,
+		challengeMappings,
+		answeredQuestionIds,
+		questionFeedback,
+	} = params;
+
+	const areaKeySet = new Set(
+		assessmentAreas.map((area) => area.id.trim().toLowerCase()),
+	);
+	const feedbackByQuestionId = new Map(
+		questionFeedback.map((item) => [item.questionId, item]),
+	);
+	const feedbackByQuestionNumber = new Map(
+		questionFeedback.map((item) => [item.questionNumber, item]),
+	);
+
+	// Assign each challenge to its single authoritative configured assessment area:
+	// 1) exact (case-insensitive) areaId match
+	// 2) fallback to skillNodeId match only when areaId did not match any configured area
+	const mappingsByAreaKey = new Map<
+		string,
+		Array<
+			Pick<
+				ResolvedDiagnosticChallengeMapping,
+				"challenge" | "questionNumber" | "skillNodeId" | "areaId"
+			>
+		>
+	>();
+	for (const area of assessmentAreas) {
+		mappingsByAreaKey.set(area.id.trim().toLowerCase(), []);
+	}
+
+	const areaKeyBySkillId = new Map<string, string>();
+	for (const area of assessmentAreas) {
+		if (area.skillNodeId && !areaKeyBySkillId.has(area.skillNodeId)) {
+			areaKeyBySkillId.set(area.skillNodeId, area.id.trim().toLowerCase());
+		}
+	}
+
+	for (const mapping of challengeMappings) {
+		const explicitKey = mapping.areaId.trim().toLowerCase();
+		const targetKey = areaKeySet.has(explicitKey)
+			? explicitKey
+			: mapping.skillNodeId
+				? areaKeyBySkillId.get(mapping.skillNodeId)
+				: undefined;
+		if (targetKey) {
+			mappingsByAreaKey.get(targetKey)?.push(mapping);
+		}
+	}
+
+	return assessmentAreas.map((area) => {
+		const areaKey = area.id.trim().toLowerCase();
+		const matching = mappingsByAreaKey.get(areaKey) ?? [];
+		const questionNumbers = matching.map((mapping) => mapping.questionNumber);
+		const answeredMappings = matching.filter((mapping) =>
+			answeredQuestionIds.has(mapping.challenge.id),
+		);
+		const answeredQuestionNumbers = answeredMappings.map(
+			(mapping) => mapping.questionNumber,
+		);
+		const answeredSet = new Set(answeredQuestionNumbers);
+		const unassessedQuestionNumbers = questionNumbers.filter(
+			(questionNumber) => !answeredSet.has(questionNumber),
+		);
+
+		const scores = answeredMappings
+			.map((mapping) => {
+				const fb =
+					feedbackByQuestionId.get(mapping.challenge.id) ??
+					feedbackByQuestionNumber.get(mapping.questionNumber);
+				return fb && fb.status === "assessed" ? fb.score : null;
+			})
+			.filter((score): score is number => score !== null);
+
+		const estimate =
+			scores.length > 0
+				? Math.round(
+						(scores.reduce((sum, score) => sum + score, 0) / scores.length) *
+							100,
+					) / 100
+				: null;
+
+		return {
+			areaId: area.id,
+			skillNodeId: area.skillNodeId ?? null,
+			title: area.title,
+			icon: area.icon ?? "code",
+			proficiency:
+				estimate === null
+					? ("not_assessed" as const)
+					: mapMasteryScoreToStatus(estimate, scores.length, {
+							hasNonDiagnosticEvidence: false,
+						}),
+			estimate,
+			questionNumbers,
+			answeredQuestionNumbers,
+			unassessedQuestionNumbers,
+		};
+	});
 }
 
 export async function buildDiagnosticSkillMap(params: {
@@ -115,12 +262,36 @@ export async function buildDiagnosticSkillMap(params: {
 	const attempt = attemptRows[0];
 	const progress = await getEnrollmentProgress(enrollment);
 
-	const configuredAreas =
-		careerTrack.metadata.assessmentAreas?.slice(0, 6) ?? [];
-	const areas =
-		configuredAreas.length > 0
-			? configuredAreas
-			: rootOnly.slice(0, 6).map((skill) => ({
+	const rootSkillByKey = new Map<string, (typeof rootOnly)[number]>();
+	for (const skill of rootOnly) {
+		rootSkillByKey.set(skill.slug.toLowerCase(), skill);
+		if (skill.assessmentAreaKey) {
+			rootSkillByKey.set(skill.assessmentAreaKey.toLowerCase(), skill);
+		}
+	}
+
+	const rawConfiguredAreas =
+		attempt?.mission.content.assessmentAreas &&
+		attempt.mission.content.assessmentAreas.length > 0
+			? attempt.mission.content.assessmentAreas
+			: careerTrack.metadata.assessmentAreas &&
+					careerTrack.metadata.assessmentAreas.length > 0
+				? careerTrack.metadata.assessmentAreas
+				: [];
+
+	const areas: DiagnosticAssessmentAreaView[] =
+		rawConfiguredAreas.length > 0
+			? rawConfiguredAreas.map((area) => ({
+					id: area.id,
+					skillNodeId:
+						area.skillNodeId ??
+						rootSkillByKey.get(area.id.toLowerCase())?.id ??
+						null,
+					title: area.title,
+					description: area.description,
+					icon: area.icon ?? "code",
+				}))
+			: rootOnly.map((skill) => ({
 					id: skill.assessmentAreaKey ?? skill.slug,
 					title: skill.name,
 					description: skill.description ?? "",
@@ -128,96 +299,81 @@ export async function buildDiagnosticSkillMap(params: {
 					skillNodeId: skill.id,
 				}));
 
-	const challenges = attempt?.mission.content.challenges ?? [];
-	const skillMapNodes: DiagnosticSkillMapNodeView[] =
-		report.skillMapNodes.length > 0
-			? report.skillMapNodes
-			: areas.slice(0, 6).map((area) => {
-					const matching = challenges
-						.map((challenge, index) => ({
-							challenge,
-							questionNumber: index + 1,
-						}))
-						.filter(
-							({ challenge }) =>
-								challenge.areaId === area.id ||
-								(area.skillNodeId &&
-									challenge.skillNodeId === area.skillNodeId),
-						);
-					const questionNumbers = matching.map(
-						({ questionNumber }) => questionNumber,
-					);
-					const answeredQuestionNumbers = matching
-						.filter(({ challenge }) => {
-							const response = attempt?.attempt.responses?.[challenge.id];
-							if (typeof response === "string") {
-								return response.trim().length > 0;
-							}
-							if (response && typeof response === "object") {
-								const candidate = response as Record<string, unknown>;
-								if (typeof candidate.text === "string") {
-									return candidate.text.trim().length > 0;
-								}
-								if (typeof candidate.optionId === "string") {
-									return candidate.optionId.trim().length > 0;
-								}
-							}
-							return false;
-						})
-						.map(({ questionNumber }) => questionNumber);
-					const answeredSet = new Set(answeredQuestionNumbers);
-					const unassessedQuestionNumbers = questionNumbers.filter(
-						(questionNumber) => !answeredSet.has(questionNumber),
-					);
+	const challengeMappings = attempt
+		? mapDiagnosticChallenges({
+				mission: attempt.mission,
+				rootSkills: rootOnly,
+				assessmentAreas: areas,
+			})
+		: [];
 
-					if (answeredQuestionNumbers.length === 0) {
-						return {
-							areaId: area.id,
-							skillNodeId: area.skillNodeId ?? null,
-							title: area.title,
-							icon: area.icon ?? "code",
-							proficiency: "not_assessed" as const,
-							estimate: null,
-							questionNumbers,
-							answeredQuestionNumbers,
-							unassessedQuestionNumbers,
-						};
-					}
+	const answeredQuestionIds = new Set(
+		challengeMappings
+			.filter((mapping) => {
+				const hasResp = hasNonEmptyResponse(
+					attempt?.attempt.responses?.[mapping.challenge.id],
+				);
+				if (hasResp) {
+					return true;
+				}
+				return report.questionFeedback.some(
+					(fb) =>
+						fb.questionId === mapping.challenge.id && fb.status === "assessed",
+				);
+			})
+			.map((mapping) => mapping.challenge.id),
+	);
 
-					const scores = report.questionFeedback
-						.filter(
-							(feedback) =>
-								feedback.status === "assessed" &&
-								answeredQuestionNumbers.includes(feedback.questionNumber),
-						)
-						.map((feedback) => feedback.score)
-						.filter((score): score is number => score !== null);
-					const estimate =
-						scores.length > 0
-							? Math.round(
-									(scores.reduce((sum, score) => sum + score, 0) /
-										scores.length) *
-										100,
-								) / 100
-							: 0;
-					const proficiency = mapMasteryScoreToStatus(
-						estimate,
-						answeredQuestionNumbers.length,
-						{ hasNonDiagnosticEvidence: false },
-					);
-
-					return {
+	let skillMapNodes: DiagnosticSkillMapNodeView[];
+	if (report.skillMapNodes.length > 0) {
+		const persistedByAreaKey = new Map(
+			report.skillMapNodes.map((node) => [
+				node.areaId.trim().toLowerCase(),
+				node,
+			]),
+		);
+		const missingConfiguredAreas = areas.filter(
+			(area) => !persistedByAreaKey.has(area.id.trim().toLowerCase()),
+		);
+		if (missingConfiguredAreas.length === 0 || challengeMappings.length === 0) {
+			skillMapNodes = report.skillMapNodes;
+		} else {
+			// Backfill configured areas truncated by legacy `.slice(0, 6)` at read time without mutating DB
+			const rebuiltNodes = buildDiagnosticSkillMapNodes({
+				assessmentAreas: areas,
+				challengeMappings,
+				answeredQuestionIds,
+				questionFeedback: report.questionFeedback,
+			});
+			const rebuiltByAreaKey = new Map(
+				rebuiltNodes.map((node) => [node.areaId.trim().toLowerCase(), node]),
+			);
+			skillMapNodes = areas.map((area) => {
+				const key = area.id.trim().toLowerCase();
+				return (
+					persistedByAreaKey.get(key) ??
+					rebuiltByAreaKey.get(key) ?? {
 						areaId: area.id,
 						skillNodeId: area.skillNodeId ?? null,
 						title: area.title,
 						icon: area.icon ?? "code",
-						proficiency,
-						estimate,
-						questionNumbers,
-						answeredQuestionNumbers,
-						unassessedQuestionNumbers,
-					};
-				});
+						proficiency: "not_assessed" as const,
+						estimate: null,
+						questionNumbers: [],
+						answeredQuestionNumbers: [],
+						unassessedQuestionNumbers: [],
+					}
+				);
+			});
+		}
+	} else {
+		skillMapNodes = buildDiagnosticSkillMapNodes({
+			assessmentAreas: areas,
+			challengeMappings,
+			answeredQuestionIds,
+			questionFeedback: report.questionFeedback,
+		});
+	}
 
 	const assessedAreasCount = skillMapNodes.filter(
 		(node) => node.answeredQuestionNumbers.length > 0,

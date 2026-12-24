@@ -51,10 +51,12 @@ import {
 	parseNumeric,
 	roundTo2,
 } from "../scoring/index.js";
-import { runDiagnosticAnalysis } from "./diagnose-analysis.service.js";
+import {
+	findMissingEvaluatedQuestionNumbers,
+	runDiagnosticAnalysis,
+} from "./diagnose-analysis.service.js";
 import {
 	buildLearnerDiagnosticAssessment,
-	findLatestApprovedDiagnosticMissionForPack,
 	type LearnerDiagnosticAssessment,
 	resolveDiagnosticMissionConfig,
 } from "./diagnose-config.service.js";
@@ -112,6 +114,7 @@ export interface CvMetadataView {
 	uploadedAt: string;
 	expiresAt: string;
 	accessMode: CvAssetJson["accessMode"] | null;
+	extractionStatus: CvAssetJson["extractionStatus"] | null;
 	isExpired?: boolean;
 }
 
@@ -529,6 +532,7 @@ function toSafeCvMetadata(
 		uploadedAt: cvAsset.uploadedAt,
 		expiresAt: cvAsset.expiresAt,
 		accessMode: cvAsset.accessMode ?? null,
+		extractionStatus: cvAsset.extractionStatus ?? null,
 	};
 
 	if (options?.includeIsExpired) {
@@ -759,11 +763,21 @@ export async function uploadDiagnosticCv(
 			if (cacheResult.cached) {
 				finalCvAsset = cvAssetJsonSchema.parse({
 					...uploadedAsset,
+					extractionStatus: "extracted",
 					extractedTextCacheKey: cacheResult.cacheKey,
 					extractedTextDigest: cacheResult.digest,
 				});
+			} else {
+				finalCvAsset = cvAssetJsonSchema.parse({
+					...uploadedAsset,
+					extractionStatus: "unavailable",
+				});
 			}
 		} else {
+			finalCvAsset = cvAssetJsonSchema.parse({
+				...uploadedAsset,
+				extractionStatus: "unavailable",
+			});
 			await deleteCachedCvText(
 				enrollment.id,
 				enrollment.cvAsset?.extractedTextCacheKey,
@@ -1107,13 +1121,12 @@ export async function startOrResumeDiagnostic(
 			}
 		}
 
-		const { activePack } = await getActiveTrackWithPack(
-			enrollment.careerTrackId,
+		const validatedConfig = await resolveDiagnosticMissionConfig(
+			enrollment,
+			null,
 		);
-		const mission = await findLatestApprovedDiagnosticMissionForPack(
-			enrollment.careerTrackId,
-			activePack.id,
-		);
+		const activePack = validatedConfig.pack;
+		const mission = validatedConfig.mission;
 		const now = new Date();
 
 		try {
@@ -1907,6 +1920,24 @@ export async function getDiagnosticReport(
 	};
 
 	if (persisted?.analysisStatus === "completed") {
+		let challengeIdsInOrder: string[] =
+			existing?.mission.content.challenges.map((c) => c.id) ?? [];
+		if (challengeIdsInOrder.length === 0) {
+			const missionRows = await getDb()
+				.select({ content: questMissions.content })
+				.from(questMissions)
+				.where(eq(questMissions.id, attempt.missionId))
+				.limit(1);
+			challengeIdsInOrder =
+				missionRows[0]?.content.challenges.map((c) => c.id) ?? [];
+		}
+		const missingEvaluationQuestionNumbers =
+			findMissingEvaluatedQuestionNumbers({
+				attemptResponses: attempt.responses,
+				challengeIdsInOrder,
+				questionFeedback: persisted.questionFeedback,
+			});
+
 		return mapPersistedDiagnosticReport({
 			report: persisted,
 			attempt,
@@ -1915,6 +1946,7 @@ export async function getDiagnosticReport(
 			activePack,
 			rootSkills,
 			cvAsset: enrollment.cvAsset ?? null,
+			missingEvaluationQuestionNumbers,
 			initialSkillMap,
 			readinessBaseline,
 			recommendedJourney,

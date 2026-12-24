@@ -1,0 +1,1236 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import zlib from "node:zlib";
+import type {
+	RoleKnowledgePack,
+	SkillNode,
+} from "../db/schema/career-track.js";
+import type {
+	DiagnosticQuestionFeedbackJson,
+	DiagnosticReport,
+} from "../db/schema/diagnose.js";
+import type {
+	QuestChallengeJson,
+	QuestMission,
+} from "../db/schema/quest-mission.js";
+import { DefaultCvTextExtractor } from "../lib/storage/cv-text-extractor.js";
+import { PROMPT_REGISTRY } from "../modules/ai-gateway/prompts/registry.js";
+import type { RetrievedPackContext } from "../modules/ai-gateway/rag.service.js";
+import {
+	findMissingEvaluatedQuestionNumbers,
+	matchQuestionEvaluationsToAnsweredQuestions,
+} from "../modules/diagnose/diagnose-analysis.service.js";
+import {
+	assertDiagnosticMissionIntegrity,
+	type DiagnosticAssessmentAreaView,
+	mapDiagnosticChallenges,
+	validateDiagnosticMissionIntegrity,
+} from "../modules/diagnose/diagnose-config.service.js";
+import {
+	buildDiagnosticCvComparison,
+	resolveLegacyDiagnosticCvComparison,
+} from "../modules/diagnose/diagnose-cv-comparison.service.js";
+import {
+	rankDiagnosticPriorities,
+	resolveDiagnosticPrioritiesView,
+	resolveDiagnosticPriorityEmptyReason,
+} from "../modules/diagnose/diagnose-priorities.service.js";
+import { buildDiagnosticSkillMapNodes } from "../modules/diagnose/diagnose-skill-map.service.js";
+import { buildDiagnosticSummaryFromReport } from "../modules/enrollment/diagnostic-summary.helper.js";
+import { AppError } from "../utils/app-error.js";
+
+const NOW = new Date("2026-12-22T12:00:00.000Z");
+
+const SKILL_IDS = [
+	"10000000-0000-4000-8000-000000000001",
+	"10000000-0000-4000-8000-000000000002",
+	"10000000-0000-4000-8000-000000000003",
+	"10000000-0000-4000-8000-000000000004",
+	"10000000-0000-4000-8000-000000000005",
+	"10000000-0000-4000-8000-000000000006",
+	"10000000-0000-4000-8000-000000000007",
+	"10000000-0000-4000-8000-000000000008",
+] as const;
+
+function makeRootSkill(
+	index: number,
+	overrides: Partial<SkillNode> = {},
+): SkillNode {
+	const id = SKILL_IDS[index] ?? `10000000-0000-4000-8000-00000000001${index}`;
+	const slug = `area-${index + 1}`;
+	return {
+		id,
+		careerTrackId: "c1000000-0000-4000-8000-000000000001",
+		parentId: null,
+		nodeType: "skill",
+		slug,
+		name: `Skill Area ${index + 1}`,
+		description: `Core competency for Skill Area ${index + 1}`,
+		icon: "code",
+		assessmentAreaKey: slug,
+		sortOrder: index + 1,
+		isMustHave: index < 4 || index === 6,
+		isCheckpointRequired: false,
+		weight: "12.50",
+		createdAt: NOW,
+		updatedAt: NOW,
+		...overrides,
+	};
+}
+
+function makeAssessmentAreas(count: number): DiagnosticAssessmentAreaView[] {
+	return Array.from({ length: count }, (_, idx) => ({
+		id: `area-${idx + 1}`,
+		skillNodeId: SKILL_IDS[idx] ?? null,
+		title: `Skill Area ${idx + 1}`,
+		description: `Coverage for Skill Area ${idx + 1}`,
+		icon: "code",
+	}));
+}
+
+function makeChallenge(
+	questionNumber: number,
+	skillIndex: number,
+	areaId: string,
+	overrides: Partial<QuestChallengeJson> = {},
+): QuestChallengeJson {
+	return {
+		id: `q-${questionNumber}`,
+		challengeType: "conceptual",
+		skillNodeId: SKILL_IDS[skillIndex],
+		areaId,
+		topic: `Topic ${questionNumber}`,
+		format: "short_explanation",
+		prompt: `Explain core engineering trade-offs for Topic ${questionNumber}.`,
+		responseSpec: {
+			type: "text",
+			placeholder: "Write your answer here...",
+			minWords: 20,
+			maxLength: 2000,
+		},
+		referenceAnswer: `A strong answer explains core principles and edge cases for Topic ${questionNumber}.`,
+		requiredConcepts: [
+			`principle-${questionNumber}`,
+			`tradeoff-${questionNumber}`,
+		],
+		commonMisconceptions: [`Skipping checks in Topic ${questionNumber}`],
+		followUpQuestions: [],
+		maxPoints: 12,
+		...overrides,
+	};
+}
+
+function makeMission(
+	challenges: QuestChallengeJson[],
+	assessmentAreas: DiagnosticAssessmentAreaView[],
+): QuestMission {
+	return {
+		id: "m1000000-0000-4000-8000-000000000001",
+		careerTrackId: "c1000000-0000-4000-8000-000000000001",
+		packId: "p1000000-0000-4000-8000-000000000001",
+		skillNodeId: null,
+		batchId: null,
+		missionType: "diagnostic",
+		difficulty: "intermediate",
+		title: "Test Career Track Skill Test",
+		questDate: null,
+		contentVersion: "2.0.0",
+		reviewStatus: "approved",
+		maxPoints: "100.00",
+		maxXp: 0,
+		content: {
+			missionBrief: "Baseline diagnostic assessment for test track.",
+			estimatedMinutes: 25,
+			timeLimitMinutes: null,
+			instructions: ["Work on your own."],
+			questionFormats: ["short_explanation"],
+			assessmentAreas: assessmentAreas.map((area) => ({
+				id: area.id,
+				title: area.title,
+				description: area.description,
+				icon: area.icon,
+				...(area.skillNodeId ? { skillNodeId: area.skillNodeId } : {}),
+			})),
+			challenges,
+			scoringGuideRef: "rkp:test-track:v1.0.0",
+			technicalVersion: "2026.2",
+		},
+		createdAt: NOW,
+		updatedAt: NOW,
+	};
+}
+
+function makePack(rootSkills: SkillNode[]): RoleKnowledgePack {
+	const skillWeights: Record<string, number> = {};
+	const mustHaveSkillIds: string[] = [];
+	for (const skill of rootSkills) {
+		skillWeights[skill.id] = Number(skill.weight);
+		if (skill.isMustHave) {
+			mustHaveSkillIds.push(skill.id);
+		}
+	}
+	return {
+		id: "p1000000-0000-4000-8000-000000000001",
+		careerTrackId: "c1000000-0000-4000-8000-000000000001",
+		version: "1.0.0",
+		status: "approved",
+		ragIndexRef: "rkp:test-track:v1.0.0",
+		scoringGuide: {
+			levels: [
+				{
+					level: 1,
+					label: "Insufficient",
+					normalizedScore: 0,
+					description: "Insufficient",
+				},
+				{
+					level: 2,
+					label: "Developing",
+					normalizedScore: 33.33,
+					description: "Developing",
+				},
+				{
+					level: 3,
+					label: "Proficient",
+					normalizedScore: 66.67,
+					description: "Proficient",
+				},
+				{
+					level: 4,
+					label: "Advanced",
+					normalizedScore: 100,
+					description: "Advanced",
+				},
+			],
+			criteria: [],
+			feedbackRequirements: [],
+		},
+		skillWeights,
+		mustHaveSkillIds,
+		provenance: [],
+		approvedBy: null,
+		publishedAt: NOW,
+		createdAt: NOW,
+		updatedAt: NOW,
+	};
+}
+
+function makeFeedback(
+	questionNumber: number,
+	skillIndex: number,
+	status: "assessed" | "unassessed",
+	score: number | null,
+	overrides: Partial<DiagnosticQuestionFeedbackJson> = {},
+): DiagnosticQuestionFeedbackJson {
+	return {
+		questionNumber,
+		questionId: `q-${questionNumber}`,
+		topic: `Topic ${questionNumber}`,
+		skillNodeId: SKILL_IDS[skillIndex] ?? null,
+		areaId: `area-${skillIndex + 1}`,
+		status,
+		score,
+		correctlyExplained: status === "assessed" ? ["core concept"] : [],
+		missingOrIncorrect: [],
+		strengthNote:
+			status === "assessed"
+				? "Clear explanation."
+				: "No response submitted, so this question was not assessed.",
+		improvementNote: null,
+		communicationNote: status === "assessed" ? "Concise structure." : null,
+		referenceExplanation:
+			status === "assessed" ? "Reference explanation." : null,
+		...overrides,
+	};
+}
+
+function makePersistedReport(
+	overrides: Partial<DiagnosticReport> = {},
+): DiagnosticReport {
+	return {
+		id: "r1000000-0000-4000-8000-000000000001",
+		enrollmentId: "e1000000-0000-4000-8000-000000000001",
+		userId: "u1000000-0000-4000-8000-000000000001",
+		careerTrackId: "c1000000-0000-4000-8000-000000000001",
+		attemptId: "a1000000-0000-4000-8000-000000000001",
+		packId: "p1000000-0000-4000-8000-000000000001",
+		packVersion: "1.0.0",
+		scoringGuideRef: "rkp:test-track:v1.0.0",
+		promptVersion: "2.0.0",
+		analysisStatus: "completed",
+		analysisStage: "completed",
+		analysisAttempts: 1,
+		lastErrorCode: null,
+		lastErrorMessage: null,
+		generatorMode: "live_ai",
+		aiProvider: "google-genai",
+		aiModel: "gemini-3.5-flash-lite",
+		answeredCount: 6,
+		totalQuestions: 8,
+		skippedQuestionNumbers: [7, 8],
+		overallScore: "85.00",
+		summary: "Strong baseline across assessed areas.",
+		findings: {
+			strengths: {
+				kind: "strengths",
+				label: "Your strengths",
+				headline: "Skill Area 1",
+				detail: "Clear reasoning across answered questions.",
+				questionNumbers: [1, 2, 3, 4, 5, 6],
+			},
+			needsImprovement: {
+				kind: "needs_improvement",
+				label: "Needs improvement",
+				headline: "No major gaps identified",
+				detail: "All assessed answers met baseline proficiency.",
+				questionNumbers: [],
+			},
+			missingConcept: {
+				kind: "missing_concept",
+				label: "Missing concept",
+				headline: "No major missing concepts",
+				detail: "Core required concepts were covered in submitted answers.",
+				questionNumbers: [],
+			},
+			communication: {
+				kind: "communication",
+				label: "Communication",
+				headline: "Clear explanations",
+				detail: "Written answers were concise and structured.",
+				questionNumbers: [1, 2, 3, 4, 5, 6],
+			},
+		},
+		questionFeedback: [],
+		skillAssessments: [],
+		skillMapNodes: [],
+		unassessedAreas: [],
+		unassessedReportNote: null,
+		unassessedRankingNote: null,
+		priorities: [],
+		cvComparison: null,
+		legacySkillGapReport: null,
+		ledgerSeededAt: NOW,
+		analysisStartedAt: NOW,
+		analysisCompletedAt: NOW,
+		createdAt: NOW,
+		updatedAt: NOW,
+		...overrides,
+	};
+}
+
+// ============================================================================
+// Scenario A: 6/8 answers, all assessed areas sufficiently proficient,
+// 2 unassessed questions
+// ============================================================================
+test("Scenario A: 6/8 proficient answers with 2 unassessed questions yields empty priorities, no_priority_gaps, and no false zero-answer copy", () => {
+	const rootSkills = Array.from({ length: 8 }, (_, idx) => makeRootSkill(idx));
+	const areas = makeAssessmentAreas(8);
+	const pack = makePack(rootSkills);
+	const challenges = Array.from({ length: 8 }, (_, idx) =>
+		makeChallenge(idx + 1, idx, `area-${idx + 1}`),
+	);
+	const mission = makeMission(challenges, areas);
+	const challengeMappings = mapDiagnosticChallenges({
+		mission,
+		rootSkills,
+		assessmentAreas: areas,
+	});
+
+	const questionFeedback: DiagnosticQuestionFeedbackJson[] = [
+		makeFeedback(1, 0, "assessed", 100),
+		makeFeedback(2, 1, "assessed", 66.67),
+		makeFeedback(3, 2, "assessed", 100),
+		makeFeedback(4, 3, "assessed", 80),
+		makeFeedback(5, 4, "assessed", 75),
+		makeFeedback(6, 5, "assessed", 90),
+		makeFeedback(7, 6, "unassessed", null),
+		makeFeedback(8, 7, "unassessed", null),
+	];
+
+	const answeredIds = new Set(["q-1", "q-2", "q-3", "q-4", "q-5", "q-6"]);
+	const skillMapNodes = buildDiagnosticSkillMapNodes({
+		assessmentAreas: areas,
+		challengeMappings,
+		answeredQuestionIds: answeredIds,
+		questionFeedback,
+	});
+	const unassessedAreas = skillMapNodes
+		.filter((node) => node.answeredQuestionNumbers.length === 0)
+		.map((node) => ({
+			areaId: node.areaId,
+			areaTitle: node.title,
+			skillNodeId: node.skillNodeId,
+			questionNumbers: node.unassessedQuestionNumbers,
+		}));
+
+	// Even if AI artificially suggests a priority for a proficient skill, ranker must reject it
+	const ranked = rankDiagnosticPriorities({
+		answeredCount: 6,
+		totalQuestions: 8,
+		questionFeedback,
+		findings: null,
+		skillMapNodes,
+		unassessedAreas,
+		activePack: pack,
+		rootSkills,
+		aiSuggestedPriorities: [
+			{
+				skillNodeId: SKILL_IDS[1],
+				areaId: "area-2",
+				title: "Artificially suggested proficient area",
+				whatToImprove: "Minor polish",
+				whyItMatters: "Role relevant",
+				practiceNext: "Practice more",
+				questionNumbers: [2],
+			},
+		],
+	});
+
+	assert.deepEqual(ranked.priorities, []);
+	assert.equal(ranked.emptyReason, "no_priority_gaps");
+	assert.equal(
+		/all questions were left unanswered|no questions were answered/i.test(
+			ranked.unassessedRankingNote ?? "",
+		),
+		false,
+	);
+	assert.match(
+		ranked.unassessedRankingNote ?? "",
+		/Skill Area 7 was left out of this ranking because question 7 was unanswered/,
+	);
+	assert.match(
+		ranked.unassessedRankingNote ?? "",
+		/Skill Area 8 was left out of this ranking because question 8 was unanswered/,
+	);
+
+	// Verify priorities endpoint view model + metadata
+	const report = makePersistedReport({
+		answeredCount: 6,
+		totalQuestions: 8,
+		skippedQuestionNumbers: [7, 8],
+		questionFeedback,
+		skillMapNodes,
+		unassessedAreas,
+		unassessedRankingNote: ranked.unassessedRankingNote,
+		priorities: ranked.priorities,
+	});
+	const view = resolveDiagnosticPrioritiesView({
+		report,
+		enrollmentId: report.enrollmentId,
+		careerTrack: {
+			id: report.careerTrackId,
+			slug: "test-track",
+			name: "Test Track",
+		},
+		activePack: pack,
+		rootSkills,
+	});
+
+	assert.equal(view.answeredCount, 6);
+	assert.equal(view.totalQuestions, 8);
+	assert.deepEqual(view.priorities, []);
+	assert.equal(view.emptyReason, "no_priority_gaps");
+	assert.equal(
+		/all questions were left unanswered|no questions were answered/i.test(
+			view.unassessedRankingNote ?? "",
+		),
+		false,
+	);
+
+	// Verify My Career Track summary line also avoids any false zero-answer message
+	const summary = buildDiagnosticSummaryFromReport({
+		report,
+		diagnostic: {
+			status: "completed",
+			analysisStatus: "completed",
+			answeredCount: 6,
+			totalQuestions: 8,
+			retryEligible: false,
+		},
+		trackTitle: "QA Engineer",
+	});
+	assert.ok(summary);
+	assert.equal(
+		/no questions were answered/i.test(summary.summaryLines.priorities),
+		false,
+	);
+});
+
+// ============================================================================
+// Scenario B: 6/8 answers with an actual weakness in question 7 or 8
+// ============================================================================
+test("Scenario B: 6/8 answers with weakness in question 7 or 8 never disappears from priority ranking (including legacy 6-node reports)", () => {
+	const rootSkills = Array.from({ length: 8 }, (_, idx) => makeRootSkill(idx));
+	const areas = makeAssessmentAreas(8);
+	const pack = makePack(rootSkills);
+	const challenges = Array.from({ length: 8 }, (_, idx) =>
+		makeChallenge(idx + 1, idx, `area-${idx + 1}`),
+	);
+	const mission = makeMission(challenges, areas);
+	const challengeMappings = mapDiagnosticChallenges({
+		mission,
+		rootSkills,
+		assessmentAreas: areas,
+	});
+
+	// Q1..Q4 answered proficiently, Q5 & Q6 skipped, Q7 & Q8 answered with actual weakness in Q7 & Q8
+	const questionFeedback: DiagnosticQuestionFeedbackJson[] = [
+		makeFeedback(1, 0, "assessed", 100),
+		makeFeedback(2, 1, "assessed", 90),
+		makeFeedback(3, 2, "assessed", 85),
+		makeFeedback(4, 3, "assessed", 75),
+		makeFeedback(5, 4, "unassessed", null),
+		makeFeedback(6, 5, "unassessed", null),
+		makeFeedback(7, 6, "assessed", 33.33, {
+			topic: "ACID Transactions & Locking",
+			missingOrIncorrect: [
+				"row-level locking with FOR UPDATE",
+				"unique constraint enforcement",
+			],
+			improvementNote:
+				"Explain how transactions and row locks prevent duplicate writes.",
+		}),
+		makeFeedback(8, 7, "assessed", 0, {
+			topic: "Cache Invalidation & Idempotency",
+			missingOrIncorrect: ["TTL safety bound", "idempotent retry handling"],
+			improvementNote:
+				"Describe write invalidation and idempotent job retries.",
+		}),
+	];
+
+	const answeredIds = new Set(["q-1", "q-2", "q-3", "q-4", "q-7", "q-8"]);
+	const fullSkillMapNodes = buildDiagnosticSkillMapNodes({
+		assessmentAreas: areas,
+		challengeMappings,
+		answeredQuestionIds: answeredIds,
+		questionFeedback,
+	});
+
+	// All 8 configured assessment areas are preserved (no `.slice(0, 6)` drop)
+	assert.equal(fullSkillMapNodes.length, 8);
+	assert.deepEqual(fullSkillMapNodes[6]?.answeredQuestionNumbers, [7]);
+	assert.equal(fullSkillMapNodes[6]?.estimate, 33.33);
+	assert.deepEqual(fullSkillMapNodes[7]?.answeredQuestionNumbers, [8]);
+	assert.equal(fullSkillMapNodes[7]?.estimate, 0);
+
+	const unassessedAreas = fullSkillMapNodes
+		.filter((node) => node.answeredQuestionNumbers.length === 0)
+		.map((node) => ({
+			areaId: node.areaId,
+			areaTitle: node.title,
+			skillNodeId: node.skillNodeId,
+			questionNumbers: node.unassessedQuestionNumbers,
+		}));
+
+	// Even when skillMapNodes only contains the first 6 areas AND AI omitted Q7/Q8 priorities,
+	// rankDiagnosticPriorities MUST still rank Q7 & Q8 from persisted questionFeedback.
+	const rankedWithOnlySixNodes = rankDiagnosticPriorities({
+		answeredCount: 6,
+		totalQuestions: 8,
+		questionFeedback,
+		findings: {
+			strengths: {
+				kind: "strengths",
+				label: "Your strengths",
+				headline: "Skill Area 1",
+				detail: "Strong answers on Q1-Q4.",
+				questionNumbers: [1, 2, 3, 4],
+			},
+			needsImprovement: {
+				kind: "needs_improvement",
+				label: "Needs improvement",
+				headline: "Transactions and caching",
+				detail: "Strengthen Q7 and Q8.",
+				questionNumbers: [7, 8],
+			},
+			missingConcept: {
+				kind: "missing_concept",
+				label: "Missing concept",
+				headline: "Locking and idempotency",
+				detail: "Missing key mechanisms in Q7 and Q8.",
+				questionNumbers: [7, 8],
+			},
+			communication: {
+				kind: "communication",
+				label: "Communication",
+				headline: "Be more specific",
+				detail: "Use concrete failure scenarios.",
+				questionNumbers: [7, 8],
+			},
+		},
+		skillMapNodes: fullSkillMapNodes.slice(0, 6),
+		unassessedAreas,
+		activePack: pack,
+		rootSkills,
+		aiSuggestedPriorities: [],
+	});
+
+	assert.equal(rankedWithOnlySixNodes.emptyReason, "none");
+	assert.equal(rankedWithOnlySixNodes.priorities.length, 2);
+	const rankedAreaIds = rankedWithOnlySixNodes.priorities.map((p) => p.areaId);
+	assert.equal(rankedAreaIds.includes("area-7"), true);
+	assert.equal(rankedAreaIds.includes("area-8"), true);
+	// Q7 (must-have) and Q8 (score 0) carry their real question numbers and missing concepts
+	const q7Priority = rankedWithOnlySixNodes.priorities.find(
+		(p) => p.areaId === "area-7",
+	);
+	const q8Priority = rankedWithOnlySixNodes.priorities.find(
+		(p) => p.areaId === "area-8",
+	);
+	assert.deepEqual(q7Priority?.questionNumbers, [7]);
+	assert.equal(q7Priority?.isMustHave, true);
+	assert.match(q7Priority?.whatToImprove ?? "", /row-level locking/);
+	assert.deepEqual(q8Priority?.questionNumbers, [8]);
+	assert.match(q8Priority?.whatToImprove ?? "", /TTL safety bound/);
+
+	// Verify old persisted report recovery without needing a new diagnostic attempt:
+	// Suppose an old report stored `priorities: []` and truncated `skillMapNodes` to 6.
+	const legacyBrokenReport = makePersistedReport({
+		answeredCount: 6,
+		totalQuestions: 8,
+		skippedQuestionNumbers: [5, 6],
+		questionFeedback,
+		skillMapNodes: fullSkillMapNodes.slice(0, 6),
+		unassessedAreas,
+		priorities: [],
+	});
+	const recoveredView = resolveDiagnosticPrioritiesView({
+		report: legacyBrokenReport,
+		enrollmentId: legacyBrokenReport.enrollmentId,
+		careerTrack: {
+			id: legacyBrokenReport.careerTrackId,
+			slug: "test-track",
+			name: "Test Track",
+		},
+		activePack: pack,
+		rootSkills,
+	});
+	assert.equal(recoveredView.answeredCount, 6);
+	assert.equal(recoveredView.totalQuestions, 8);
+	assert.equal(recoveredView.emptyReason, "none");
+	assert.equal(recoveredView.priorities.length, 2);
+	assert.equal(
+		recoveredView.priorities.some((p) => p.questionNumbers.includes(7)),
+		true,
+	);
+	assert.equal(
+		recoveredView.priorities.some((p) => p.questionNumbers.includes(8)),
+		true,
+	);
+});
+
+// ============================================================================
+// Scenario C: Zero answered questions
+// ============================================================================
+test("Scenario C: Zero answered questions returns empty priorities and emptyReason=no_answers", () => {
+	const rootSkills = Array.from({ length: 6 }, (_, idx) => makeRootSkill(idx));
+	const pack = makePack(rootSkills);
+	const questionFeedback = Array.from({ length: 8 }, (_, idx) =>
+		makeFeedback(idx + 1, idx % 6, "unassessed", null),
+	);
+
+	const ranked = rankDiagnosticPriorities({
+		answeredCount: 0,
+		totalQuestions: 8,
+		questionFeedback,
+		findings: null,
+		skillMapNodes: [],
+		unassessedAreas: [],
+		activePack: pack,
+		rootSkills,
+		aiSuggestedPriorities: [],
+	});
+
+	assert.deepEqual(ranked.priorities, []);
+	assert.equal(ranked.emptyReason, "no_answers");
+	assert.match(ranked.unassessedRankingNote ?? "", /all questions/i);
+
+	const report = makePersistedReport({
+		answeredCount: 0,
+		totalQuestions: 8,
+		skippedQuestionNumbers: [1, 2, 3, 4, 5, 6, 7, 8],
+		overallScore: null,
+		questionFeedback,
+		priorities: [],
+		unassessedRankingNote: ranked.unassessedRankingNote,
+	});
+	const view = resolveDiagnosticPrioritiesView({
+		report,
+		enrollmentId: report.enrollmentId,
+		careerTrack: {
+			id: report.careerTrackId,
+			slug: "test-track",
+			name: "Test Track",
+		},
+		activePack: pack,
+		rootSkills,
+	});
+
+	assert.equal(view.answeredCount, 0);
+	assert.equal(view.totalQuestions, 8);
+	assert.deepEqual(view.priorities, []);
+	assert.equal(view.emptyReason, "no_answers");
+});
+
+// ============================================================================
+// Scenario D: Unassessed questions must never become zero-score weakness entries
+// ============================================================================
+test("Scenario D: Unassessed questions remain not_assessed with null estimate and never enter priorities as zero-score weaknesses", () => {
+	const rootSkills = Array.from({ length: 6 }, (_, idx) => makeRootSkill(idx));
+	const areas = makeAssessmentAreas(6);
+	const pack = makePack(rootSkills);
+	// 8 questions distributed across 6 configured assessment areas (preserves 6-area model)
+	const challenges = [
+		makeChallenge(1, 0, "area-1"),
+		makeChallenge(2, 1, "area-2"),
+		makeChallenge(3, 2, "area-3"),
+		makeChallenge(4, 3, "area-4"),
+		makeChallenge(5, 4, "area-5"),
+		makeChallenge(6, 5, "area-6"),
+		makeChallenge(7, 0, "area-1"),
+		makeChallenge(8, 3, "area-4"),
+	];
+	const mission = makeMission(challenges, areas);
+	const challengeMappings = mapDiagnosticChallenges({
+		mission,
+		rootSkills,
+		assessmentAreas: areas,
+	});
+
+	// Q1, Q2, Q3, Q4 answered; Q5, Q6, Q7, Q8 unassessed (areas 5 and 6 completely unassessed)
+	const questionFeedback: DiagnosticQuestionFeedbackJson[] = [
+		makeFeedback(1, 0, "assessed", 80),
+		makeFeedback(2, 1, "assessed", 40, {
+			missingOrIncorrect: ["closure retention"],
+			improvementNote: "Explain lexical scope retention.",
+		}),
+		makeFeedback(3, 2, "assessed", 90),
+		makeFeedback(4, 3, "assessed", 85),
+		makeFeedback(5, 4, "unassessed", null),
+		makeFeedback(6, 5, "unassessed", null),
+		makeFeedback(7, 0, "unassessed", null),
+		makeFeedback(8, 3, "unassessed", null),
+	];
+	const answeredIds = new Set(["q-1", "q-2", "q-3", "q-4"]);
+	const skillMapNodes = buildDiagnosticSkillMapNodes({
+		assessmentAreas: areas,
+		challengeMappings,
+		answeredQuestionIds: answeredIds,
+		questionFeedback,
+	});
+
+	// Configured 6-area model is preserved without arbitrary expansion
+	assert.equal(skillMapNodes.length, 6);
+	// Area 1 has Q1 assessed (80) and Q7 unassessed -> estimate is 80 (not diluted by Q7 as 0!)
+	assert.deepEqual(skillMapNodes[0]?.questionNumbers, [1, 7]);
+	assert.deepEqual(skillMapNodes[0]?.answeredQuestionNumbers, [1]);
+	assert.deepEqual(skillMapNodes[0]?.unassessedQuestionNumbers, [7]);
+	assert.equal(skillMapNodes[0]?.estimate, 80);
+	assert.equal(skillMapNodes[0]?.proficiency, "proficient");
+
+	// Area 5 & Area 6 are completely unassessed -> estimate is null (NEVER 0) & status not_assessed
+	assert.equal(skillMapNodes[4]?.estimate, null);
+	assert.equal(skillMapNodes[4]?.proficiency, "not_assessed");
+	assert.equal(skillMapNodes[5]?.estimate, null);
+	assert.equal(skillMapNodes[5]?.proficiency, "not_assessed");
+
+	const unassessedAreas = skillMapNodes
+		.filter((node) => node.answeredQuestionNumbers.length === 0)
+		.map((node) => ({
+			areaId: node.areaId,
+			areaTitle: node.title,
+			skillNodeId: node.skillNodeId,
+			questionNumbers: node.unassessedQuestionNumbers,
+		}));
+
+	// Even if AI hallucinates priorities for unassessed areas 5 & 6, they must be strictly excluded
+	const ranked = rankDiagnosticPriorities({
+		answeredCount: 4,
+		totalQuestions: 8,
+		questionFeedback,
+		findings: null,
+		skillMapNodes,
+		unassessedAreas,
+		activePack: pack,
+		rootSkills,
+		aiSuggestedPriorities: [
+			{
+				skillNodeId: SKILL_IDS[4],
+				areaId: "area-5",
+				title: "Hallucinated unassessed weakness 5",
+				whatToImprove: "Unassessed",
+				whyItMatters: "Should not appear",
+				practiceNext: "Should not appear",
+				questionNumbers: [5],
+			},
+			{
+				skillNodeId: SKILL_IDS[5],
+				areaId: "area-6",
+				title: "Hallucinated unassessed weakness 6",
+				whatToImprove: "Unassessed",
+				whyItMatters: "Should not appear",
+				practiceNext: "Should not appear",
+				questionNumbers: [6],
+			},
+		],
+	});
+
+	assert.equal(ranked.emptyReason, "none");
+	assert.equal(ranked.priorities.length, 1);
+	assert.equal(ranked.priorities[0]?.areaId, "area-2");
+	assert.deepEqual(ranked.priorities[0]?.questionNumbers, [2]);
+	assert.equal(
+		ranked.priorities.some(
+			(p) => p.areaId === "area-5" || p.areaId === "area-6",
+		),
+		false,
+	);
+});
+
+// ============================================================================
+// Scenario E: Incomplete or invalid question-to-skill / area mappings
+// must not silently discard assessment evidence
+// ============================================================================
+test("Scenario E: Serve-time integrity validator rejects invalid skill/area mappings and structural errors before silent evidence loss", () => {
+	const rootSkills = Array.from({ length: 6 }, (_, idx) => makeRootSkill(idx));
+	const areas = makeAssessmentAreas(6);
+
+	// 1) Valid mission across 6 configured areas passes cleanly
+	const validChallenges = [
+		makeChallenge(1, 0, "area-1"),
+		makeChallenge(2, 1, "area-2"),
+		makeChallenge(3, 2, "area-3"),
+		makeChallenge(4, 3, "area-4"),
+		makeChallenge(5, 4, "area-5"),
+		makeChallenge(6, 5, "area-6"),
+		makeChallenge(7, 0, "area-1"),
+		makeChallenge(8, 3, "area-4"),
+	];
+	const validMission = makeMission(validChallenges, areas);
+	const validCheck = validateDiagnosticMissionIntegrity({
+		mission: validMission,
+		rootSkills,
+		assessmentAreas: areas,
+	});
+	assert.equal(validCheck.valid, true);
+	assert.deepEqual(validCheck.issues, []);
+
+	// 2) Challenge with unknown/foreign skillNodeId must be rejected (never silently dropped)
+	const invalidSkillChallenges = [
+		...validChallenges.slice(0, 7),
+		makeChallenge(8, 3, "area-4", {
+			skillNodeId: "99999999-9999-4000-8000-000000000099",
+		}),
+	];
+	const invalidSkillMission = makeMission(invalidSkillChallenges, areas);
+	assert.throws(
+		() =>
+			assertDiagnosticMissionIntegrity({
+				mission: invalidSkillMission,
+				rootSkills,
+				assessmentAreas: areas,
+			}),
+		(err: unknown) =>
+			err instanceof AppError &&
+			err.statusCode === 409 &&
+			err.code === "DIAGNOSTIC_CONTENT_INVALID" &&
+			Boolean(
+				err.details?.some(
+					(detail) => detail.path === "challenges[7].skillNodeId",
+				),
+			),
+	);
+
+	// 3) Challenge with areaId outside configured assessmentAreas must be rejected
+	const invalidAreaChallenges = [
+		...validChallenges.slice(0, 6),
+		makeChallenge(7, 0, "unconfigured-orphan-area"),
+		validChallenges[7] as QuestChallengeJson,
+	];
+	const invalidAreaMission = makeMission(invalidAreaChallenges, areas);
+	const invalidAreaCheck = validateDiagnosticMissionIntegrity({
+		mission: invalidAreaMission,
+		rootSkills,
+		assessmentAreas: areas,
+	});
+	assert.equal(invalidAreaCheck.valid, false);
+	assert.equal(
+		invalidAreaCheck.issues.some(
+			(issue) => issue.path === "challenges[6].areaId",
+		),
+		true,
+	);
+
+	// 4) Duplicate challenge IDs or MCQ with < 2 options must be rejected
+	const brokenStructChallenges = [
+		makeChallenge(1, 0, "area-1", { id: "dup-id" }),
+		makeChallenge(2, 1, "area-2", {
+			id: "dup-id",
+			challengeType: "mcq",
+			format: "multiple_choice",
+			options: ["Only one option"],
+			responseSpec: { type: "single_choice" },
+		}),
+	];
+	const brokenStructMission = makeMission(brokenStructChallenges, areas);
+	const brokenStructCheck = validateDiagnosticMissionIntegrity({
+		mission: brokenStructMission,
+		rootSkills,
+		assessmentAreas: areas,
+	});
+	assert.equal(brokenStructCheck.valid, false);
+	assert.equal(
+		brokenStructCheck.issues.some((issue) => issue.path === "challenges[1].id"),
+		true,
+	);
+	assert.equal(
+		brokenStructCheck.issues.some(
+			(issue) => issue.path === "challenges[1].options",
+		),
+		true,
+	);
+});
+
+// ============================================================================
+// Additional integrity checks: no_rankable_evidence & sandbox priority ordering
+// ============================================================================
+test("resolveDiagnosticPriorityEmptyReason returns no_rankable_evidence (never no_priority_gaps) when persisted evidence is missing, incomplete, or unmappable", () => {
+	// 1) Old report with answeredCount=6, priorities=[], and empty questionFeedback/skillMapNodes
+	assert.equal(
+		resolveDiagnosticPriorityEmptyReason({
+			answeredCount: 6,
+			priorities: [],
+			questionFeedback: [],
+			skillAssessments: [],
+			skillMapNodes: [],
+		}),
+		"no_rankable_evidence",
+	);
+
+	// 2) Only 4 of 6 answered questions have persisted evaluation scores
+	assert.equal(
+		resolveDiagnosticPriorityEmptyReason({
+			answeredCount: 6,
+			priorities: [],
+			questionFeedback: [
+				makeFeedback(1, 0, "assessed", 90),
+				makeFeedback(2, 1, "assessed", 85),
+				makeFeedback(3, 2, "assessed", 80),
+				makeFeedback(4, 3, "assessed", 95),
+			],
+		}),
+		"no_rankable_evidence",
+	);
+
+	// 3) Weak assessed question with null skillNodeId (cannot produce UUID-keyed priority)
+	assert.equal(
+		resolveDiagnosticPriorityEmptyReason({
+			answeredCount: 1,
+			priorities: [],
+			questionFeedback: [
+				makeFeedback(1, 0, "assessed", 33.33, {
+					skillNodeId: null,
+					missingOrIncorrect: ["missing concept"],
+				}),
+			],
+		}),
+		"no_rankable_evidence",
+	);
+});
+
+test("sandbox diagnostic_skill_gap prioritizes weakest answers even when they occur in questions 7 and 8", () => {
+	const rootSkills = Array.from({ length: 8 }, (_, idx) => makeRootSkill(idx));
+	const rag: RetrievedPackContext = {
+		careerTrackId: "c1000000-0000-4000-8000-000000000001",
+		careerTrackName: "Backend Developer",
+		careerTrackSlug: "backend-developer",
+		careerTrackCategory: "Software Engineering",
+		packId: "p1000000-0000-4000-8000-000000000001",
+		packVersion: "1.0.0",
+		ragIndexRef: "rkp:backend-developer:v1.0.0",
+		scoringGuide: { levels: [], criteria: [], feedbackRequirements: [] },
+		mustHaveSkillIds: [SKILL_IDS[0], SKILL_IDS[6]],
+		contextText: "Scoped pack context",
+		estimatedTokens: 100,
+		truncated: false,
+		retrievedSkillNodes: rootSkills.map((s) => ({
+			id: s.id,
+			parentId: null,
+			name: s.name,
+			nodeType: "skill",
+			description: s.description,
+			isMustHave: s.isMustHave,
+			isCheckpointRequired: false,
+			weight: s.weight,
+		})),
+		retrievedMissionIds: [],
+		retrievedChunks: [],
+	};
+
+	// Q1..Q6 match 1 of 2 concepts (~45-55), Q7 & Q8 match 0 of 2 concepts (0-10, weakest!)
+	const answeredQuestions = Array.from({ length: 8 }, (_, idx) => ({
+		questionId: `q-${idx + 1}`,
+		questionNumber: idx + 1,
+		skillNodeId: SKILL_IDS[idx] ?? SKILL_IDS[0],
+		areaId: `area-${idx + 1}`,
+		topic: `Topic ${idx + 1}`,
+		prompt: `Explain Topic ${idx + 1}`,
+		learnerAnswer:
+			idx < 6
+				? `Covers alpha${idx + 1} briefly`
+				: "Unrelated text with no matching terms",
+		referenceAnswer: `Reference for Topic ${idx + 1}`,
+		requiredConcepts: [`alpha${idx + 1}`, `beta${idx + 1}`],
+		commonMisconceptions: [],
+	}));
+
+	const output = PROMPT_REGISTRY.diagnostic_skill_gap.sandboxGenerator(
+		{
+			careerTrackTitle: "Backend Developer",
+			assessmentAreas: makeAssessmentAreas(8).map((a) => ({
+				id: a.id,
+				skillNodeId: a.skillNodeId,
+				title: a.title,
+				description: a.description,
+			})),
+			answeredQuestions,
+			unansweredQuestions: [],
+		},
+		rag,
+	);
+
+	assert.equal(output.questionEvaluations.length, 8);
+	// Q7 and Q8 scored lowest (0) and MUST be at the top of sandbox priorities (not sliced off!)
+	const priorityQNums = output.priorities.flatMap((p) => p.questionNumbers);
+	assert.equal(priorityQNums.includes(7), true);
+	assert.equal(priorityQNums.includes(8), true);
+	assert.deepEqual(output.cvClaimedSkills, []);
+});
+
+test("DefaultCvTextExtractor decodes FlateDecode PDF ToUnicode CMap hex TJ streams and rejects encrypted PDFs", async () => {
+	const extractor = new DefaultCvTextExtractor();
+	const cmapSource = [
+		"beginbfchar",
+		"<0001> <0054>", // T
+		"<0002> <0079>", // y
+		"<0003> <0070>", // p
+		"<0004> <0065>", // e
+		"<0005> <0053>", // S
+		"<0006> <0063>", // c
+		"<0007> <0072>", // r
+		"<0008> <0069>", // i
+		"<0009> <0074>", // t
+		"<000A> <0020>", // space
+		"<000B> <0052>", // R
+		"<000C> <0061>", // a
+		"endbfchar",
+	].join("\n");
+	const contentSource =
+		"BT /F1 12 Tf [<0001000200030004000500060007000800030009> -180 <000B0004000C00060009>] TJ ET";
+
+	const cmapCompressed = zlib.deflateSync(Buffer.from(cmapSource, "latin1"));
+	const contentCompressed = zlib.deflateSync(
+		Buffer.from(contentSource, "latin1"),
+	);
+
+	const pdfBuffer = Buffer.concat([
+		Buffer.from(
+			"%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		cmapCompressed,
+		Buffer.from(
+			"\nendstream\nendobj\n2 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		contentCompressed,
+		Buffer.from("\nendstream\nendobj\n%%EOF", "latin1"),
+	]);
+
+	const extracted = await extractor.extractText(pdfBuffer, "application/pdf");
+	assert.ok(extracted);
+	assert.match(extracted, /TypeScript\s+React/);
+
+	const encryptedBuffer = Buffer.from(
+		"%PDF-1.7\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\n%%EOF",
+		"latin1",
+	);
+	assert.equal(
+		await extractor.extractText(encryptedBuffer, "application/pdf"),
+		null,
+	);
+});
+
+test("buildDiagnosticCvComparison maps CV skills against Skill Test results without letting CV claims set proficiency", () => {
+	const skillMapNodes = [
+		{
+			areaId: "javascript",
+			skillNodeId: SKILL_IDS[0],
+			title: "JavaScript",
+			icon: "code",
+			proficiency: "proficient" as const,
+			estimate: 85,
+			questionNumbers: [2],
+			answeredQuestionNumbers: [2],
+			unassessedQuestionNumbers: [],
+		},
+		{
+			areaId: "api-development",
+			skillNodeId: SKILL_IDS[1],
+			title: "API development",
+			icon: "globe",
+			proficiency: "needs_improvement" as const,
+			estimate: 33.33,
+			questionNumbers: [6],
+			answeredQuestionNumbers: [6],
+			unassessedQuestionNumbers: [],
+		},
+		{
+			areaId: "database-management",
+			skillNodeId: SKILL_IDS[2],
+			title: "Database management",
+			icon: "database",
+			proficiency: "not_assessed" as const,
+			estimate: null,
+			questionNumbers: [7],
+			answeredQuestionNumbers: [],
+			unassessedQuestionNumbers: [7],
+		},
+		{
+			areaId: "version-control",
+			skillNodeId: SKILL_IDS[3],
+			title: "Version control and tooling",
+			icon: "git-branch",
+			proficiency: "not_assessed" as const,
+			estimate: null,
+			questionNumbers: [],
+			answeredQuestionNumbers: [],
+			unassessedQuestionNumbers: [],
+		},
+	];
+
+	const compared = buildDiagnosticCvComparison({
+		cvAsset: {
+			cloudinaryPublicId: "cv/1",
+			url: "https://example.com/cv.pdf",
+			fileName: "resume.pdf",
+			extractionStatus: "extracted",
+			uploadedAt: NOW.toISOString(),
+			expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString(),
+		},
+		cvTextAvailable: true,
+		cvUsedInAnalysis: true,
+		aiClaimedSkills: [
+			{
+				skill: "JavaScript",
+				matchedAreaId: "javascript",
+				matchedSkillNodeId: SKILL_IDS[0],
+			},
+			{ skill: "REST APIs", matchedAreaId: null, matchedSkillNodeId: null },
+			{ skill: "PostgreSQL", matchedAreaId: null, matchedSkillNodeId: null },
+			{ skill: "Git", matchedAreaId: null, matchedSkillNodeId: null },
+		],
+		skillMapNodes,
+	});
+
+	assert.equal(compared.status, "compared");
+	assert.equal(compared.cvTextExtracted, true);
+	assert.equal(compared.cvUsedInAnalysis, true);
+	assert.equal(compared.items.length, 4);
+	assert.equal(compared.items[0]?.testResult, "proficient");
+	assert.equal(compared.items[1]?.testResult, "needs_improvement");
+	assert.equal(compared.items[2]?.testResult, "skipped");
+	assert.equal(compared.items[3]?.testResult, "not_tested");
+
+	const unavailable = buildDiagnosticCvComparison({
+		cvAsset: {
+			cloudinaryPublicId: "cv/2",
+			url: "https://example.com/scan.pdf",
+			fileName: "scan.pdf",
+			extractionStatus: "unavailable",
+			uploadedAt: NOW.toISOString(),
+			expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString(),
+		},
+		cvTextAvailable: false,
+		cvUsedInAnalysis: false,
+		aiClaimedSkills: [],
+		skillMapNodes,
+	});
+	assert.equal(unavailable.status, "cv_text_unavailable");
+	assert.equal(unavailable.cvTextExtracted, false);
+	assert.equal(unavailable.cvUsedInAnalysis, false);
+	assert.equal(unavailable.items.length, 0);
+
+	const legacy = resolveLegacyDiagnosticCvComparison({ cvAsset: null });
+	assert.equal(legacy.status, "legacy_unconfirmed");
+	assert.equal(legacy.items.length, 0);
+});
+
+test("matchQuestionEvaluationsToAnsweredQuestions recovers Q6/Q8 on questionId drift and detects missing evaluations", () => {
+	const answered = [
+		{ questionId: "diag:web", questionNumber: 1 },
+		{ questionId: "diag:api-development", questionNumber: 6 },
+		{ questionId: "diag:auth-security", questionNumber: 8 },
+	];
+	// Simulate LLM returning drifted IDs "Q6" and "8" while keeping accurate questionNumber
+	const aiEvals = [
+		{ questionId: "diag:web", questionNumber: 1 },
+		{ questionId: "Q6", questionNumber: 6 },
+		{ questionId: "8", questionNumber: 8 },
+	];
+
+	const matched = matchQuestionEvaluationsToAnsweredQuestions(
+		answered,
+		aiEvals,
+	);
+	assert.equal(matched.size, 3);
+	assert.equal(matched.get("diag:api-development")?.questionNumber, 6);
+	assert.equal(matched.get("diag:auth-security")?.questionNumber, 8);
+
+	const missing = findMissingEvaluatedQuestionNumbers({
+		attemptResponses: {
+			"q-1": { questionId: "q-1", type: "text", text: "Answered Q1" },
+			"q-6": { questionId: "q-6", type: "text", text: "Answered Q6" },
+			"q-8": { questionId: "q-8", type: "text", text: "Answered Q8" },
+		},
+		challengeIdsInOrder: [
+			"q-1",
+			"q-2",
+			"q-3",
+			"q-4",
+			"q-5",
+			"q-6",
+			"q-7",
+			"q-8",
+		],
+		questionFeedback: [
+			{ questionId: "q-1", questionNumber: 1, status: "assessed", score: 85 },
+			{
+				questionId: "q-5",
+				questionNumber: 5,
+				status: "unassessed",
+				score: null,
+			},
+			{
+				questionId: "q-6",
+				questionNumber: 6,
+				status: "unassessed",
+				score: null,
+			},
+			{
+				questionId: "q-7",
+				questionNumber: 7,
+				status: "unassessed",
+				score: null,
+			},
+			{
+				questionId: "q-8",
+				questionNumber: 8,
+				status: "unassessed",
+				score: null,
+			},
+		],
+	});
+	// Only Q6 and Q8 were answered without evaluation; skipped Q5 and Q7 are NOT missing evaluations
+	assert.deepEqual(missing, [6, 8]);
+});

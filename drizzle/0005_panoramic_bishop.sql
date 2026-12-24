@@ -1,0 +1,1 @@
+ALTER TABLE "diagnostic_reports" ADD COLUMN "cv_comparison" jsonb;

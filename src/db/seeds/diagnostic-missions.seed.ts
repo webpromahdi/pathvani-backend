@@ -806,14 +806,46 @@ async function seedRkpTrackDiagnostics(): Promise<void> {
 						icon: skill.icon ?? "code",
 					}));
 
-		const selectedSkills = sortedSkills.slice(
-			0,
-			Math.min(8, sortedSkills.length),
+		const configuredAreaBySkillId = new Map<string, string>();
+		const configuredAreaByKey = new Map<string, string>();
+		for (const area of assessmentAreas) {
+			configuredAreaByKey.set(area.id.toLowerCase(), area.id);
+			if (area.skillNodeId && !configuredAreaBySkillId.has(area.skillNodeId)) {
+				configuredAreaBySkillId.set(area.skillNodeId, area.id);
+			}
+		}
+
+		// Select skills covered by the track's configured assessment areas so every
+		// seeded diagnostic question maps cleanly to a valid root skill and area.
+		const areaMappedSkills = sortedSkills.filter(
+			(skill) =>
+				configuredAreaBySkillId.has(skill.id) ||
+				configuredAreaByKey.has(
+					(skill.assessmentAreaKey ?? skill.slug).toLowerCase(),
+				),
 		);
+		const candidateSkills =
+			areaMappedSkills.length > 0 ? areaMappedSkills : sortedSkills;
+		const targetCount = Math.min(8, Math.max(candidateSkills.length, 1));
+		const selectedSkills: (typeof candidateSkills)[number][] = [];
+		for (let idx = 0; idx < targetCount; idx += 1) {
+			const skill = candidateSkills[idx % candidateSkills.length];
+			if (skill) {
+				selectedSkills.push(skill);
+			}
+		}
 		const pointWeights = [10, 12, 13, 13, 13, 13, 13, 13];
 		const challenges: QuestChallengeJson[] = selectedSkills.map(
 			(skill, idx) => {
-				const areaId = skill.assessmentAreaKey ?? skill.slug;
+				const rawAreaKey = (
+					skill.assessmentAreaKey ?? skill.slug
+				).toLowerCase();
+				const areaId =
+					configuredAreaBySkillId.get(skill.id) ??
+					configuredAreaByKey.get(rawAreaKey) ??
+					assessmentAreas[idx % assessmentAreas.length]?.id ??
+					skill.assessmentAreaKey ??
+					skill.slug;
 				const qNum = idx + 1;
 				const maxPoints =
 					idx < pointWeights.length ? (pointWeights[idx] ?? 12) : 12;

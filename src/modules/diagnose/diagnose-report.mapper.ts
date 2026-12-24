@@ -3,9 +3,13 @@ import type {
 	RoleKnowledgePack,
 	SkillNode,
 } from "../../db/schema/career-track.js";
-import type { DiagnosticReport } from "../../db/schema/diagnose.js";
+import type {
+	DiagnosticCvComparisonJson,
+	DiagnosticReport,
+} from "../../db/schema/diagnose.js";
 import type { CvAssetJson, Enrollment } from "../../db/schema/enrollment.js";
 import type { MissionAttempt } from "../../db/schema/quest-mission.js";
+import { resolveLegacyDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
 
 export interface MappedDiagnosticReport {
 	id: string;
@@ -27,6 +31,8 @@ export interface MappedDiagnosticReport {
 	answeredCount: number;
 	totalQuestions: number;
 	skippedQuestionNumbers: number[];
+	missingEvaluationQuestionNumbers: number[];
+	retryEligible: boolean;
 	overallScore: number | null;
 	summary: string | null;
 	completedAt: Date | null;
@@ -40,6 +46,7 @@ export interface MappedDiagnosticReport {
 	skills: DiagnosticReport["skillAssessments"];
 	skillMapNodes: DiagnosticReport["skillMapNodes"];
 	priorities: DiagnosticReport["priorities"];
+	cvComparison: DiagnosticCvComparisonJson;
 	skillGapReport: {
 		strengths: string[];
 		weakConcepts: string[];
@@ -97,6 +104,7 @@ export function mapPersistedDiagnosticReport(params: {
 	activePack: RoleKnowledgePack | null;
 	rootSkills: SkillNode[];
 	cvAsset: CvAssetJson | null;
+	missingEvaluationQuestionNumbers?: number[];
 	initialSkillMap: MappedDiagnosticReport["initialSkillMap"];
 	readinessBaseline: MappedDiagnosticReport["readinessBaseline"];
 	recommendedJourney: MappedDiagnosticReport["recommendedJourney"];
@@ -120,13 +128,34 @@ export function mapPersistedDiagnosticReport(params: {
 			return scores;
 		}, {});
 
-	const questionFeedback = report.questionFeedback.map((feedback) => ({
-		...feedback,
-		strengthNote:
-			feedback.status === "unassessed"
+	const missingEvaluationQuestionNumbers =
+		params.missingEvaluationQuestionNumbers ?? [];
+	const missingEvalSet = new Set(missingEvaluationQuestionNumbers);
+	const skippedSet = new Set(report.skippedQuestionNumbers);
+
+	const questionFeedback = report.questionFeedback.map((feedback) => {
+		if (feedback.status !== "unassessed") {
+			return feedback;
+		}
+		if (missingEvalSet.has(feedback.questionNumber)) {
+			return {
+				...feedback,
+				strengthNote: null,
+			};
+		}
+		return {
+			...feedback,
+			strengthNote: skippedSet.has(feedback.questionNumber)
 				? "No response submitted, so this question was not assessed."
-				: feedback.strengthNote,
-	}));
+				: null,
+		};
+	});
+
+	const cvComparison =
+		report.cvComparison ??
+		resolveLegacyDiagnosticCvComparison({
+			cvAsset: params.cvAsset,
+		});
 	const unassessedQuestionNumbers = report.skippedQuestionNumbers;
 	const unassessedAreas =
 		report.unassessedAreas.length > 0
@@ -229,6 +258,8 @@ export function mapPersistedDiagnosticReport(params: {
 		answeredCount: report.answeredCount,
 		totalQuestions: report.totalQuestions,
 		skippedQuestionNumbers: unassessedQuestionNumbers,
+		missingEvaluationQuestionNumbers,
+		retryEligible: missingEvaluationQuestionNumbers.length > 0,
 		overallScore:
 			report.overallScore === null ? null : Number(report.overallScore),
 		summary: report.summary,
@@ -243,6 +274,7 @@ export function mapPersistedDiagnosticReport(params: {
 		skills,
 		skillMapNodes: report.skillMapNodes,
 		priorities: report.priorities,
+		cvComparison,
 		skillGapReport: legacySkillGapReport,
 		initialSkillMap,
 		readinessBaseline: params.readinessBaseline,

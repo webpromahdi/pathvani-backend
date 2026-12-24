@@ -170,6 +170,7 @@ export const cvAssetJsonSchema = z.object({
 	fileSize: z.number().int().nonnegative().optional(),
 	mimeType: z.string().max(120).optional(),
 	accessMode: z.enum(["authenticated", "sandbox", "public_legacy"]).optional(),
+	extractionStatus: z.enum(["extracted", "unavailable"]).optional(),
 	extractedTextCacheKey: z.string().max(255).optional(),
 	extractedTextDigest: z.string().max(128).optional(),
 	uploadedAt: z.string(),

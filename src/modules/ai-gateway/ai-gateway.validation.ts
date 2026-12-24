@@ -87,6 +87,16 @@ export const diagnosticSkillGapV2OutputSchema = z.object({
 		.max(5)
 		.default([]),
 	skillSeedScores: z.record(z.uuid(), z.number().min(0).max(100)),
+	cvClaimedSkills: z
+		.array(
+			z.object({
+				skill: z.string().min(1).max(120),
+				matchedAreaId: z.string().min(1).max(80).nullable().default(null),
+				matchedSkillNodeId: z.uuid().nullable().default(null),
+			}),
+		)
+		.max(12)
+		.default([]),
 	strength: z.string().min(1).max(600).optional(),
 	improvementPoint: z.string().min(1).max(600).optional(),
 	correctlyExplained: z.array(z.string()).optional(),

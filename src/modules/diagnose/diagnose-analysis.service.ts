@@ -3,6 +3,7 @@ import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
 import {
+	type DiagnosticQuestionFeedbackJson,
 	type DiagnosticReport,
 	diagnosticReports,
 } from "../../db/schema/diagnose.js";
@@ -11,8 +12,17 @@ import {
 	missionAttempts,
 	questMissions,
 } from "../../db/schema/quest-mission.js";
+import { scoreLedger } from "../../db/schema/scoring.js";
 import { resolveAiConfig } from "../../lib/ai/ai-model.factory.js";
-import { getCachedCvText } from "../../lib/storage/index.js";
+import {
+	type AllowedCvMimeType,
+	cacheExtractedCvText,
+	cvStorageService,
+	extractRedactedCvText,
+	getCachedCvText,
+	isCvAssetExpired,
+	MAX_CV_FILE_SIZE_BYTES,
+} from "../../lib/storage/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { aiGatewayService } from "../ai-gateway/ai-gateway.service.js";
 import type { DiagnosticSkillGapInput } from "../ai-gateway/prompts/registry.js";
@@ -25,7 +35,9 @@ import {
 } from "../scoring/index.js";
 import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
 import { resolveDiagnosticMissionConfig } from "./diagnose-config.service.js";
+import { buildDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
 import { rankDiagnosticPriorities } from "./diagnose-priorities.service.js";
+import { buildDiagnosticSkillMapNodes } from "./diagnose-skill-map.service.js";
 
 function buildIntakeSummaryText(
 	enrollment: Enrollment,
@@ -46,6 +58,164 @@ function buildIntakeSummaryText(
 		.join("; ");
 }
 
+function extractAnswerTextFromAttemptResponse(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value && typeof value === "object") {
+		const candidate = value as Record<string, unknown>;
+		if (typeof candidate.text === "string") return candidate.text;
+		if (typeof candidate.optionId === "string") return candidate.optionId;
+	}
+	return "";
+}
+
+/**
+ * Pure detector identifying question numbers that were answered by the learner
+ * in `attempt.responses` yet persisted without an `"assessed"` evaluation in
+ * `report.questionFeedback` (e.g. historical incomplete reports).
+ */
+export function findMissingEvaluatedQuestionNumbers(params: {
+	attemptResponses: Record<string, unknown> | null | undefined;
+	challengeIdsInOrder: readonly string[];
+	questionFeedback: readonly Pick<
+		DiagnosticQuestionFeedbackJson,
+		"questionId" | "questionNumber" | "status" | "score"
+	>[];
+}): number[] {
+	const responses =
+		params.attemptResponses && typeof params.attemptResponses === "object"
+			? params.attemptResponses
+			: {};
+	const feedbackById = new Map(
+		params.questionFeedback.map((fb) => [fb.questionId, fb]),
+	);
+	const feedbackByNum = new Map(
+		params.questionFeedback.map((fb) => [fb.questionNumber, fb]),
+	);
+
+	const missing: number[] = [];
+	for (let idx = 0; idx < params.challengeIdsInOrder.length; idx += 1) {
+		const challengeId = params.challengeIdsInOrder[idx];
+		if (!challengeId) continue;
+		const questionNumber = idx + 1;
+		const answerText = extractAnswerTextFromAttemptResponse(
+			responses[challengeId],
+		).trim();
+		if (!answerText) continue;
+
+		const fb =
+			feedbackById.get(challengeId) ?? feedbackByNum.get(questionNumber);
+		if (fb?.status !== "assessed" || fb.score === null) {
+			missing.push(questionNumber);
+		}
+	}
+	return missing;
+}
+
+/**
+ * Matches AI `questionEvaluations` back to authoritative answered questions:
+ * 1) exact `questionId` match
+ * 2) unambiguous `questionNumber` fallback when an LLM drifts `questionId`
+ *    format (e.g. returning `"Q6"` instead of `"diag:api-development"`).
+ */
+export function matchQuestionEvaluationsToAnsweredQuestions<
+	TQuestion extends { questionId: string; questionNumber: number },
+	TEval extends { questionId: string; questionNumber: number },
+>(
+	answeredQuestions: readonly TQuestion[],
+	evaluations: readonly TEval[],
+): Map<string, TEval> {
+	const answeredIds = new Set(answeredQuestions.map((q) => q.questionId));
+	const answeredByNumber = new Map(
+		answeredQuestions.map((q) => [q.questionNumber, q]),
+	);
+
+	const matched = new Map<string, TEval>();
+	const unmatchedEvaluations: TEval[] = [];
+
+	for (const evaluation of evaluations) {
+		if (
+			answeredIds.has(evaluation.questionId) &&
+			!matched.has(evaluation.questionId)
+		) {
+			matched.set(evaluation.questionId, evaluation);
+		} else {
+			unmatchedEvaluations.push(evaluation);
+		}
+	}
+
+	for (const evaluation of unmatchedEvaluations) {
+		const target = answeredByNumber.get(evaluation.questionNumber);
+		if (target && !matched.has(target.questionId)) {
+			matched.set(target.questionId, evaluation);
+		}
+	}
+
+	return matched;
+}
+
+async function resolveEffectiveCvTextForAnalysis(
+	enrollment: Enrollment,
+	cvTextOverride?: string,
+): Promise<string | undefined> {
+	if (cvTextOverride?.trim()) {
+		return cvTextOverride.trim();
+	}
+
+	const cvAsset = enrollment.cvAsset;
+	if (!cvAsset || isCvAssetExpired(cvAsset)) {
+		return undefined;
+	}
+
+	const cached = await getCachedCvText(
+		enrollment.id,
+		cvAsset.extractedTextCacheKey,
+	);
+	if (cached) {
+		return cached;
+	}
+
+	if (
+		cvAsset.extractionStatus === "unavailable" ||
+		cvAsset.accessMode !== "authenticated" ||
+		!cvAsset.mimeType
+	) {
+		return undefined;
+	}
+
+	// Best-effort on-demand re-extraction from private signed URL if ephemeral Redis cache evicted
+	try {
+		const signed = await cvStorageService.getSignedCvDownloadUrl(
+			cvAsset.cloudinaryPublicId,
+			60,
+			{ fileName: cvAsset.fileName, accessMode: cvAsset.accessMode },
+		);
+		const response = await fetch(signed.url, {
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!response.ok) return undefined;
+		const arrayBuffer = await response.arrayBuffer();
+		if (
+			arrayBuffer.byteLength === 0 ||
+			arrayBuffer.byteLength > MAX_CV_FILE_SIZE_BYTES
+		) {
+			return undefined;
+		}
+		const redacted = await extractRedactedCvText(
+			Buffer.from(arrayBuffer),
+			cvAsset.mimeType as AllowedCvMimeType,
+		);
+		if (!redacted) return undefined;
+		await cacheExtractedCvText(
+			enrollment.id,
+			redacted,
+			new Date(cvAsset.expiresAt),
+		);
+		return redacted;
+	} catch {
+		return undefined;
+	}
+}
+
 export interface DiagnosticAnalysisStatusView {
 	attemptId: string;
 	reportId: string;
@@ -54,6 +224,7 @@ export interface DiagnosticAnalysisStatusView {
 	analysisAttempts: number;
 	answeredCount: number;
 	totalQuestions: number;
+	missingEvaluationQuestionNumbers: number[];
 	retryEligible: boolean;
 	generatorMode: DiagnosticReport["generatorMode"];
 	error: { code: string; message: string } | null;
@@ -68,12 +239,14 @@ export async function getDiagnosticAnalysisStatus(
 		.select({
 			report: diagnosticReports,
 			attempt: missionAttempts,
+			mission: questMissions,
 		})
 		.from(diagnosticReports)
 		.innerJoin(
 			missionAttempts,
 			eq(diagnosticReports.attemptId, missionAttempts.id),
 		)
+		.innerJoin(questMissions, eq(missionAttempts.missionId, questMissions.id))
 		.where(eq(diagnosticReports.enrollmentId, enrollment.id))
 		.limit(1);
 	const row = rows[0];
@@ -85,7 +258,16 @@ export async function getDiagnosticAnalysisStatus(
 		);
 	}
 
+	const missingEvaluationQuestionNumbers =
+		row.report.analysisStatus === "completed"
+			? findMissingEvaluatedQuestionNumbers({
+					attemptResponses: row.attempt.responses,
+					challengeIdsInOrder: row.mission.content.challenges.map((c) => c.id),
+					questionFeedback: row.report.questionFeedback,
+				})
+			: [];
 	const failed = row.report.analysisStatus === "failed";
+	const hasIncompleteEvaluations = missingEvaluationQuestionNumbers.length > 0;
 	return {
 		attemptId: row.report.attemptId,
 		reportId: row.report.id,
@@ -94,7 +276,10 @@ export async function getDiagnosticAnalysisStatus(
 		analysisAttempts: row.report.analysisAttempts,
 		answeredCount: row.report.answeredCount,
 		totalQuestions: row.report.totalQuestions,
-		retryEligible: failed && row.attempt.status === "submitted",
+		missingEvaluationQuestionNumbers,
+		retryEligible:
+			(failed && row.attempt.status === "submitted") ||
+			(row.report.analysisStatus === "completed" && hasIncompleteEvaluations),
 		generatorMode: row.report.generatorMode,
 		error: failed
 			? {
@@ -132,6 +317,7 @@ export async function runDiagnosticAnalysis(params: {
 	attemptId: string;
 	reportId: string;
 	isRetry?: boolean;
+	isIncompleteRepair?: boolean;
 	alreadyPreparedRetry?: boolean;
 	cvTextOverride?: string;
 }): Promise<DiagnosticReport> {
@@ -213,6 +399,7 @@ export async function runDiagnosticAnalysis(params: {
 				? current.attempt.responses
 				: {};
 
+		const unmappedAnsweredIssues: Array<{ path: string; message: string }> = [];
 		const answeredQuestions = challengeMappings
 			.map((mapping) => {
 				const value = responses[mapping.challenge.id];
@@ -227,6 +414,10 @@ export async function runDiagnosticAnalysis(params: {
 				}
 				if (!answer.trim()) return null;
 				if (!mapping.skillNodeId || !rootSkillIds.has(mapping.skillNodeId)) {
+					unmappedAnsweredIssues.push({
+						path: `challenges[${mapping.questionNumber - 1}].skillNodeId`,
+						message: `Answered question ${mapping.questionNumber} ("${mapping.challenge.id}") is not mapped to a valid root skill.`,
+					});
 					return null;
 				}
 				return {
@@ -246,6 +437,14 @@ export async function runDiagnosticAnalysis(params: {
 				(question): question is NonNullable<typeof question> =>
 					question !== null,
 			);
+		if (unmappedAnsweredIssues.length > 0) {
+			throw new AppError(
+				409,
+				"DIAGNOSTIC_CONTENT_INVALID",
+				"One or more answered diagnostic questions have invalid skill mappings and cannot be evaluated safely.",
+				unmappedAnsweredIssues,
+			);
+		}
 		const answeredIds = new Set(
 			answeredQuestions.map((question) => question.questionId),
 		);
@@ -282,6 +481,7 @@ export async function runDiagnosticAnalysis(params: {
 		};
 
 		// Phase 09 Zero-Answers Fast Path: bypass LLM & learner quota when 0 answers submitted
+		let effectiveCvText: string | undefined;
 		if (answeredQuestions.length === 0) {
 			let generatorMode: DiagnosticReport["generatorMode"] =
 				"dev_deterministic_adapter";
@@ -323,20 +523,19 @@ export async function runDiagnosticAnalysis(params: {
 				},
 				priorities: [],
 				skillSeedScores: {},
+				cvClaimedSkills: [],
 			};
 			aiMetadata = {
 				generatorMode,
 				provider: null,
 				model: null,
-				promptVersion: "2.0.0",
+				promptVersion: "2.1.0",
 			};
 		} else {
-			const cachedCvText = await getCachedCvText(
-				params.enrollment.id,
-				params.enrollment.cvAsset?.extractedTextCacheKey,
+			effectiveCvText = await resolveEffectiveCvTextForAnalysis(
+				params.enrollment,
+				params.cvTextOverride,
 			);
-			const effectiveCvText =
-				params.cvTextOverride ?? cachedCvText ?? undefined;
 			const aiInput: DiagnosticSkillGapInput = {
 				careerTrackTitle: careerTrack.name,
 				intakeSummary: buildIntakeSummaryText(
@@ -378,62 +577,100 @@ export async function runDiagnosticAnalysis(params: {
 			};
 		}
 
+		const evaluationByQuestionId = matchQuestionEvaluationsToAnsweredQuestions(
+			answeredQuestions,
+			aiData.questionEvaluations,
+		);
+
+		if (answeredQuestions.length > 0) {
+			const missingEvaluations = answeredQuestions.filter(
+				(question) => !evaluationByQuestionId.has(question.questionId),
+			);
+			if (missingEvaluations.length > 0) {
+				throw new AppError(
+					502,
+					"DIAGNOSTIC_INCOMPLETE_EVALUATION",
+					"Diagnostic evaluation omitted one or more submitted answers. Retry analysis to evaluate all answered questions.",
+					missingEvaluations.map((question) => ({
+						path: `questionEvaluations.${question.questionId}`,
+						message: `Missing evaluation for answered question ${question.questionNumber} ("${question.questionId}").`,
+					})),
+				);
+			}
+		}
+
 		const sanitizedScores: Record<string, number> = {};
+		const assessedSkillIds = new Set(
+			answeredQuestions.map((question) => question.skillNodeId),
+		);
 		for (const [skillId, score] of Object.entries(aiData.skillSeedScores)) {
-			if (
-				rootSkillIds.has(skillId) &&
-				answeredQuestions.some((q) => q.skillNodeId === skillId)
-			) {
+			if (rootSkillIds.has(skillId) && assessedSkillIds.has(skillId)) {
 				sanitizedScores[skillId] = roundTo2(Math.max(0, Math.min(100, score)));
 			}
 		}
-		const questionEvaluations = aiData.questionEvaluations.filter(
-			(evaluation) => answeredIds.has(evaluation.questionId),
-		);
-		const skillMapNodes = assessmentAreas.slice(0, 6).map((area) => {
-			const matching = challengeMappings.filter(
-				(mapping) =>
-					mapping.areaId === area.id ||
-					(area.skillNodeId !== null &&
-						mapping.skillNodeId === area.skillNodeId),
-			);
-			const answeredQuestionNumbers = matching
-				.filter((mapping) => answeredIds.has(mapping.challenge.id))
-				.map((mapping) => mapping.questionNumber);
-			const questionNumbers = matching.map((mapping) => mapping.questionNumber);
-			const answeredSet = new Set(answeredQuestionNumbers);
-			const unassessedQuestionNumbers = questionNumbers.filter(
-				(number) => !answeredSet.has(number),
-			);
-			const scores = questionEvaluations
-				.filter((evaluation) =>
-					answeredQuestionNumbers.includes(evaluation.questionNumber),
+		// Backfill any assessed skill whose evaluation exists in questionEvaluations
+		// even if the AI omitted its UUID from skillSeedScores (never seeds unassessed skills).
+		for (const skillId of assessedSkillIds) {
+			if (sanitizedScores[skillId] !== undefined) {
+				continue;
+			}
+			const skillScores = answeredQuestions
+				.filter((question) => question.skillNodeId === skillId)
+				.map(
+					(question) => evaluationByQuestionId.get(question.questionId)?.score,
 				)
-				.map((evaluation) => evaluation.score);
-			const estimate =
-				scores.length > 0
-					? roundTo2(
-							scores.reduce((sum, score) => sum + score, 0) / scores.length,
-						)
-					: null;
+				.filter((score): score is number => typeof score === "number");
+			if (skillScores.length > 0) {
+				const avg =
+					skillScores.reduce((sum, score) => sum + score, 0) /
+					skillScores.length;
+				sanitizedScores[skillId] = roundTo2(Math.max(0, Math.min(100, avg)));
+			}
+		}
+
+		const persistedQuestionFeedback = challengeMappings.map((mapping) => {
+			const evaluation = evaluationByQuestionId.get(mapping.challenge.id);
+			if (!evaluation) {
+				return {
+					questionNumber: mapping.questionNumber,
+					questionId: mapping.challenge.id,
+					topic: mapping.topic,
+					skillNodeId: mapping.skillNodeId,
+					areaId: mapping.areaId,
+					status: "unassessed" as const,
+					score: null,
+					correctlyExplained: [],
+					missingOrIncorrect: [],
+					strengthNote:
+						"No response submitted, so this question was not assessed.",
+					improvementNote: null,
+					communicationNote: null,
+					referenceExplanation: null,
+				};
+			}
 			return {
-				areaId: area.id,
-				skillNodeId: area.skillNodeId ?? null,
-				title: area.title,
-				icon: area.icon ?? "code",
-				proficiency:
-					estimate === null
-						? ("not_assessed" as const)
-						: mapMasteryScoreToStatus(
-								estimate,
-								answeredQuestionNumbers.length,
-								{ hasNonDiagnosticEvidence: false },
-							),
-				estimate,
-				questionNumbers,
-				answeredQuestionNumbers,
-				unassessedQuestionNumbers,
+				questionNumber: mapping.questionNumber,
+				questionId: mapping.challenge.id,
+				topic: mapping.topic,
+				// Always bind to authoritative server-resolved skill & area mappings
+				skillNodeId: mapping.skillNodeId,
+				areaId: mapping.areaId,
+				status: "assessed" as const,
+				score: roundTo2(Math.max(0, Math.min(100, evaluation.score))),
+				correctlyExplained: evaluation.correctlyExplained,
+				missingOrIncorrect: evaluation.missingOrIncorrect,
+				strengthNote: evaluation.strengthNote,
+				improvementNote: evaluation.improvementNote,
+				communicationNote: evaluation.communicationNote,
+				referenceExplanation: evaluation.referenceExplanation,
 			};
+		});
+
+		const skillMapNodes = buildDiagnosticSkillMapNodes({
+			assessmentAreas,
+			challengeMappings,
+			answeredQuestionIds: answeredIds,
+			questionFeedback: persistedQuestionFeedback,
 		});
 		const skillAssessments = rootSkills.map((skill) => {
 			const score = sanitizedScores[skill.id];
@@ -463,44 +700,6 @@ export async function runDiagnosticAnalysis(params: {
 					(mapping) => mapping.skillNodeId === skill.id,
 				).length,
 				conceptNotes: [],
-			};
-		});
-		const persistedQuestionFeedback = challengeMappings.map((mapping) => {
-			const evaluation = questionEvaluations.find(
-				(item) => item.questionId === mapping.challenge.id,
-			);
-			if (!evaluation) {
-				return {
-					questionNumber: mapping.questionNumber,
-					questionId: mapping.challenge.id,
-					topic: mapping.topic,
-					skillNodeId: mapping.skillNodeId,
-					areaId: mapping.areaId,
-					status: "unassessed" as const,
-					score: null,
-					correctlyExplained: [],
-					missingOrIncorrect: [],
-					strengthNote:
-						"No response submitted, so this question was not assessed.",
-					improvementNote: null,
-					communicationNote: null,
-					referenceExplanation: null,
-				};
-			}
-			return {
-				questionNumber: mapping.questionNumber,
-				questionId: evaluation.questionId,
-				topic: mapping.topic,
-				skillNodeId: evaluation.skillNodeId,
-				areaId: evaluation.areaId,
-				status: "assessed" as const,
-				score: evaluation.score,
-				correctlyExplained: evaluation.correctlyExplained,
-				missingOrIncorrect: evaluation.missingOrIncorrect,
-				strengthNote: evaluation.strengthNote,
-				improvementNote: evaluation.improvementNote,
-				communicationNote: evaluation.communicationNote,
-				referenceExplanation: evaluation.referenceExplanation,
 			};
 		});
 		const overallScore =
@@ -578,6 +777,7 @@ export async function runDiagnosticAnalysis(params: {
 
 		const ranked = rankDiagnosticPriorities({
 			answeredCount: answeredQuestions.length,
+			totalQuestions: challengeMappings.length,
 			questionFeedback: persistedQuestionFeedback,
 			findings: persistedFindings,
 			skillMapNodes,
@@ -599,6 +799,15 @@ export async function runDiagnosticAnalysis(params: {
 			(priority) => `${priority.title}: ${priority.practiceNext}`,
 		);
 
+		const cvComparison = buildDiagnosticCvComparison({
+			cvAsset: params.enrollment.cvAsset ?? null,
+			cvTextAvailable: Boolean(effectiveCvText),
+			cvUsedInAnalysis:
+				Boolean(effectiveCvText) && answeredQuestions.length > 0,
+			aiClaimedSkills: aiData.cvClaimedSkills ?? [],
+			skillMapNodes,
+		});
+
 		const scoringConfig = await getActiveConfiguration(
 			"scoring_weights",
 			params.enrollment.careerTrackId,
@@ -618,7 +827,10 @@ export async function runDiagnosticAnalysis(params: {
 					"Diagnostic report not found.",
 				);
 			}
-			if (locked.analysisStatus === "completed" || locked.ledgerSeededAt) {
+			if (
+				!params.isIncompleteRepair &&
+				(locked.analysisStatus === "completed" || locked.ledgerSeededAt)
+			) {
 				return locked;
 			}
 
@@ -641,6 +853,7 @@ export async function runDiagnosticAnalysis(params: {
 					unassessedReportNote,
 					unassessedRankingNote: ranked.unassessedRankingNote,
 					priorities: ranked.priorities,
+					cvComparison,
 					legacySkillGapReport: {
 						strengths: Array.isArray(legacyStrengths)
 							? legacyStrengths
@@ -653,7 +866,7 @@ export async function runDiagnosticAnalysis(params: {
 						recommendedPriorities: legacyPriorities,
 						skillSeedScores: sanitizedScores,
 					},
-					ledgerSeededAt: now,
+					ledgerSeededAt: locked.ledgerSeededAt ?? now,
 					analysisCompletedAt: now,
 				})
 				.where(eq(diagnosticReports.id, report.id))
@@ -696,7 +909,27 @@ export async function runDiagnosticAnalysis(params: {
 				})
 				.where(eq(missionAttempts.id, params.attemptId));
 
+			// Append-only score_ledger protection: never duplicate or mutate previously seeded diagnostic entries
+			const existingDiagnosticLedgerRows = await tx
+				.select({ skillNodeId: scoreLedger.skillNodeId })
+				.from(scoreLedger)
+				.where(
+					and(
+						eq(scoreLedger.enrollmentId, params.enrollment.id),
+						eq(scoreLedger.missionAttemptId, params.attemptId),
+						eq(scoreLedger.eventType, "diagnostic"),
+					),
+				);
+			const alreadySeededSkillIds = new Set(
+				existingDiagnosticLedgerRows
+					.map((r) => r.skillNodeId)
+					.filter((id): id is string => id !== null),
+			);
+
 			for (const [skillNodeId, seedScore] of Object.entries(sanitizedScores)) {
+				if (alreadySeededSkillIds.has(skillNodeId)) {
+					continue;
+				}
 				await scoreLedgerService.appendLedgerEntry(
 					{
 						enrollmentId: params.enrollment.id,
@@ -710,12 +943,17 @@ export async function runDiagnosticAnalysis(params: {
 						normalizedScore: seedScore,
 						pointsDelta: 0,
 						evidence: {
-							summary: "Assessed initial diagnostic baseline estimate.",
+							summary: params.isIncompleteRepair
+								? "Assessed initial diagnostic baseline estimate (incomplete report repair)."
+								: "Assessed initial diagnostic baseline estimate.",
 							packVersion: report.packVersion,
 							calculationInputs: {
 								source: "diagnose",
 								isInitialEstimate: true,
 								generatorMode: aiMetadata.generatorMode,
+								...(params.isIncompleteRepair
+									? { repairedMissingEvaluations: true }
+									: {}),
 							},
 						},
 					},
@@ -726,6 +964,25 @@ export async function runDiagnosticAnalysis(params: {
 				asOfDate: now,
 				dbOrTx: tx,
 			});
+
+			if (params.isIncompleteRepair) {
+				await recordAuditLog(
+					{
+						category: "ai_gateway",
+						actorUserId: params.enrollment.userId,
+						targetType: "enrollment",
+						targetId: params.enrollment.id,
+						action: "diagnose.incomplete_report_repaired",
+						metadata: {
+							reportId: report.id,
+							attemptId: params.attemptId,
+							answeredCount: answeredQuestions.length,
+						},
+					},
+					tx,
+				);
+			}
+
 			return (
 				await tx
 					.select()
@@ -789,12 +1046,14 @@ export async function retryDiagnosticAnalysis(
 			.select({
 				report: diagnosticReports,
 				attempt: missionAttempts,
+				mission: questMissions,
 			})
 			.from(diagnosticReports)
 			.innerJoin(
 				missionAttempts,
 				eq(diagnosticReports.attemptId, missionAttempts.id),
 			)
+			.innerJoin(questMissions, eq(missionAttempts.missionId, questMissions.id))
 			.where(eq(diagnosticReports.enrollmentId, enrollment.id))
 			.limit(1)
 			.for("update");
@@ -806,12 +1065,22 @@ export async function retryDiagnosticAnalysis(
 				"No submitted diagnostic was found.",
 			);
 		}
+
+		let isIncompleteRepair = false;
 		if (row.report.analysisStatus === "completed") {
-			throw new AppError(
-				409,
-				"ANALYSIS_ALREADY_COMPLETED",
-				"Diagnostic analysis has already completed.",
-			);
+			const missing = findMissingEvaluatedQuestionNumbers({
+				attemptResponses: row.attempt.responses,
+				challengeIdsInOrder: row.mission.content.challenges.map((c) => c.id),
+				questionFeedback: row.report.questionFeedback,
+			});
+			if (missing.length === 0) {
+				throw new AppError(
+					409,
+					"ANALYSIS_ALREADY_COMPLETED",
+					"Diagnostic analysis has already completed.",
+				);
+			}
+			isIncompleteRepair = true;
 		}
 		if (row.report.analysisStatus === "processing") {
 			const staleThresholdMs = Math.max(
@@ -827,11 +1096,11 @@ export async function retryDiagnosticAnalysis(
 				);
 			}
 		}
-		if (row.attempt.status !== "submitted") {
+		if (!isIncompleteRepair && row.attempt.status !== "submitted") {
 			throw new AppError(
 				409,
 				"ANALYSIS_ALREADY_COMPLETED",
-				"Only submitted diagnostic attempts with failed analysis can be retried.",
+				"Only submitted diagnostic attempts with failed or incomplete analysis can be retried.",
 			);
 		}
 
@@ -850,6 +1119,7 @@ export async function retryDiagnosticAnalysis(
 		return {
 			reportId: row.report.id,
 			attemptId: row.report.attemptId,
+			isIncompleteRepair,
 		};
 	});
 
@@ -858,6 +1128,7 @@ export async function retryDiagnosticAnalysis(
 		attemptId: prepared.attemptId,
 		reportId: prepared.reportId,
 		isRetry: true,
+		isIncompleteRepair: prepared.isIncompleteRepair,
 		alreadyPreparedRetry: true,
 	});
 }

@@ -147,6 +147,7 @@ function makeReport(
 			},
 		],
 		unassessedReportNote: "Deployment & Ops was not assessed.",
+		cvComparison: null,
 		unassessedRankingNote:
 			"Deployment & Ops was left out of this ranking because question 9 was unanswered.",
 		priorities: [

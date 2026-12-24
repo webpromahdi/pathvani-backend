@@ -13,9 +13,10 @@ import {
 	type MissionAttempt,
 	type QuestChallengeJson,
 	type QuestMission,
+	questMissionContentJsonSchema,
 	questMissions,
 } from "../../db/schema/quest-mission.js";
-import { AppError } from "../../utils/app-error.js";
+import { AppError, type ErrorDetail } from "../../utils/app-error.js";
 import {
 	deriveTrackAssessmentAreas,
 	getActiveTrackWithPack,
@@ -320,8 +321,8 @@ export function mapDiagnosticChallenges(params: {
 				: undefined);
 
 		const areaId =
-			challenge.areaId?.trim() ||
 			matchedArea?.id ||
+			challenge.areaId?.trim() ||
 			matchedSkill?.assessmentAreaKey ||
 			matchedSkill?.slug ||
 			"general";
@@ -345,6 +346,218 @@ export function mapDiagnosticChallenges(params: {
 			response,
 		};
 	});
+}
+
+export interface DiagnosticMissionIntegrityResult {
+	valid: boolean;
+	issues: ErrorDetail[];
+}
+
+/**
+ * Serve-time structural and mapping validator for diagnostic mission content.
+ * Ensures invalid or unmapped diagnostic questions never silently produce
+ * incomplete learner assessments or drop assessment evidence.
+ */
+export function validateDiagnosticMissionIntegrity(params: {
+	mission: Pick<QuestMission, "id" | "title" | "skillNodeId" | "content">;
+	rootSkills: readonly SkillNode[];
+	assessmentAreas: readonly DiagnosticAssessmentAreaView[];
+	challengeMappings?: readonly ResolvedDiagnosticChallengeMapping[];
+}): DiagnosticMissionIntegrityResult {
+	const { mission, rootSkills, assessmentAreas } = params;
+	const issues: ErrorDetail[] = [];
+
+	const parsedContent = questMissionContentJsonSchema.safeParse(
+		mission.content,
+	);
+	if (!parsedContent.success) {
+		for (const zodIssue of parsedContent.error.issues) {
+			issues.push({
+				path: `content.${zodIssue.path.map(String).join(".") || "root"}`,
+				message: zodIssue.message,
+			});
+		}
+		return { valid: false, issues };
+	}
+
+	const rootSkillIds = new Set(rootSkills.map((skill) => skill.id));
+
+	if (assessmentAreas.length === 0) {
+		issues.push({
+			path: "assessmentAreas",
+			message:
+				"Diagnostic assessment must define at least one configured assessment area.",
+		});
+	}
+
+	const seenAreaIds = new Set<string>();
+	const configuredAreaById = new Map<string, DiagnosticAssessmentAreaView>();
+	const configuredAreaBySkillId = new Map<
+		string,
+		DiagnosticAssessmentAreaView
+	>();
+	for (let i = 0; i < assessmentAreas.length; i += 1) {
+		const area = assessmentAreas[i];
+		if (!area) continue;
+		const normalizedId = area.id.trim().toLowerCase();
+		if (!normalizedId) {
+			issues.push({
+				path: `assessmentAreas[${i}].id`,
+				message: "Assessment area ID cannot be empty.",
+			});
+			continue;
+		}
+		if (seenAreaIds.has(normalizedId)) {
+			issues.push({
+				path: `assessmentAreas[${i}].id`,
+				message: `Duplicate assessment area ID "${area.id}".`,
+			});
+		} else {
+			seenAreaIds.add(normalizedId);
+			configuredAreaById.set(normalizedId, area);
+		}
+
+		if (
+			area.skillNodeId &&
+			rootSkillIds.size > 0 &&
+			!rootSkillIds.has(area.skillNodeId)
+		) {
+			issues.push({
+				path: `assessmentAreas[${i}].skillNodeId`,
+				message: `Assessment area "${area.id}" references unknown root skill "${area.skillNodeId}".`,
+			});
+		}
+		if (area.skillNodeId && !configuredAreaBySkillId.has(area.skillNodeId)) {
+			configuredAreaBySkillId.set(area.skillNodeId, area);
+		}
+	}
+
+	const mappings =
+		params.challengeMappings ??
+		mapDiagnosticChallenges({
+			mission: mission as QuestMission,
+			rootSkills,
+			assessmentAreas,
+		});
+
+	const seenChallengeIds = new Set<string>();
+	for (let i = 0; i < mappings.length; i += 1) {
+		const mapping = mappings[i];
+		if (!mapping) continue;
+		const challenge = mapping.challenge;
+		const pathPrefix = `challenges[${i}]`;
+		const trimmedId = challenge.id.trim();
+
+		if (!trimmedId) {
+			issues.push({
+				path: `${pathPrefix}.id`,
+				message: `Question ${mapping.questionNumber} has an empty challenge ID.`,
+			});
+		} else if (seenChallengeIds.has(trimmedId)) {
+			issues.push({
+				path: `${pathPrefix}.id`,
+				message: `Duplicate diagnostic challenge ID "${trimmedId}" at question ${mapping.questionNumber}.`,
+			});
+		} else {
+			seenChallengeIds.add(trimmedId);
+		}
+
+		if (!challenge.prompt.trim()) {
+			issues.push({
+				path: `${pathPrefix}.prompt`,
+				message: `Question ${mapping.questionNumber} ("${trimmedId}") has an empty prompt.`,
+			});
+		}
+
+		if (!challenge.referenceAnswer.trim()) {
+			issues.push({
+				path: `${pathPrefix}.referenceAnswer`,
+				message: `Question ${mapping.questionNumber} ("${trimmedId}") is missing a referenceAnswer for evaluation.`,
+			});
+		}
+
+		const isChoiceQuestion =
+			mapping.format === "multiple_choice" ||
+			challenge.challengeType === "mcq" ||
+			mapping.response.type === "single_choice";
+		if (isChoiceQuestion) {
+			const validOptions = (challenge.options ?? []).filter(
+				(opt) => opt.trim().length > 0,
+			);
+			if (validOptions.length < 2) {
+				issues.push({
+					path: `${pathPrefix}.options`,
+					message: `Multiple-choice question ${mapping.questionNumber} ("${trimmedId}") must define at least 2 non-empty options.`,
+				});
+			}
+		}
+
+		if (
+			challenge.code !== undefined &&
+			(!challenge.code.language.trim() || !challenge.code.content.trim())
+		) {
+			issues.push({
+				path: `${pathPrefix}.code`,
+				message: `Question ${mapping.questionNumber} ("${trimmedId}") has an incomplete code block.`,
+			});
+		}
+
+		// Validate challenge-to-skill mapping against the track's root skills
+		if (challenge.skillNodeId && !rootSkillIds.has(challenge.skillNodeId)) {
+			issues.push({
+				path: `${pathPrefix}.skillNodeId`,
+				message: `Question ${mapping.questionNumber} ("${trimmedId}") references skillNodeId "${challenge.skillNodeId}", which is not a valid root skill for this Career Track.`,
+			});
+		} else if (!mapping.skillNodeId || !rootSkillIds.has(mapping.skillNodeId)) {
+			issues.push({
+				path: `${pathPrefix}.skillNodeId`,
+				message: `Question ${mapping.questionNumber} ("${trimmedId}") could not be mapped to a valid root skill for this Career Track.`,
+			});
+		}
+
+		// Validate challenge-to-assessment-area mapping against configured areas
+		const explicitAreaKey = challenge.areaId?.trim().toLowerCase();
+		if (explicitAreaKey && !configuredAreaById.has(explicitAreaKey)) {
+			issues.push({
+				path: `${pathPrefix}.areaId`,
+				message: `Question ${mapping.questionNumber} ("${trimmedId}") references areaId "${challenge.areaId}", which is not in the Career Track's configured assessment areas.`,
+			});
+		} else {
+			const resolvedAreaKey = mapping.areaId.trim().toLowerCase();
+			const matchesConfiguredArea =
+				configuredAreaById.has(resolvedAreaKey) ||
+				(mapping.skillNodeId !== null &&
+					configuredAreaBySkillId.has(mapping.skillNodeId));
+			if (!matchesConfiguredArea) {
+				issues.push({
+					path: `${pathPrefix}.areaId`,
+					message: `Question ${mapping.questionNumber} ("${trimmedId}") does not map to any configured assessment area.`,
+				});
+			}
+		}
+	}
+
+	return {
+		valid: issues.length === 0,
+		issues,
+	};
+}
+
+export function assertDiagnosticMissionIntegrity(params: {
+	mission: Pick<QuestMission, "id" | "title" | "skillNodeId" | "content">;
+	rootSkills: readonly SkillNode[];
+	assessmentAreas: readonly DiagnosticAssessmentAreaView[];
+	challengeMappings?: readonly ResolvedDiagnosticChallengeMapping[];
+}): void {
+	const result = validateDiagnosticMissionIntegrity(params);
+	if (!result.valid) {
+		throw new AppError(
+			409,
+			"DIAGNOSTIC_CONTENT_INVALID",
+			"This diagnostic assessment has invalid content or skill-area mappings and cannot be served safely.",
+			result.issues,
+		);
+	}
 }
 
 /**
@@ -603,6 +816,13 @@ export async function resolveDiagnosticMissionConfig(
 		assessmentAreas,
 	});
 
+	assertDiagnosticMissionIntegrity({
+		mission,
+		rootSkills,
+		assessmentAreas,
+		challengeMappings,
+	});
+
 	return {
 		careerTrack,
 		pack,
@@ -618,6 +838,8 @@ export const diagnoseConfigService = {
 	resolveDiagnosticMissionConfig,
 	findLatestApprovedDiagnosticMissionForPack,
 	mapDiagnosticChallenges,
+	validateDiagnosticMissionIntegrity,
+	assertDiagnosticMissionIntegrity,
 	buildLearnerDiagnosticAssessment,
 	resolveLegacyChallengeRootSkill,
 };

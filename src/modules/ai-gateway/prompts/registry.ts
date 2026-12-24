@@ -232,21 +232,23 @@ export const PROMPT_REGISTRY: {
 } = {
 	diagnostic_skill_gap: {
 		workflow: "diagnostic_skill_gap",
-		promptVersion: "2.0.0",
+		promptVersion: "2.1.0",
 		tier: "reasoning",
-		maxOutputTokens: 1600,
-		maxDynamicInputTokens: 2000,
+		maxOutputTokens: 2200,
+		maxDynamicInputTokens: 2400,
 		quotaBucket: "general",
 		cacheable: false,
 		outputSchema: diagnosticSkillGapV2OutputSchema,
 		staticWorkflowInstructions: [
 			"TASK: Evaluate a learner's initial free diagnostic assessment and optional CV text against the Role Knowledge Pack.",
 			"INSTRUCTIONS:",
-			"1. Evaluate only answeredQuestions using the approved Scoring Guide levels 0, 33.33, 66.67, and 100.",
-			"2. Never grade unansweredQuestions or invent missing technical findings.",
-			"3. Communication findings must cite observable written clarity, structure, and reasoning only.",
-			"4. Populate skillSeedScores only for assessed root skill UUIDs.",
-			"5. Treat diagnostic output as an initial baseline estimate, never professional verification.",
+			"1. Evaluate EVERY item in answeredQuestions (including later questions such as Q6, Q7, and Q8) using the approved Scoring Guide levels 0, 33.33, 66.67, and 100, preserving each item's exact questionId, questionNumber, skillNodeId, and areaId.",
+			"2. Never grade unansweredQuestions, never invent missing technical findings, and never include unassessed areas or unanswered questions in priorities.",
+			"3. Populate priorities ONLY for assessed questions with actual weaknesses or concept gaps (score < 66.67). Return priorities: [] when all assessed answers demonstrate sufficient proficiency.",
+			"4. Communication findings must cite observable written clarity, structure, and reasoning only.",
+			"5. Populate skillSeedScores only for assessed root skill UUIDs, covering every assessed skill across all answeredQuestions.",
+			"6. CV SKILL EXTRACTION: When Extracted CV Summary is provided, populate cvClaimedSkills with up to 8 concise technical skills explicitly written in the CV, mapping each to the closest assessmentArea (matchedAreaId, matchedSkillNodeId) or null if outside this track. NEVER fabricate skills absent from the CV, and NEVER let CV claims influence question scores, proficiency levels, or skillSeedScores. When no Extracted CV Summary is provided, return cvClaimedSkills: [].",
+			"7. Treat diagnostic output as an initial baseline estimate, never professional verification.",
 		].join("\n"),
 		buildDynamicUserContent: (input, { redactPii }) => {
 			const parts: string[] = [];
@@ -255,13 +257,22 @@ export const PROMPT_REGISTRY: {
 					`Learner Intake Profile:\n${maybeRedact(input.intakeSummary, redactPii)}`,
 				);
 			}
+			if (input.assessmentAreas.length > 0) {
+				const areaList = input.assessmentAreas
+					.map(
+						(area) =>
+							`- areaId=${area.id}, skillNodeId=${area.skillNodeId ?? "null"}, title=${area.title}`,
+					)
+					.join("\n");
+				parts.push(`Career Track Assessment Areas:\n${areaList}`);
+			}
 			if (input.cvText) {
 				const compact = compactCvText(input.cvText, 1800);
 				parts.push(`Extracted CV Summary:\n${maybeRedact(compact, redactPii)}`);
 			}
 			const formattedResponses = input.answeredQuestions
 				.map(
-					(r, idx) =>
+					(r) =>
 						`Q${r.questionNumber} [questionId=${r.questionId}, skillNodeId=${r.skillNodeId}, areaId=${r.areaId}]: ${r.prompt}\nRequired Concepts: ${r.requiredConcepts.join(", ")}\nLearner Answer: ${maybeRedact(r.learnerAnswer, redactPii)}\nReference: ${r.referenceAnswer}`,
 				)
 				.join("\n\n");
@@ -283,6 +294,114 @@ export const PROMPT_REGISTRY: {
 			const rootSkills = rag.retrievedSkillNodes.filter(
 				(n) => n.nodeType === "skill",
 			);
+			const extractSandboxCvSkills = () => {
+				if (!input.cvText?.trim()) {
+					return [];
+				}
+				const lowerCv = input.cvText.toLowerCase();
+				const found: Array<{
+					skill: string;
+					matchedAreaId: string | null;
+					matchedSkillNodeId: string | null;
+				}> = [];
+				const seen = new Set<string>();
+				const addMatch = (
+					skill: string,
+					matchedAreaId: string | null,
+					matchedSkillNodeId: string | null,
+				) => {
+					const key = skill.toLowerCase();
+					if (seen.has(key) || found.length >= 8) return;
+					seen.add(key);
+					found.push({ skill, matchedAreaId, matchedSkillNodeId });
+				};
+
+				const explicitTechLexicon: ReadonlyArray<{
+					label: string;
+					pattern: RegExp;
+					areaHint: readonly string[];
+				}> = [
+					{
+						label: "JavaScript",
+						pattern: /\bjavascript\b/i,
+						areaHint: ["javascript"],
+					},
+					{
+						label: "TypeScript",
+						pattern: /\btypescript\b/i,
+						areaHint: ["typescript"],
+					},
+					{
+						label: "React",
+						pattern: /\breact(?:\.js)?\b/i,
+						areaHint: ["frontend", "react"],
+					},
+					{
+						label: "Next.js",
+						pattern: /\bnext(?:\.js)?\b/i,
+						areaHint: ["frontend", "react"],
+					},
+					{
+						label: "Node.js",
+						pattern: /\bnode(?:\.js)?\b/i,
+						areaHint: ["backend", "server"],
+					},
+					{
+						label: "REST APIs",
+						pattern: /\brest(?:ful)?\s+apis?\b|\bexpress(?:\.js)?\b/i,
+						areaHint: ["api"],
+					},
+					{
+						label: "PostgreSQL",
+						pattern: /\bpostgres(?:ql)?\b/i,
+						areaHint: ["database", "data"],
+					},
+					{ label: "SQL", pattern: /\bsql\b/i, areaHint: ["database", "data"] },
+					{
+						label: "Git",
+						pattern: /\bgit(?:hub|lab)?\b/i,
+						areaHint: ["version", "tooling", "git"],
+					},
+					{
+						label: "Docker",
+						pattern: /\bdocker\b/i,
+						areaHint: ["deployment", "operations"],
+					},
+					{
+						label: "HTML & CSS",
+						pattern: /\bhtml5?\b.*\bcss3?\b|\bcss3?\b.*\bhtml5?\b/i,
+						areaHint: ["web"],
+					},
+					{
+						label: "Python",
+						pattern: /\bpython\b/i,
+						areaHint: ["python", "backend"],
+					},
+				];
+
+				for (const item of explicitTechLexicon) {
+					if (!item.pattern.test(input.cvText)) continue;
+					const matchedArea = input.assessmentAreas.find((area) => {
+						const hay = `${area.id} ${area.title}`.toLowerCase();
+						return item.areaHint.some((hint) => hay.includes(hint));
+					});
+					addMatch(
+						item.label,
+						matchedArea?.id ?? null,
+						matchedArea?.skillNodeId ?? null,
+					);
+				}
+
+				for (const area of input.assessmentAreas) {
+					const titleLower = area.title.toLowerCase();
+					if (titleLower.length >= 4 && lowerCv.includes(titleLower)) {
+						addMatch(area.title, area.id, area.skillNodeId);
+					}
+				}
+
+				return found;
+			};
+
 			if (input.answeredQuestions.length === 0) {
 				return {
 					overallScore: null,
@@ -314,6 +433,7 @@ export const PROMPT_REGISTRY: {
 					},
 					priorities: [],
 					skillSeedScores: {},
+					cvClaimedSkills: [],
 				};
 			}
 			const questionEvaluations = input.answeredQuestions.map((question) => {
@@ -354,19 +474,31 @@ export const PROMPT_REGISTRY: {
 				),
 			);
 
-			const skillSeedScores: Record<string, number> = {};
+			const scoresBySkillId = new Map<string, number[]>();
 			for (const question of questionEvaluations) {
-				skillSeedScores[question.skillNodeId] =
-					skillSeedScores[question.skillNodeId] === undefined
-						? question.score
-						: Math.round(
-								((skillSeedScores[question.skillNodeId] ?? 0) +
-									question.score) /
-									2,
-							);
+				const bucket = scoresBySkillId.get(question.skillNodeId);
+				if (bucket) {
+					bucket.push(question.score);
+				} else {
+					scoresBySkillId.set(question.skillNodeId, [question.score]);
+				}
+			}
+			const skillSeedScores: Record<string, number> = {};
+			for (const [skillId, scores] of scoresBySkillId.entries()) {
+				skillSeedScores[skillId] = Math.round(
+					scores.reduce((sum, score) => sum + score, 0) / scores.length,
+				);
 			}
 
-			const topSkills = rootSkills.slice(0, 2).map((s) => s.name);
+			const strongSkillIds = new Set(
+				questionEvaluations
+					.filter((q) => q.score >= 66.67)
+					.map((q) => q.skillNodeId),
+			);
+			const topSkills = rootSkills
+				.filter((s) => strongSkillIds.has(s.id))
+				.slice(0, 2)
+				.map((s) => s.name);
 
 			return {
 				overallScore: baseScore,
@@ -406,8 +538,11 @@ export const PROMPT_REGISTRY: {
 						questionNumbers: questionEvaluations.map((q) => q.questionNumber),
 					},
 				},
-				priorities: questionEvaluations
+				priorities: [...questionEvaluations]
 					.filter((q) => q.score < 66.67)
+					.sort(
+						(a, b) => a.score - b.score || a.questionNumber - b.questionNumber,
+					)
 					.slice(0, 5)
 					.map((q) => ({
 						skillNodeId: q.skillNodeId,
@@ -421,6 +556,7 @@ export const PROMPT_REGISTRY: {
 						questionNumbers: [q.questionNumber],
 					})),
 				skillSeedScores,
+				cvClaimedSkills: extractSandboxCvSkills(),
 			};
 		},
 	},

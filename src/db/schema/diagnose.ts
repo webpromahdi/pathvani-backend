@@ -162,6 +162,44 @@ export type DiagnosticLegacySkillGapReportJson = z.infer<
 	typeof diagnosticLegacySkillGapReportJsonSchema
 >;
 
+export const diagnosticCvComparisonItemJsonSchema = z.object({
+	skill: z.string().min(1).max(120),
+	matchedAreaId: z.string().min(1).max(80).nullable(),
+	matchedSkillNodeId: z.uuid().nullable(),
+	matchedAreaTitle: z.string().min(1).max(160).nullable(),
+	testResult: z.enum([
+		"proficient",
+		"developing",
+		"needs_improvement",
+		"skipped",
+		"not_tested",
+		"no_result",
+	]),
+	questionNumbers: z.array(z.number().int().positive()).default([]),
+});
+
+export type DiagnosticCvComparisonItemJson = z.infer<
+	typeof diagnosticCvComparisonItemJsonSchema
+>;
+
+export const diagnosticCvComparisonJsonSchema = z.object({
+	status: z.enum([
+		"compared",
+		"cv_text_unavailable",
+		"cv_not_used",
+		"no_cv_skills_detected",
+		"legacy_unconfirmed",
+	]),
+	cvTextExtracted: z.boolean().nullable(),
+	cvUsedInAnalysis: z.boolean().nullable(),
+	items: z.array(diagnosticCvComparisonItemJsonSchema).default([]),
+	note: z.string().min(1).max(500),
+});
+
+export type DiagnosticCvComparisonJson = z.infer<
+	typeof diagnosticCvComparisonJsonSchema
+>;
+
 export const diagnosticReports = pgTable(
 	"diagnostic_reports",
 	{
@@ -229,6 +267,9 @@ export const diagnosticReports = pgTable(
 			.$type<DiagnosticPriorityJson[]>()
 			.default(sql`'[]'::jsonb`)
 			.notNull(),
+		cvComparison: jsonb(
+			"cv_comparison",
+		).$type<DiagnosticCvComparisonJson | null>(),
 		legacySkillGapReport: jsonb(
 			"legacy_skill_gap_report",
 		).$type<DiagnosticLegacySkillGapReportJson>(),

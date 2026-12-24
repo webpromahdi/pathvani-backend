@@ -7,6 +7,7 @@ import {
 	isPassExpired,
 } from "../../middleware/require-enrollment.js";
 import { computeRemainingDaysInDhaka } from "../../utils/dhaka-date.js";
+import { resolveDiagnosticPriorityEmptyReason } from "../diagnose/diagnose-priorities.service.js";
 
 export interface DiagnosticStrongestSkillDto {
 	areaId: string;
@@ -424,14 +425,26 @@ export function buildDiagnosticSummaryFromReport(
 
 	const firstPriority = topPriorities[0];
 	const secondPriority = topPriorities[1];
+	const priorityEmptyReason = resolveDiagnosticPriorityEmptyReason({
+		answeredCount,
+		priorities,
+		questionFeedback: Array.isArray(report.questionFeedback)
+			? report.questionFeedback
+			: [],
+		skillAssessments,
+		skillMapNodes,
+		findings: report.findings ?? null,
+	});
 	const prioritiesLine =
 		firstPriority && secondPriority
 			? `Start with ${formatInlineTopic(firstPriority.title)}, then review ${formatInlineTopic(secondPriority.title)}.`
 			: firstPriority
 				? `Start with ${formatInlineTopic(firstPriority.title)}.`
-				: answeredCount === 0
+				: priorityEmptyReason === "no_answers"
 					? "No preparation priorities were ranked because no questions were answered."
-					: "See which topics to focus on first based on your answers.";
+					: priorityEmptyReason === "no_priority_gaps"
+						? "Your assessed answers met baseline proficiency with no urgent priority gaps."
+						: "See which topics to focus on first based on your answers.";
 
 	return {
 		reportAvailable: true,

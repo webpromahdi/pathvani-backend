@@ -632,6 +632,7 @@ test("mapPersistedDiagnosticReport preserves 4-quadrant findings, unassessed not
 			skillSeedScores: {},
 		},
 		ledgerSeededAt: now,
+		cvComparison: null,
 		analysisStartedAt: now,
 		analysisCompletedAt: now,
 		createdAt: now,
