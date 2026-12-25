@@ -6,15 +6,16 @@ import {
 	redactPiiFromText,
 } from "../../../lib/ai/pii-sanitizer.js";
 import { truncateToTokenBudget } from "../../../lib/ai/token-budget.js";
+import { extractGroundedCvSkills } from "../../diagnose/diagnose-cv-extractor.service.js";
 import {
 	type AiCoachReplyOutput,
 	aiCoachReplyOutputSchema,
 	type CvAnalysisOutput,
 	cvAnalysisOutputSchema,
 	type DiagnosticCvOverviewOutput,
-	diagnosticCvOverviewOutputSchema,
 	type DiagnosticQuestionSetOutput,
 	type DiagnosticSkillGapV2Output,
+	diagnosticCvOverviewOutputSchema,
 	diagnosticQuestionSetOutputSchema,
 	diagnosticSkillGapV2OutputSchema,
 	type MissionEvaluationOutput,
@@ -26,7 +27,6 @@ import {
 	type SprintPlanRecommendationsOutput,
 	sprintPlanRecommendationsOutputSchema,
 } from "../ai-gateway.validation.js";
-import { extractGroundedCvSkills } from "../../diagnose/diagnose-cv-extractor.service.js";
 import type { RetrievedPackContext } from "../rag.service.js";
 import { PATHVANI_BASE_SYSTEM_RULES } from "./base-rules.js";
 
@@ -125,6 +125,7 @@ export interface SprintPlanRecommendationsInput {
 	careerTrackTitle: string;
 	preparationGoal:
 		| "balanced"
+		| "weak_areas"
 		| "fundamentals"
 		| "problem_solving"
 		| "interview_performance"
@@ -1338,9 +1339,10 @@ export const PROMPT_REGISTRY: {
 			"TASK: Recommend skill focus ordering and a clear, evidence-backed `whyThisSprint` explanation for a learner's personalized weekly Sprint strictly grounded in the Role Knowledge Pack.",
 			"INSTRUCTIONS:",
 			"1. Prioritize assessed weak skills, must-have skills, diagnostic priorities, and missing Chapter Checkpoints aligned with the learner's preparationGoal and optional upcomingInterviewDate.",
-			"2. CRITICAL EVIDENCE GUARD: Areas listed under 'NOT ASSESSED — DO NOT TREAT AS WEAKNESS' were never answered. NEVER call them weaknesses, gaps, or low-scoring areas.",
-			"3. Only return `skillNodeId` UUIDs that explicitly appear in SCOPED SKILL HIERARCHY or the provided assessed skills list.",
-			"4. Never infer personality, emotions, or personal traits. Keep focus hints actionable and technical.",
+			"2. RESPECT PACE VS GOAL: preferredPace controls practice intensity within the learner's available time ('relaxed'/Light = shorter guided tasks & reviews; 'standard' = mix of guided and independent practice; 'intensive' = more independent challenges). preparationGoal controls activity prioritization ('balanced' = skills + interviews; 'weak_areas'/'fundamentals' = focus on Skill Test gaps & review; 'interview_performance'/'upcoming_interview' = explaining answers & interview readiness; 'problem_solving' = hands-on challenges).",
+			"3. CRITICAL EVIDENCE GUARD: Areas listed under 'NOT ASSESSED — DO NOT TREAT AS WEAKNESS' were never answered. NEVER call them weaknesses, gaps, or low-scoring areas. If no assessed weaknesses exist, recommend neutral foundational preparation.",
+			"4. Only return `skillNodeId` UUIDs that explicitly appear in SCOPED SKILL HIERARCHY or the provided assessed skills list.",
+			"5. Never infer personality, emotions, or personal traits. Keep focus hints actionable and technical.",
 		].join("\n"),
 		buildDynamicUserContent: (input, { redactPii }) => {
 			const sections: string[] = [
@@ -1438,13 +1440,27 @@ export const PROMPT_REGISTRY: {
 				);
 			}
 
+			const paceDisplay =
+				input.preferredPace === "relaxed" ? "light" : input.preferredPace;
+			const goalSummaryMap: Record<
+				SprintPlanRecommendationsInput["preparationGoal"],
+				string
+			> = {
+				balanced: "balanced skill building and interview readiness",
+				weak_areas: "closing gaps identified in your Skill Test",
+				fundamentals: "closing core gaps identified in your Skill Test",
+				problem_solving: "hands-on practical problem solving",
+				interview_performance: "practising clear technical explanations",
+				upcoming_interview: "upcoming interview readiness",
+			};
+
 			if (input.upcomingInterviewDate) {
 				reasons.push(
-					`Calibrates topic sequencing ahead of your target interview date (${input.upcomingInterviewDate}).`,
+					`Calibrates topic sequencing ahead of your target interview date (${input.upcomingInterviewDate}) at a ${paceDisplay} pace.`,
 				);
 			} else {
 				reasons.push(
-					`Matches your ${input.preferredPace} pace and ${input.weeklyMinutes}-minute weekly time budget without overloading any day.`,
+					`Prioritizes ${goalSummaryMap[input.preparationGoal]} at a ${paceDisplay} pace within your ${input.weeklyMinutes}-minute weekly budget.`,
 				);
 			}
 
@@ -1463,20 +1479,47 @@ export const PROMPT_REGISTRY: {
 				whyThisSprint: {
 					summary:
 						topNames.length > 0
-							? `Focused on ${topNames.join(" and ")} within your ${input.weeklyMinutes}-minute weekly budget for ${rag.careerTrackName}.`
-							: `Structured baseline ${rag.careerTrackName} Sprint tailored to your ${input.weeklyMinutes}-minute weekly schedule.`,
+							? `Focused on ${topNames.join(" and ")} for ${goalSummaryMap[input.preparationGoal]} within your ${input.weeklyMinutes}-minute weekly budget.`
+							: `Structured foundational ${rag.careerTrackName} Sprint tailored to your ${input.weeklyMinutes}-minute weekly schedule.`,
 					reasons,
 					evidenceSources,
 				},
-				recommendedFocusOrder: focusTargets.slice(0, 6).map((skill, idx) => ({
-					skillNodeId: skill.skillNodeId,
-					priorityRank: idx + 1,
-					focusHint: `Strengthen practical reasoning and edge cases in ${skill.name}.`,
-					recommendedActivityType:
-						input.preferredPace === "intensive" && idx % 2 === 1
-							? "independent_challenge"
-							: "quest_mission",
-				})),
+				recommendedFocusOrder: focusTargets.slice(0, 6).map((skill, idx) => {
+					const activityType =
+						input.preferredPace === "relaxed"
+							? input.preparationGoal === "weak_areas" ||
+								input.preparationGoal === "fundamentals"
+								? "targeted_review"
+								: "quest_mission"
+							: input.preparationGoal === "problem_solving"
+								? "independent_challenge"
+								: input.preferredPace === "intensive" && idx % 3 !== 2
+									? "independent_challenge"
+									: input.preparationGoal === "weak_areas" ||
+											input.preparationGoal === "fundamentals"
+										? idx % 2 === 1
+											? "targeted_review"
+											: "quest_mission"
+										: idx % 2 === 1
+											? "independent_challenge"
+											: "quest_mission";
+					const focusHint =
+						input.preparationGoal === "interview_performance" ||
+						input.preparationGoal === "upcoming_interview"
+							? `Practise explaining core trade-offs and walking through examples in ${skill.name}.`
+							: input.preparationGoal === "problem_solving"
+								? `Work through hands-on practical challenges and edge cases in ${skill.name}.`
+								: input.preparationGoal === "weak_areas" ||
+										input.preparationGoal === "fundamentals"
+									? `Close Skill Test gaps and reinforce core concepts in ${skill.name}.`
+									: `Strengthen practical reasoning and edge cases in ${skill.name}.`;
+					return {
+						skillNodeId: skill.skillNodeId,
+						priorityRank: idx + 1,
+						focusHint,
+						recommendedActivityType: activityType,
+					};
+				}),
 			};
 		},
 	},

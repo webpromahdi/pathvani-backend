@@ -53,6 +53,7 @@ export const intakeProfileJsonSchema = z.object({
 	preparationGoal: z
 		.enum([
 			"balanced",
+			"weak_areas",
 			"fundamentals",
 			"problem_solving",
 			"interview_performance",
@@ -79,6 +80,7 @@ export const pendingScheduleChangeJsonSchema = z.object({
 	preferredPace: z.enum(["relaxed", "standard", "intensive"]),
 	preparationGoal: z.enum([
 		"balanced",
+		"weak_areas",
 		"fundamentals",
 		"problem_solving",
 		"interview_performance",

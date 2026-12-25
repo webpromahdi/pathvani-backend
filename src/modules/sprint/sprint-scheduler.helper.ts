@@ -168,11 +168,38 @@ function resolveDayBudget(
 	return dailyMinuteOverrides[String(isoDow)] ?? dailyMinutes;
 }
 
+type NormalizedGoalBucket =
+	| "balanced"
+	| "weak_areas"
+	| "interview_preparation"
+	| "problem_solving";
+
+function normalizeGoalBucket(goal: PreparationGoal): NormalizedGoalBucket {
+	switch (goal) {
+		case "weak_areas":
+		case "fundamentals":
+			return "weak_areas";
+		case "interview_performance":
+		case "upcoming_interview":
+			return "interview_preparation";
+		case "problem_solving":
+			return "problem_solving";
+		default:
+			return "balanced";
+	}
+}
+
+function formatPaceDisplayName(pace: SprintPace): string {
+	return pace === "relaxed" ? "light" : pace;
+}
+
 function orderSkillsWithPrerequisites(
 	skills: readonly SchedulerAssessedSkill[],
 	aiFocusMap: ReadonlyMap<string, { priorityRank: number; focusHint: string }>,
+	preparationGoal: PreparationGoal,
 	carryoverFocusSkillIds?: ReadonlySet<string>,
 ): SchedulerAssessedSkill[] {
+	const goalBucket = normalizeGoalBucket(preparationGoal);
 	const weighted = skills
 		.map((skill) => {
 			const aiEntry = aiFocusMap.get(skill.skillNodeId);
@@ -180,9 +207,38 @@ function orderSkillsWithPrerequisites(
 			const carryoverBoost = carryoverFocusSkillIds?.has(skill.skillNodeId)
 				? 20
 				: 0;
+			let goalBoost = 0;
+			if (goalBucket === "weak_areas") {
+				if (skill.status === "needs_improvement") {
+					goalBoost += 26;
+				} else if (skill.status === "developing") {
+					goalBoost += 12;
+				}
+				goalBoost += Math.round((100 - skill.masteryScore) * 0.3);
+			} else if (goalBucket === "interview_preparation") {
+				if (skill.isMustHave) {
+					goalBoost += 22;
+				}
+				if (
+					skill.status === "needs_improvement" ||
+					skill.status === "developing"
+				) {
+					goalBoost += 10;
+				}
+			} else if (goalBucket === "problem_solving") {
+				if (skill.status === "developing") {
+					goalBoost += 16;
+				} else if (skill.status === "needs_improvement") {
+					goalBoost += 12;
+				}
+				if (skill.isMustHave) {
+					goalBoost += 10;
+				}
+			}
 			return {
 				...skill,
-				priorityScore: skill.priorityScore + aiBoost + carryoverBoost,
+				priorityScore:
+					skill.priorityScore + aiBoost + carryoverBoost + goalBoost,
 				actionHint: aiEntry?.focusHint ?? skill.actionHint,
 			};
 		})
@@ -294,6 +350,83 @@ function pickDailyQuestMission(params: {
 
 function sumTaskMinutes(tasks: readonly PlannedTaskJson[]): number {
 	return tasks.reduce((sum, task) => sum + (task.estimatedMinutes ?? 15), 0);
+}
+
+function selectPracticeTaskType(params: {
+	pace: SprintPace;
+	goalBucket: NormalizedGoalBucket;
+	dayIndex: number;
+	aiRecommendedType?:
+		| "quest_mission"
+		| "independent_challenge"
+		| "targeted_review"
+		| "chapter_checkpoint";
+}): "quest_mission" | "independent_challenge" {
+	const { pace, goalBucket, dayIndex, aiRecommendedType } = params;
+
+	// Light pace: short guided tasks with more guidance
+	if (pace === "relaxed") {
+		if (goalBucket === "problem_solving" && dayIndex % 2 === 1) {
+			return "independent_challenge";
+		}
+		return "quest_mission";
+	}
+
+	// Intensive pace: more independent challenges within available time
+	if (pace === "intensive") {
+		if (goalBucket === "problem_solving") {
+			return "independent_challenge";
+		}
+		if (goalBucket === "weak_areas") {
+			return dayIndex % 2 === 0 ? "independent_challenge" : "quest_mission";
+		}
+		return dayIndex % 3 !== 2 ? "independent_challenge" : "quest_mission";
+	}
+
+	// Standard pace: mix of guided and independent practice shaped by goal
+	if (goalBucket === "problem_solving") {
+		return dayIndex % 3 !== 2 ? "independent_challenge" : "quest_mission";
+	}
+	if (goalBucket === "weak_areas") {
+		return dayIndex % 3 === 2 ? "independent_challenge" : "quest_mission";
+	}
+	if (aiRecommendedType === "independent_challenge") {
+		return "independent_challenge";
+	}
+	return dayIndex % 2 === 1 ? "independent_challenge" : "quest_mission";
+}
+
+function buildPracticeActionHint(params: {
+	skillName: string;
+	taskType: "quest_mission" | "independent_challenge";
+	pace: SprintPace;
+	goalBucket: NormalizedGoalBucket;
+	existingHint?: string;
+}): string {
+	const { skillName, taskType, pace, goalBucket, existingHint } = params;
+	if (existingHint && existingHint.trim().length > 0) {
+		return existingHint.trim();
+	}
+	if (goalBucket === "interview_preparation") {
+		return taskType === "independent_challenge"
+			? `Solve and practise explaining your trade-offs aloud for ${skillName}.`
+			: `Walk through core ${skillName} explanations clearly as you would in an interview.`;
+	}
+	if (goalBucket === "problem_solving") {
+		return taskType === "independent_challenge"
+			? `Work through a hands-on ${skillName} challenge independently.`
+			: `Practise applying ${skillName} concepts to a guided hands-on problem.`;
+	}
+	if (goalBucket === "weak_areas") {
+		return pace === "relaxed"
+			? `Step through guided ${skillName} fundamentals to close your Skill Test gap.`
+			: `Focus on closing your Skill Test gap in ${skillName}.`;
+	}
+	return pace === "relaxed"
+		? `Work through short, guided practice in ${skillName}.`
+		: taskType === "independent_challenge"
+			? `Test your independent reasoning and edge cases in ${skillName}.`
+			: `Practice core concepts and trade-offs in ${skillName}.`;
 }
 
 function buildCoreMissionMinutes(
@@ -419,27 +552,30 @@ export function buildDeterministicWhyThisSprint(params: {
 		);
 	}
 
+	const paceDisplay = formatPaceDisplayName(preferredPace);
+	const goalLabelMap: Record<PreparationGoal, string> = {
+		balanced: "balanced preparation",
+		weak_areas: "improving weak areas from your Skill Test",
+		fundamentals: "improving core fundamentals from your Skill Test",
+		problem_solving: "practical problem solving",
+		interview_performance: "interview preparation",
+		upcoming_interview: "upcoming interview readiness",
+	};
+
 	if (upcomingInterviewDate) {
 		reasons.push(
-			`Prioritizes interview-ready reasoning ahead of ${upcomingInterviewDate}.`,
+			`Prioritizes interview-ready reasoning ahead of ${upcomingInterviewDate} at a ${paceDisplay} pace.`,
 		);
 	} else {
-		const goalLabelMap: Record<PreparationGoal, string> = {
-			balanced: "balanced preparation",
-			fundamentals: "technical fundamentals",
-			problem_solving: "problem-solving depth",
-			interview_performance: "interview performance",
-			upcoming_interview: "upcoming interview readiness",
-		};
 		reasons.push(
-			`Balanced for ${goalLabelMap[preparationGoal]} at a ${preferredPace} pace within your ${totalWeeklyMinutes}-minute weekly budget.`,
+			`Prioritizes ${goalLabelMap[preparationGoal]} at a ${paceDisplay} pace within your ${totalWeeklyMinutes}-minute weekly budget.`,
 		);
 	}
 
 	const summary =
 		topAssessedNames.length > 0
-			? `Prioritizes ${topAssessedNames.join(" and ")} within your ${totalWeeklyMinutes}-minute weekly schedule.`
-			: `Builds a structured ${careerTrackName} baseline within your ${totalWeeklyMinutes}-minute weekly schedule.`;
+			? `Prioritizes ${topAssessedNames.join(" and ")} for ${goalLabelMap[preparationGoal]} within your ${totalWeeklyMinutes}-minute weekly schedule.`
+			: `Builds a foundational ${careerTrackName} plan for ${goalLabelMap[preparationGoal]} within your ${totalWeeklyMinutes}-minute weekly schedule.`;
 
 	return {
 		summary,
@@ -506,11 +642,38 @@ export function buildDeterministicWeeklySchedule(
 		});
 	}
 
+	const goalBucket = normalizeGoalBucket(preferences.preparationGoal);
 	const orderedSkills = orderSkillsWithPrerequisites(
 		assessedWeakSkills,
 		aiFocusMap,
+		preferences.preparationGoal,
 		carryoverFocusSkillIds,
 	);
+	const orderedUnassessedSkills = [...unassessedSkills].sort(
+		(a, b) =>
+			Number(b.isMustHave) - Number(a.isMustHave) ||
+			a.name.localeCompare(b.name),
+	);
+	const orderedReviewTargets = [...reviewTargets].sort((a, b) => {
+		const scoreTarget = (target: SchedulerReviewTarget): number => {
+			let score = target.priority;
+			if (
+				goalBucket === "weak_areas" &&
+				target.source === "diagnostic_priority"
+			) {
+				score += 20;
+			}
+			if (
+				goalBucket === "interview_preparation" &&
+				(target.source === "mentor_scorecard" ||
+					target.source === "peer_scorecard")
+			) {
+				score += 25;
+			}
+			return score;
+		};
+		return scoreTarget(b) - scoreTarget(a);
+	});
 
 	const tasksByDate = new Map<string, PlannedTaskJson[]>();
 	const budgetByDate = new Map<string, number>();
@@ -666,7 +829,12 @@ export function buildDeterministicWeeklySchedule(
 		professionalMockInterviewUnlocked &&
 		!hasScheduledProInterview
 	) {
-		const mentorIndex = Math.max(0, Math.floor((totalPlannedDays - 1) * 0.6));
+		const mentorIndex =
+			goalBucket === "interview_preparation"
+				? Math.min(1, totalPlannedDays - 1)
+				: goalBucket === "balanced"
+					? Math.max(0, Math.floor((totalPlannedDays - 1) * 0.5))
+					: Math.max(0, Math.floor((totalPlannedDays - 1) * 0.7));
 		const mentorDate = plannedDates[mentorIndex];
 		if (mentorDate) {
 			const bucket = tasksByDate.get(mentorDate) ?? [];
@@ -701,15 +869,21 @@ export function buildDeterministicWeeklySchedule(
 	}
 
 	// 4. Peer Mock Interview slot when peer practice is enabled and budget >= 20 min
-	if (
-		totalPlannedDays >= 2 &&
+	const shouldSchedulePeerInterview =
 		peerPracticeEnabled &&
 		scheduledPeerInterviewsCount === 0 &&
-		(preferences.preparationGoal === "interview_performance" ||
-			preferences.preparationGoal === "upcoming_interview" ||
-			preferences.preferredPace !== "relaxed")
-	) {
-		const candidateDate = plannedDates[Math.floor(totalPlannedDays / 2)];
+		((goalBucket === "interview_preparation" && totalPlannedDays >= 1) ||
+			(goalBucket === "balanced" &&
+				totalPlannedDays >= 2 &&
+				(preferences.preferredPace !== "relaxed" ||
+					preferences.dailyMinutes >= 45)));
+
+	if (shouldSchedulePeerInterview) {
+		const peerDayIndex =
+			goalBucket === "interview_preparation"
+				? Math.min(totalPlannedDays - 1, totalPlannedDays >= 3 ? 1 : 0)
+				: Math.floor(totalPlannedDays / 2);
+		const candidateDate = plannedDates[peerDayIndex];
 		if (candidateDate) {
 			const bucket = tasksByDate.get(candidateDate) ?? [];
 			const dayBudget =
@@ -727,7 +901,10 @@ export function buildDeterministicWeeklySchedule(
 					status: "planned",
 					completedAt: null,
 					isMandatoryCheckpoint: false,
-					actionHint: "Practice explaining technical trade-offs aloud.",
+					actionHint:
+						goalBucket === "interview_preparation"
+							? "Practise explaining your reasoning clearly and handling follow-up questions."
+							: "Practice explaining technical trade-offs aloud.",
 					destinationRef: buildDestinationRef("peer_interview"),
 					availableInCurrentPhase: false,
 					availabilityNote: DEFERRED_AVAILABILITY_NOTES.peer_interview,
@@ -759,21 +936,26 @@ export function buildDeterministicWeeklySchedule(
 			remainingBudget,
 		);
 
-		// Prefer assessed weak skills first; only fall back to neutral unassessed exploration if none exist
+		// Prefer assessed weak skills first; only fall back to neutral foundational preparation if none exist
 		if (orderedSkills.length > 0) {
-			const targetSkill = orderedSkills[skillCursor % orderedSkills.length];
+			// Weak-areas goal concentrates more repetition on the top 2 Skill Test gaps
+			const focusPool =
+				goalBucket === "weak_areas" && orderedSkills.length > 2
+					? orderedSkills.slice(0, Math.min(3, orderedSkills.length))
+					: orderedSkills;
+			const targetSkill = focusPool[skillCursor % focusPool.length];
 			skillCursor += 1;
 			if (!targetSkill) {
 				return null;
 			}
 			const aiRec = aiFocusMap.get(targetSkill.skillNodeId);
-			const useIndependent =
-				aiRec?.recommendedActivityType === "independent_challenge" ||
-				(preferences.preferredPace === "intensive" && dayIndex % 2 === 1) ||
-				preferences.preparationGoal === "problem_solving";
-			const taskType: PlannedTaskJson["taskType"] = useIndependent
-				? "independent_challenge"
-				: "quest_mission";
+			const taskType = selectPracticeTaskType({
+				pace: preferences.preferredPace,
+				goalBucket,
+				dayIndex,
+				aiRecommendedType: aiRec?.recommendedActivityType,
+			});
+			const useIndependent = taskType === "independent_challenge";
 			const matchedMission = pickMissionForNode({
 				missions: approvedMissions,
 				missionType: "standard",
@@ -786,12 +968,19 @@ export function buildDeterministicWeeklySchedule(
 				usedMissionIds.add(matchedMission.id);
 				approvedMissionsMatchedCount += 1;
 			}
+			const taskSubtitle = useIndependent
+				? goalBucket === "problem_solving"
+					? "Hands-On Challenge"
+					: "Independent Challenge"
+				: goalBucket === "interview_preparation"
+					? "Interview Explanation Practice"
+					: "Practice Mission";
 			return {
 				id: crypto.randomUUID(),
 				taskType,
 				title: matchedMission
 					? matchedMission.title
-					: `${targetSkill.name} — ${useIndependent ? "Independent Challenge" : "Practice Mission"}`,
+					: `${targetSkill.name} — ${taskSubtitle}`,
 				...(matchedMission ? { referenceId: matchedMission.id } : {}),
 				completed: false,
 				skillNodeId: targetSkill.skillNodeId,
@@ -801,9 +990,13 @@ export function buildDeterministicWeeklySchedule(
 				status: "planned",
 				completedAt: null,
 				isMandatoryCheckpoint: false,
-				actionHint:
-					targetSkill.actionHint ??
-					`Practice core concepts and trade-offs in ${targetSkill.name}.`,
+				actionHint: buildPracticeActionHint({
+					skillName: targetSkill.name,
+					taskType,
+					pace: preferences.preferredPace,
+					goalBucket,
+					existingHint: targetSkill.actionHint,
+				}),
 				destinationRef: buildDestinationRef(taskType, matchedMission?.id),
 				availableInCurrentPhase: false,
 				availabilityNote: DEFERRED_AVAILABILITY_NOTES[taskType],
@@ -815,10 +1008,12 @@ export function buildDeterministicWeeklySchedule(
 			};
 		}
 
-		// Neutral baseline exploration for zero-answer / all-unassessed learners (NEVER called weakness!)
+		// Neutral foundational preparation for zero-answer / insufficient-evidence learners (NEVER called weakness!)
 		const unassessedTarget =
-			unassessedSkills.length > 0
-				? unassessedSkills[unassessedCursor % unassessedSkills.length]
+			orderedUnassessedSkills.length > 0
+				? orderedUnassessedSkills[
+						unassessedCursor % orderedUnassessedSkills.length
+					]
 				: undefined;
 		unassessedCursor += 1;
 
@@ -830,13 +1025,13 @@ export function buildDeterministicWeeklySchedule(
 				completed: false,
 				skillNodeId: unassessedTarget?.skillNodeId ?? null,
 				skillName: unassessedTarget?.name ?? careerTrack.name,
-				conceptLabel: "Baseline overview",
+				conceptLabel: "Foundational overview",
 				estimatedMinutes: Math.min(15, remainingBudget),
 				status: "ready",
 				completedAt: null,
 				isMandatoryCheckpoint: false,
 				actionHint:
-					"Inspect your Initial Skill Map to confirm your starting focus areas.",
+					"Inspect your Initial Skill Map to confirm your starting foundational areas.",
 				destinationRef: buildDestinationRef("diagnostic_review"),
 				availableInCurrentPhase: true,
 				availabilityNote: DEFERRED_AVAILABILITY_NOTES.diagnostic_review,
@@ -849,22 +1044,36 @@ export function buildDeterministicWeeklySchedule(
 		}
 
 		const focusName = unassessedTarget?.name ?? careerTrack.name;
+		const foundationalTaskType = selectPracticeTaskType({
+			pace: preferences.preferredPace,
+			goalBucket,
+			dayIndex,
+		});
+		const isIndependentFoundational =
+			foundationalTaskType === "independent_challenge";
 		return {
 			id: crypto.randomUUID(),
-			taskType: "quest_mission",
-			title: `Baseline Exploration: ${focusName}`,
+			taskType: foundationalTaskType,
+			title: isIndependentFoundational
+				? `Foundational Challenge: ${focusName}`
+				: `Foundational Practice: ${focusName}`,
 			completed: false,
 			skillNodeId: unassessedTarget?.skillNodeId ?? null,
 			skillName: focusName,
-			conceptLabel: "Baseline exploration",
+			conceptLabel: "Foundational preparation",
 			estimatedMinutes: duration,
 			status: "planned",
 			completedAt: null,
 			isMandatoryCheckpoint: false,
-			actionHint: `Explore foundational ${focusName} concepts to establish a verified baseline.`,
-			destinationRef: buildDestinationRef("quest_mission"),
+			actionHint:
+				goalBucket === "interview_preparation"
+					? `Build foundational ${focusName} knowledge and practise explaining concepts aloud.`
+					: goalBucket === "problem_solving"
+						? `Apply foundational ${focusName} concepts in a practical exercise.`
+						: `Explore foundational ${focusName} concepts to establish a verified baseline.`,
+			destinationRef: buildDestinationRef(foundationalTaskType),
 			availableInCurrentPhase: false,
-			availabilityNote: DEFERRED_AVAILABILITY_NOTES.quest_mission,
+			availabilityNote: DEFERRED_AVAILABILITY_NOTES[foundationalTaskType],
 			eligibility: {
 				requiredTier: "paid_pass",
 				requiresPreMentorThreshold: false,
@@ -876,10 +1085,10 @@ export function buildDeterministicWeeklySchedule(
 	const makeNextReviewTask = (
 		remainingBudget: number,
 	): PlannedTaskJson | null => {
-		if (remainingBudget < 10 || reviewCursor >= reviewTargets.length) {
+		if (remainingBudget < 10 || reviewCursor >= orderedReviewTargets.length) {
 			return null;
 		}
-		const target = reviewTargets[reviewCursor];
+		const target = orderedReviewTargets[reviewCursor];
 		reviewCursor += 1;
 		if (!target) {
 			return null;
@@ -896,7 +1105,8 @@ export function buildDeterministicWeeklySchedule(
 			usedMissionIds.add(matchedReview.id);
 			approvedMissionsMatchedCount += 1;
 		}
-		const duration = Math.min(15, remainingBudget);
+		const maxReviewMin = preferences.preferredPace === "relaxed" ? 12 : 15;
+		const duration = Math.min(maxReviewMin, remainingBudget);
 		return {
 			id: crypto.randomUUID(),
 			taskType: "targeted_review",
@@ -922,13 +1132,6 @@ export function buildDeterministicWeeklySchedule(
 		};
 	};
 
-	const maxTasksPerDay =
-		preferences.preferredPace === "relaxed"
-			? 2
-			: preferences.preferredPace === "intensive"
-				? 4
-				: 3;
-
 	for (let i = 0; i < plannedDates.length; i += 1) {
 		const dateStr = plannedDates[i];
 		if (!dateStr) {
@@ -936,6 +1139,14 @@ export function buildDeterministicWeeklySchedule(
 		}
 		const bucket = tasksByDate.get(dateStr) ?? [];
 		const dayBudget = budgetByDate.get(dateStr) ?? preferences.dailyMinutes;
+		const maxTasksPerDay =
+			preferences.preferredPace === "relaxed"
+				? dayBudget >= 75
+					? 3
+					: 2
+				: preferences.preferredPace === "intensive"
+					? 4
+					: 3;
 
 		// Add compact Daily Quest (5 min) on standard/intensive paces when remaining budget >= 15 min
 		const hasDailyQuest = bucket.some((t) => t.taskType === "daily_quest");
@@ -992,16 +1203,24 @@ export function buildDeterministicWeeklySchedule(
 				break;
 			}
 
+			const nextReviewTarget = orderedReviewTargets[reviewCursor];
+			const hasReviewInDay = bucket.some(
+				(t) => t.taskType === "targeted_review",
+			);
+			const hasCorePracticeInDay = bucket.some(
+				(t) =>
+					t.taskType === "quest_mission" ||
+					t.taskType === "independent_challenge",
+			);
+
 			const shouldTryReview =
-				reviewCursor < reviewTargets.length &&
-				!bucket.some((t) => t.taskType === "targeted_review") &&
-				(preferences.preferredPace === "relaxed" ||
-					preferences.preparationGoal === "fundamentals" ||
-					bucket.some(
-						(t) =>
-							t.taskType === "quest_mission" ||
-							t.taskType === "independent_challenge",
-					));
+				nextReviewTarget !== undefined &&
+				!hasReviewInDay &&
+				(goalBucket === "problem_solving"
+					? nextReviewTarget.priority >= 100 && hasCorePracticeInDay
+					: goalBucket === "weak_areas"
+						? true
+						: preferences.preferredPace === "relaxed" || hasCorePracticeInDay);
 
 			const nextTask = shouldTryReview
 				? makeNextReviewTask(remaining)
