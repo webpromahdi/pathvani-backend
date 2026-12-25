@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import type {
@@ -13,7 +14,17 @@ import type {
 	QuestChallengeJson,
 	QuestMission,
 } from "../db/schema/quest-mission.js";
-import { DefaultCvTextExtractor } from "../lib/storage/cv-text-extractor.js";
+import { closeRedis } from "../lib/redis.js";
+import {
+	cacheExtractedCvText,
+	clearMemoryCvTextCache,
+	computeCvTextDigest,
+	DefaultCvTextExtractor,
+	deleteCachedCvText,
+	extractRedactedCvText,
+	getCachedCvText,
+} from "../lib/storage/cv-text-extractor.js";
+import { SandboxStorageAdapter } from "../lib/storage/sandbox-storage.adapter.js";
 import { PROMPT_REGISTRY } from "../modules/ai-gateway/prompts/registry.js";
 import type { RetrievedPackContext } from "../modules/ai-gateway/rag.service.js";
 import {
@@ -29,9 +40,15 @@ import {
 import {
 	buildDiagnosticCvComparison,
 	enrichCvComparisonWithCachedText,
+	ensureCvComparisonOverview,
 	resolveLegacyDiagnosticCvComparison,
 } from "../modules/diagnose/diagnose-cv-comparison.service.js";
 import { extractGroundedCvDetails } from "../modules/diagnose/diagnose-cv-extractor.service.js";
+import {
+	buildDiagnosticCvOverviewDeterministic,
+	type CvOverviewTrackContext,
+	mergeAiCvOverviewWithGuardrails,
+} from "../modules/diagnose/diagnose-cv-overview.service.js";
 import {
 	sanitizeDiagnosticFindings,
 	sanitizeQuestionFeedbackNotes,
@@ -1831,4 +1848,681 @@ test("Concept-Level Skill Gaps — Single answer reveals multiple distinct gaps,
 		"You didn't explain systematic verification and scope definition in your answer.",
 	);
 	assert.deepEqual(legacyUpgraded.skillGapItems?.[1]?.questionNumbers, [1, 2]);
+});
+
+test("Your CV Overview: handles career transition, relevant, partial, unrelated, fresh grad, insufficient, incorrect doc, parsing failure, expired files, and AI guardrails", () => {
+	const mlTrackContext: CvOverviewTrackContext = {
+		careerTrack: {
+			id: "c2000000-0000-4000-8000-000000000001",
+			name: "Machine Learning Engineer",
+			slug: "machine-learning-engineer",
+			category: "AI & Data",
+			description:
+				"Build, train, evaluate, and deploy machine learning models using Python, NumPy, Pandas, Statistics, and Scikit-learn.",
+			metadata: {
+				technicalSkills: [
+					"Python",
+					"NumPy",
+					"Pandas",
+					"Statistics",
+					"Machine Learning",
+					"Scikit-learn",
+				],
+			},
+		},
+		activePack: {
+			id: "p2000000-0000-4000-8000-000000000001",
+			version: "1.0.0",
+			mustHaveSkillIds: [SKILL_IDS[0], SKILL_IDS[1]],
+		},
+		rootSkills: [
+			makeRootSkill(0, {
+				slug: "python-data-processing",
+				name: "Python & Data Processing",
+				description: "Python, NumPy, Pandas data preparation",
+			}),
+			makeRootSkill(1, {
+				slug: "machine-learning-modeling",
+				name: "Machine Learning",
+				description: "Supervised learning, Statistics, Scikit-learn evaluation",
+			}),
+		],
+	};
+
+	const frontendTrackContext: CvOverviewTrackContext = {
+		careerTrack: {
+			id: "c2000000-0000-4000-8000-000000000002",
+			name: "Frontend Developer",
+			slug: "frontend-developer",
+			category: "Software Engineering",
+			description:
+				"Build accessible web UIs with React, Next.js, and TypeScript.",
+			metadata: {
+				technicalSkills: [
+					"HTML & CSS",
+					"JavaScript",
+					"React",
+					"Next.js",
+					"TypeScript",
+					"REST APIs & HTTP",
+					"Git & GitHub",
+				],
+			},
+		},
+		activePack: {
+			id: "p2000000-0000-4000-8000-000000000002",
+			version: "1.0.0",
+			mustHaveSkillIds: [SKILL_IDS[0]],
+		},
+		rootSkills: [
+			makeRootSkill(0, { slug: "javascript", name: "JavaScript" }),
+			makeRootSkill(1, { slug: "react", name: "React" }),
+		],
+	};
+
+	const backendTrackContext: CvOverviewTrackContext = {
+		careerTrack: {
+			id: "c2000000-0000-4000-8000-000000000003",
+			name: "Backend Developer",
+			slug: "backend-developer",
+			category: "Software Engineering",
+			description: "Build Node.js APIs and PostgreSQL databases.",
+			metadata: {
+				technicalSkills: [
+					"Node.js",
+					"Express.js",
+					"TypeScript",
+					"REST APIs",
+					"PostgreSQL",
+					"Docker",
+				],
+			},
+		},
+		activePack: {
+			id: "p2000000-0000-4000-8000-000000000003",
+			version: "1.0.0",
+			mustHaveSkillIds: [SKILL_IDS[0]],
+		},
+		rootSkills: [
+			makeRootSkill(0, { slug: "nodejs", name: "Node.js" }),
+			makeRootSkill(1, { slug: "postgresql", name: "PostgreSQL" }),
+		],
+	};
+
+	const activeCvAsset = {
+		cloudinaryPublicId: "cv-1",
+		url: "https://example.com/cv.pdf",
+		fileName: "Mahdi_Al_Hasan_Frontend_Developer_Resume.pdf",
+		fileSize: 120000,
+		mimeType: "application/pdf",
+		accessMode: "sandbox" as const,
+		extractionStatus: "extracted" as const,
+		uploadedAt: "2026-12-20T10:00:00.000Z",
+		expiresAt: "2026-12-28T10:00:00.000Z",
+	};
+
+	const frontendCvText = [
+		"Mahdi Al Hasan",
+		"Frontend Developer",
+		"Skills",
+		"JavaScript, TypeScript, React.js, Next.js, Tailwind CSS",
+		"Experience",
+		"Frontend Developer at Acme Web Studio (2024 - Present)",
+		"Education",
+		"B.Sc. in Computer Science, BRAC University (2024)",
+		"Projects",
+		"Pathvani UI Dashboard - Built responsive dashboards with Next.js and Tailwind CSS",
+		"Certifications",
+		"Meta Front-End Developer Professional Certificate",
+	].join("\n");
+
+	// 1. Career transition: Frontend CV -> Machine Learning Engineer
+	const transitionResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: frontendCvText,
+		trackContext: mlTrackContext,
+		now: NOW,
+	});
+	assert.equal(transitionResult.overview.documentStatus, "processed");
+	assert.equal(transitionResult.overview.alignmentLevel, "limited_overlap");
+	assert.equal(transitionResult.overview.alignmentLabel, "Limited overlap");
+	assert.equal(
+		transitionResult.overview.professionalBackground,
+		"Frontend Development",
+	);
+	assert.equal(transitionResult.overview.isCareerTransition, true);
+	assert.deepEqual(transitionResult.overview.skillCategories.relevant, []);
+	assert.deepEqual(transitionResult.overview.skillCategories.transferable, [
+		"JavaScript",
+		"TypeScript",
+	]);
+	assert.deepEqual(transitionResult.overview.skillCategories.other, [
+		"React.js",
+		"Next.js",
+		"Tailwind CSS",
+	]);
+	assert.ok(transitionResult.overview.skillsToExplore.includes("Python"));
+	assert.ok(transitionResult.overview.skillsToExplore.includes("NumPy"));
+	assert.ok(transitionResult.overview.skillsToExplore.includes("Pandas"));
+	assert.ok(transitionResult.overview.skillsToExplore.includes("Statistics"));
+	assert.ok(
+		transitionResult.overview.skillsToExplore.includes("Machine Learning"),
+	);
+	assert.equal(
+		/\d+\s*%/.test(transitionResult.overview.alignmentExplanation),
+		false,
+	);
+	assert.equal(transitionResult.extractedDetails.education.length, 1);
+	assert.equal(transitionResult.extractedDetails.experience.length, 1);
+	assert.equal(transitionResult.extractedDetails.projects.length, 1);
+	assert.equal(transitionResult.extractedDetails.certifications.length, 1);
+
+	// 2. Relevant CV: Frontend CV -> Frontend Developer
+	const relevantResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: frontendCvText,
+		trackContext: frontendTrackContext,
+		now: NOW,
+	});
+	assert.equal(relevantResult.overview.alignmentLevel, "strong_alignment");
+	assert.ok(
+		relevantResult.overview.skillCategories.relevant.includes("React.js"),
+	);
+	assert.ok(
+		relevantResult.overview.skillCategories.relevant.includes("TypeScript"),
+	);
+	assert.equal(
+		relevantResult.overview.skillsToExplore.includes("JavaScript"),
+		false,
+	);
+
+	// 3. Partially relevant CV: Data Analyst -> Machine Learning Engineer
+	const partialCvText = [
+		"Nadia Islam",
+		"Data Analyst",
+		"Skills",
+		"Python, SQL, Power BI, Tableau",
+		"Experience",
+		"Data Analyst at FinMetrics (2023 - Present)",
+	].join("\n");
+	const partialResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: partialCvText,
+		trackContext: mlTrackContext,
+		now: NOW,
+	});
+	assert.equal(partialResult.overview.documentStatus, "processed");
+	assert.equal(partialResult.overview.alignmentLevel, "partial_overlap");
+	assert.ok(partialResult.overview.skillCategories.relevant.includes("Python"));
+	assert.ok(
+		partialResult.overview.skillsToExplore.includes("Machine Learning"),
+	);
+
+	// 4. Unrelated CV: Accountant -> Backend Developer (MUST NOT be treated as incorrect_document!)
+	const accountingCvText = [
+		"Tanvir Ahmed",
+		"Junior Accountant",
+		"Education",
+		"BBA in Accounting and Finance, Dhaka University (2022)",
+		"Experience",
+		"Junior Accountant at Metro Trading Ltd (2022 - 2025) - Managed financial reporting and bookkeeping",
+		"Skills",
+		"Accounting, QuickBooks, Microsoft Excel",
+	].join("\n");
+	const unrelatedResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: accountingCvText,
+		trackContext: backendTrackContext,
+		now: NOW,
+	});
+	assert.equal(unrelatedResult.overview.documentStatus, "processed");
+	assert.equal(unrelatedResult.overview.alignmentLevel, "unrelated_background");
+	assert.equal(
+		unrelatedResult.overview.professionalBackground,
+		"Accounting & Finance",
+	);
+	assert.equal(unrelatedResult.overview.isCareerTransition, true);
+
+	// 5. Fresh graduate CV
+	const freshGradCvText = [
+		"Sadia Rahman",
+		"Final Year Computer Science Student",
+		"Education",
+		"B.Sc. in Computer Science, North South University (Expected Graduation 2026, CGPA 3.7)",
+		"Projects",
+		"Library Management API built with Node.js and SQL",
+		"Skills",
+		"JavaScript, SQL, Git",
+	].join("\n");
+	const freshGradResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: freshGradCvText,
+		trackContext: backendTrackContext,
+		now: NOW,
+	});
+	assert.equal(freshGradResult.overview.documentStatus, "processed");
+	assert.equal(freshGradResult.overview.isFreshGraduate, true);
+	assert.equal(freshGradResult.extractedDetails.experience.length, 0);
+	assert.equal(freshGradResult.extractedDetails.education.length, 1);
+	assert.equal(freshGradResult.extractedDetails.projects.length, 1);
+
+	// 6. Insufficient information CV
+	const insufficientResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: "Alex Rahman\nAspiring professional looking for opportunities.",
+		trackContext: backendTrackContext,
+		now: NOW,
+	});
+	assert.equal(insufficientResult.overview.documentStatus, "insufficient_info");
+	assert.equal(insufficientResult.overview.alignmentLevel, "unable_to_assess");
+	assert.equal(insufficientResult.overview.professionalBackground, null);
+
+	// 7. Incorrect document (invoice)
+	const invoiceText = [
+		"TAX INVOICE #INV-2026-0091",
+		"Bill To: Pathvani Corp",
+		"Shipping Address: Dhaka 1212",
+		"Qty 2 | Unit Price $200 | Subtotal: $400",
+		"VAT: $40 | Total Due: $440",
+		"Payment Receipt attached.",
+	].join("\n");
+	const incorrectResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: activeCvAsset,
+		cvText: invoiceText,
+		trackContext: backendTrackContext,
+		now: NOW,
+	});
+	assert.equal(incorrectResult.overview.documentStatus, "incorrect_document");
+	assert.equal(incorrectResult.overview.alignmentLevel, "unable_to_assess");
+	assert.deepEqual(incorrectResult.overview.skillsToExplore, []);
+	assert.equal(incorrectResult.overview.totalSkillsCount, 0);
+
+	// 8. Parsing failure
+	const parsingFailedResult = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: {
+			...activeCvAsset,
+			extractionStatus: "unavailable",
+		},
+		cvText: null,
+		trackContext: backendTrackContext,
+		now: NOW,
+	});
+	assert.equal(parsingFailedResult.overview.documentStatus, "parsing_failed");
+	assert.equal(parsingFailedResult.overview.alignmentLevel, "unable_to_assess");
+	assert.deepEqual(parsingFailedResult.overview.skillsToExplore, []);
+
+	// 9a. Expired file WITH persisted details still preserves processed overview
+	const expiredAsset = {
+		...activeCvAsset,
+		expiresAt: "2026-12-21T10:00:00.000Z",
+	};
+	const expiredWithPersisted = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: expiredAsset,
+		cvText: null,
+		persistedDetails: transitionResult.extractedDetails,
+		persistedSkills: transitionResult.extractedDetails.skills,
+		trackContext: mlTrackContext,
+		now: NOW,
+	});
+	assert.equal(expiredWithPersisted.overview.documentStatus, "processed");
+	assert.equal(expiredWithPersisted.overview.totalSkillsCount, 5);
+	assert.equal(
+		expiredWithPersisted.sourceFile?.fileName,
+		activeCvAsset.fileName,
+	);
+
+	// 9b. Expired file WITHOUT persisted details reports expired cleanly
+	const expiredWithoutPersisted = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: expiredAsset,
+		cvText: null,
+		persistedDetails: null,
+		persistedSkills: [],
+		trackContext: mlTrackContext,
+		now: NOW,
+	});
+	assert.equal(expiredWithoutPersisted.overview.documentStatus, "expired");
+	assert.equal(
+		expiredWithoutPersisted.overview.alignmentLevel,
+		"unable_to_assess",
+	);
+
+	// 10. AI Guardrails: drops hallucinated skills, strips numeric percentages, prevents false incorrect_document
+	const guarded = mergeAiCvOverviewWithGuardrails({
+		aiOutput: {
+			documentStatus: "incorrect_document",
+			alignmentLevel: "unrelated_background",
+			professionalBackground: "Accounting & Finance",
+			alignmentExplanation: "Your CV has a 12% match with Backend Developer.",
+			isCareerTransition: true,
+			isFreshGraduate: false,
+			relevantSkills: ["Kubernetes", "Go"], // hallucinated! not in accountingCvText
+			transferableSkills: [],
+			otherSkills: ["Accounting", "QuickBooks"],
+			skillsToExplore: ["Node.js", "PostgreSQL"],
+			education: [],
+			experience: [],
+			projects: [],
+			certifications: [],
+		},
+		deterministic: unrelatedResult,
+		cvText: accountingCvText,
+		trackContext: backendTrackContext,
+	});
+	assert.equal(guarded.overview.documentStatus, "processed");
+	assert.deepEqual(guarded.overview.skillCategories.relevant, []);
+	assert.deepEqual(guarded.overview.skillCategories.other, [
+		"Accounting",
+		"QuickBooks",
+		"Microsoft Excel",
+	]);
+	assert.equal(/\d+\s*%/.test(guarded.overview.alignmentExplanation), false);
+
+	// 11. Legacy report read-time enrichment populates overview via ensureCvComparisonOverview
+	const legacyComparison = buildDiagnosticCvComparison({
+		cvAsset: activeCvAsset,
+		cvTextAvailable: true,
+		cvUsedInAnalysis: true,
+		cvText: frontendCvText,
+		aiClaimedSkills: [],
+		skillMapNodes: [],
+	});
+	const withOverview = ensureCvComparisonOverview({
+		comparison: legacyComparison,
+		cvAsset: expiredAsset,
+		cachedCvText: null,
+		trackContext: mlTrackContext,
+		now: NOW,
+	});
+	assert.equal(withOverview.overview?.documentStatus, "processed");
+	assert.equal(withOverview.overview?.alignmentLevel, "limited_overlap");
+	assert.equal(withOverview.sourceFile?.fileName, activeCvAsset.fileName);
+});
+
+test("DefaultCvTextExtractor reconstructs Skia/Google Docs glyph-positioned PDFs without inter-letter spaces, normalizes ligatures, and redacts PII", async () => {
+	// Simulates Skia/Google Docs PDF output: flipped Y CTM, per-line q/cm/Q, per-word BT/ET,
+	// per-glyph tx 0 Td advances matching CIDFont /W widths, explicit space glyph <0003>, and ligatures.
+	const cmapSource = [
+		"beginbfchar",
+		"<0003> <0020>", // space
+		"<0010> <0052>", // R
+		"<0011> <0065>", // e
+		"<0012> <006E>", // n
+		"<0013> <0074>", // t
+		"<0014> <006F>", // o
+		"<0015> <0076>", // v
+		"<0016> <0072>", // r
+		"<0017> <0077>", // w
+		"<0018> <006B>", // k
+		"<0019> <FB02>", // fl ligature
+		"<0020> <0061>", // a
+		"<0021> <0040>", // @
+		"<0022> <0062>", // b
+		"<0023> <002E>", // .
+		"<0024> <0063>", // c
+		"<0025> <006D>", // m
+		"endbfchar",
+	].join("\n");
+
+	// Line 1: "RentRover workflow" (each glyph shifted by ~fontSize * width/1000 via tx 0 Td)
+	// Line 2: "a@b.com" (must reconstruct contiguously so PII redactor catches it)
+	const contentSource = [
+		"1 0 0 -1 0 842 cm",
+		"q",
+		".75 0 0 .75 36 36 cm",
+		"BT /F4 20 Tf 1 0 0 -1 0 0 Tm",
+		"0 -19 Td <0010> Tj",
+		"13 0 Td <0011> Tj",
+		"11 0 Td <0012> Tj",
+		"11 0 Td <0013> Tj",
+		"6.5 0 Td <0010> Tj",
+		"13 0 Td <0014> Tj",
+		"11 0 Td <0015> Tj",
+		"10 0 Td <0011> Tj",
+		"11 0 Td <0016> Tj",
+		"ET",
+		"BT /F4 20 Tf 1 0 0 -1 0 0 Tm 94 -19 Td <0003> Tj ET",
+		"BT /F4 20 Tf 1 0 0 -1 0 0 Tm",
+		"100 -19 Td <0017> Tj",
+		"15 0 Td <0014> Tj",
+		"11 0 Td <0016> Tj",
+		"7 0 Td <0018> Tj",
+		"10.5 0 Td <0019> Tj",
+		"11 0 Td <0014> Tj",
+		"11 0 Td <0017> Tj",
+		"ET",
+		"Q",
+		"q",
+		".75 0 0 .75 36 68 cm",
+		"BT /F4 14 Tf 1 0 0 -1 0 0 Tm",
+		"0 -13 Td <0020> Tj",
+		"7.5 0 Td <0021> Tj",
+		"11.5 0 Td <0022> Tj",
+		"8 0 Td <0023> Tj",
+		"4 0 Td <0024> Tj",
+		"7.5 0 Td <0014> Tj",
+		"8 0 Td <0025> Tj",
+		"ET",
+		"Q",
+	].join("\n");
+
+	const cmapCompressed = zlib.deflateSync(Buffer.from(cmapSource, "latin1"));
+	const contentCompressed = zlib.deflateSync(
+		Buffer.from(contentSource, "latin1"),
+	);
+
+	const pdfBuffer = Buffer.concat([
+		Buffer.from(
+			"%PDF-1.4\n1 0 obj\n<< /Type /Page /Resources << /Font << /F4 2 0 R >> >> >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from(
+			"2 0 obj\n<< /Type /Font /Subtype /Type0 /DescendantFonts [3 0 R] /ToUnicode 4 0 R >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from(
+			"3 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /W [3 [278] 16 [650 550 550 325 550 500 350 750 525 550] 32 [535 820 570 285 535 820]] /DW 550 >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from("4 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"),
+		cmapCompressed,
+		Buffer.from(
+			"\nendstream\nendobj\n5 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		contentCompressed,
+		Buffer.from("\nendstream\nendobj\n%%EOF", "latin1"),
+	]);
+
+	const redacted = await extractRedactedCvText(pdfBuffer, "application/pdf");
+	assert.ok(redacted);
+	assert.match(redacted, /RentRover workflow/);
+	assert.equal(redacted.includes("R e n t R o v e r"), false);
+	assert.equal(redacted.includes("a@b.com"), false);
+	assert.match(redacted, /\[REDACTED_EMAIL\]/);
+});
+
+test("extractGroundedCvDetails preserves multi-line projects across inline Technologies sub-fields, multi-line education, and AI guardrail merge deduplicates without dropping items", () => {
+	const richResumeText = [
+		"Mahdi Al Hasan",
+		"Frontend Developer Intern",
+		"Technical Skills",
+		"Frontend: JavaScript (ES6+) | TypeScript | React.js | Next.js | HTML5 | CSS3 | Tailwind CSS | shadcn/ui | Framer Motion",
+		"State & Data Fetching: TanStack Query (React Query) | TanStack Form | Context API",
+		"Backend Familiarity: Node.js | Express.js | MongoDB | REST APIs | PostgreSQL | Prisma ORM",
+		"Projects",
+		"1. RentRover - Sports and Outdoor Gear Rental Platform Live Link | Client | Server",
+		"Description: A full-stack gear rental marketplace connecting customers and providers.",
+		"Technologies: Next.js | TypeScript | Node.js | Express.js | PostgreSQL | Prisma ORM | Stripe | Tailwind CSS | shadcn/ui | TanStack Query | JWT",
+		"Key Features:",
+		"● Inventory Availability: Used Prisma aggregations to calculate true availability.",
+		"2. BloodConnect - Real Time Blood Donation Management System Live Link | Client | Server",
+		"Description: A multi-role web application connecting blood donors, hospitals, seekers, and admins.",
+		"Technologies: React 19 | TypeScript | Tailwind CSS v4 | Vite | React Router | Chart.js | PHP 8 REST API",
+		"Key Features:",
+		"● Role-Based Portals: Built four distinct dashboards.",
+		"Education",
+		"Bachelor of Science in Computer Science and Engineering Nov 2027 (Expected)",
+		"United International University, Dhaka, Bangladesh",
+	].join("\n");
+
+	const details = extractGroundedCvDetails(richResumeText);
+	assert.equal(details.projects.length, 2);
+	assert.ok(details.projects[0]?.includes("RentRover"));
+	assert.ok(details.projects[1]?.includes("BloodConnect"));
+	assert.equal(details.education.length, 1);
+	assert.ok(details.education[0]?.includes("United International University"));
+	for (const skill of [
+		"JavaScript",
+		"TypeScript",
+		"React.js",
+		"Next.js",
+		"Tailwind CSS",
+		"shadcn/ui",
+		"Framer Motion",
+		"TanStack Query",
+		"TanStack Form",
+		"Context API",
+		"Node.js",
+		"Express.js",
+		"MongoDB",
+		"PostgreSQL",
+		"Prisma",
+		"Vite",
+		"React Router",
+		"Chart.js",
+		"PHP",
+		"Stripe",
+		"JWT & OAuth",
+	]) {
+		assert.ok(details.skills.includes(skill), `Missing skill: ${skill}`);
+	}
+
+	const trackContext: CvOverviewTrackContext = {
+		careerTrack: {
+			id: "c2000000-0000-4000-8000-000000000099",
+			name: "Frontend Developer",
+			slug: "frontend-developer",
+			category: "Software Engineering",
+			description: "Build accessible web apps with React and TypeScript.",
+			metadata: {
+				technicalSkills: [
+					"JavaScript",
+					"TypeScript",
+					"React.js",
+					"Next.js",
+					"Tailwind CSS",
+				],
+			},
+		},
+		activePack: null,
+		rootSkills: [],
+	};
+	const det = buildDiagnosticCvOverviewDeterministic({
+		cvAsset: null,
+		cvText: richResumeText,
+		trackContext,
+		now: NOW,
+	});
+	const merged = mergeAiCvOverviewWithGuardrails({
+		aiOutput: {
+			documentStatus: "processed",
+			alignmentLevel: "strong_alignment",
+			professionalBackground: "Frontend Development",
+			alignmentExplanation: "Your CV aligns strongly with Frontend Developer.",
+			isCareerTransition: false,
+			isFreshGraduate: true,
+			relevantSkills: ["JavaScript", "React.js"],
+			transferableSkills: ["TypeScript"],
+			otherSkills: ["FabricatedSkill"],
+			skillsToExplore: [],
+			education: [
+				"Bachelor of Science in Computer Science and Engineering — United International University",
+			],
+			experience: ["Intern at Pathvani Labs"],
+			projects: ["RentRover - Sports and Outdoor Gear Rental Platform"],
+			certifications: [],
+		},
+		deterministic: det,
+		cvText: richResumeText,
+		trackContext,
+	});
+
+	assert.equal(
+		merged.extractedDetails.skills.includes("FabricatedSkill"),
+		false,
+	);
+	assert.equal(merged.extractedDetails.experience.length, 0);
+	// Deduplicates RentRover (no duplicate title+summary) while keeping BloodConnect!
+	assert.equal(merged.extractedDetails.projects.length, 2);
+	assert.ok(
+		merged.extractedDetails.projects.some((p) => p.includes("RentRover")),
+	);
+	assert.ok(
+		merged.extractedDetails.projects.some((p) => p.includes("BloodConnect")),
+	);
+	assert.ok(merged.overview.totalSkillsCount >= 20);
+});
+
+test("CV text cache rejects stale entries on digest mismatch and SandboxStorageAdapter preserves exact bytes and SHA-256", async () => {
+	clearMemoryCvTextCache();
+	const enrollmentId = "99999999-0000-4000-8000-000000000001";
+	const oldText = "Old CV text from previous upload";
+	const newText = "Replacement CV text with RentRover and BloodConnect";
+	const expiresAt = new Date(Date.now() + 3_600_000);
+
+	const oldCached = await cacheExtractedCvText(
+		enrollmentId,
+		oldText,
+		expiresAt,
+	);
+	try {
+		if (oldCached.cached) {
+			const wrongDigest = computeCvTextDigest(newText);
+			const staleResult = await getCachedCvText(
+				enrollmentId,
+				oldCached.cacheKey,
+				wrongDigest,
+			);
+			assert.equal(staleResult, null);
+			const afterEvict = await getCachedCvText(
+				enrollmentId,
+				oldCached.cacheKey,
+			);
+			assert.equal(afterEvict, null);
+		}
+	} finally {
+		await deleteCachedCvText(enrollmentId, oldCached.cacheKey);
+		await closeRedis();
+	}
+
+	const sandbox = new SandboxStorageAdapter();
+	const originalBytes = Buffer.from(
+		"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n",
+		"ascii",
+	);
+	const expectedSha = crypto
+		.createHash("sha256")
+		.update(originalBytes)
+		.digest("hex");
+	const uploaded = await sandbox.uploadCv({
+		buffer: originalBytes,
+		fileSha256: expectedSha,
+		sanitizedFileName: "resume.pdf",
+		mimeType: "application/pdf",
+		publicId: "sha_integrity_test",
+		folder: "pathvani/cvs",
+		purpose: "diagnostic_temp",
+		uploadedAt: NOW,
+		expiresAt,
+	});
+	assert.equal(uploaded.fileSize, originalBytes.byteLength);
+	assert.equal(uploaded.fileSha256, expectedSha);
+	const stored = sandbox.getStoredBuffer(uploaded.cloudinaryPublicId);
+	assert.ok(stored);
+	assert.equal(stored.byteLength, originalBytes.byteLength);
+	assert.equal(
+		crypto.createHash("sha256").update(stored).digest("hex"),
+		expectedSha,
+	);
+	await sandbox.deleteFile(uploaded.cloudinaryPublicId);
 });

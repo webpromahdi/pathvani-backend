@@ -20,6 +20,8 @@ import {
 interface CloudinaryUploadResponse {
 	public_id?: string;
 	secure_url?: string;
+	bytes?: number;
+	etag?: string;
 	error?: { message?: string };
 }
 
@@ -106,8 +108,13 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 			`expires_${input.expiresAt.toISOString().slice(0, 10)}`,
 		].join(",");
 
+		const fileSha256 =
+			input.fileSha256 ??
+			crypto.createHash("sha256").update(input.buffer).digest("hex");
+
 		const paramsToSign: Record<string, string> = {
 			folder: input.folder,
+			overwrite: "false",
 			public_id: input.publicId,
 			tags,
 			timestamp,
@@ -124,6 +131,7 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 		formData.append("timestamp", timestamp);
 		formData.append("signature", signature);
 		formData.append("folder", input.folder);
+		formData.append("overwrite", "false");
 		formData.append("public_id", input.publicId);
 		formData.append("tags", tags);
 		formData.append("type", deliveryType);
@@ -149,11 +157,24 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 			);
 		}
 
+		if (
+			typeof payload.bytes === "number" &&
+			payload.bytes !== input.buffer.byteLength
+		) {
+			await this.deleteFile(payload.public_id).catch(() => undefined);
+			throw new AppError(
+				502,
+				"CV_STORAGE_INTEGRITY_MISMATCH",
+				"Uploaded CV file size did not match the original file.",
+			);
+		}
+
 		return cvAssetJsonSchema.parse({
 			cloudinaryPublicId: payload.public_id,
 			url: payload.secure_url,
 			fileName: input.sanitizedFileName,
 			fileSize: input.buffer.byteLength,
+			fileSha256,
 			mimeType: input.mimeType,
 			accessMode: "authenticated",
 			uploadedAt: input.uploadedAt.toISOString(),

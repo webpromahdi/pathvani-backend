@@ -40,6 +40,7 @@ export interface UploadCvRequest {
 
 export interface PreparedCvUpload {
 	buffer: Buffer;
+	fileSha256?: string;
 	sanitizedFileName: string;
 	mimeType: AllowedCvMimeType;
 	publicId: string;

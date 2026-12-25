@@ -2,6 +2,8 @@ import type {
 	DiagnosticCvComparisonItemJson,
 	DiagnosticCvComparisonJson,
 	DiagnosticCvExtractedDetailsJson,
+	DiagnosticCvOverviewJson,
+	DiagnosticCvSourceFileJson,
 	DiagnosticSkillMapNodeJson,
 } from "../../db/schema/diagnose.js";
 import type { CvAssetJson } from "../../db/schema/enrollment.js";
@@ -9,6 +11,11 @@ import {
 	extractGroundedCvDetails,
 	extractGroundedCvSkills,
 } from "./diagnose-cv-extractor.service.js";
+import {
+	buildDiagnosticCvOverviewDeterministic,
+	type CvOverviewTrackContext,
+	type DeterministicCvOverviewResult,
+} from "./diagnose-cv-overview.service.js";
 
 export interface AiCvClaimedSkillInput {
 	skill: string;
@@ -16,7 +23,7 @@ export interface AiCvClaimedSkillInput {
 	matchedSkillNodeId?: string | null;
 }
 
-const MAX_CV_COMPARISON_ITEMS = 12;
+const MAX_CV_COMPARISON_ITEMS = 25;
 
 const SKILL_AREA_HINT_ALIASES: ReadonlyArray<{
 	skillTerms: readonly string[];
@@ -257,6 +264,7 @@ export function buildDiagnosticCvComparison(params: {
 	cvText?: string | null;
 	aiClaimedSkills: readonly AiCvClaimedSkillInput[];
 	skillMapNodes: readonly DiagnosticSkillMapNodeJson[];
+	overviewResult?: DeterministicCvOverviewResult | null;
 }): DiagnosticCvComparisonJson {
 	const {
 		cvAsset,
@@ -265,16 +273,30 @@ export function buildDiagnosticCvComparison(params: {
 		cvText,
 		aiClaimedSkills,
 		skillMapNodes,
+		overviewResult,
 	} = params;
+
+	const sourceFile: DiagnosticCvSourceFileJson | null =
+		overviewResult?.sourceFile ??
+		(cvAsset
+			? {
+					fileName: cvAsset.fileName,
+					uploadedAt: cvAsset.uploadedAt,
+					expiresAt: cvAsset.expiresAt,
+					extractionStatus: cvAsset.extractionStatus ?? null,
+				}
+			: null);
+	const overview: DiagnosticCvOverviewJson | undefined =
+		overviewResult?.overview;
 
 	const trackAreaTitles = skillMapNodes.map((node) => ({
 		title: node.title,
 		areaId: node.areaId,
 	}));
 
-	const groundedDetails = cvText
-		? extractGroundedCvDetails(cvText, trackAreaTitles)
-		: undefined;
+	const groundedDetails =
+		overviewResult?.extractedDetails ??
+		(cvText ? extractGroundedCvDetails(cvText, trackAreaTitles) : undefined);
 	const groundedSkillMatches = cvText
 		? extractGroundedCvSkills(cvText, trackAreaTitles)
 		: [];
@@ -287,6 +309,8 @@ export function buildDiagnosticCvComparison(params: {
 				cvTextExtracted: false,
 				cvUsedInAnalysis: false,
 				items: [],
+				...(overview ? { overview } : {}),
+				...(sourceFile ? { sourceFile } : {}),
 				note: "Readable text could not be extracted from your uploaded CV, so only your Skill Test answers were evaluated.",
 			};
 		}
@@ -295,12 +319,39 @@ export function buildDiagnosticCvComparison(params: {
 			cvTextExtracted: cvAsset?.extractionStatus === "extracted",
 			cvUsedInAnalysis: false,
 			items: [],
+			...(overview ? { overview } : {}),
+			...(sourceFile ? { sourceFile } : {}),
 			note: "Extracted CV text was not available during this evaluation, so only your Skill Test answers were assessed.",
 		};
 	}
 
+	if (overview?.documentStatus === "incorrect_document") {
+		return {
+			status: "no_cv_skills_detected",
+			cvTextExtracted: true,
+			cvUsedInAnalysis: false,
+			items: [],
+			overview,
+			...(sourceFile ? { sourceFile } : {}),
+			note: overview.alignmentExplanation,
+		};
+	}
+
+	const overviewSkills = overview
+		? [
+				...overview.skillCategories.relevant,
+				...overview.skillCategories.transferable,
+				...overview.skillCategories.other,
+			]
+		: [];
+
 	const combinedClaims: AiCvClaimedSkillInput[] = [
 		...aiClaimedSkills,
+		...overviewSkills.map((skill) => ({
+			skill,
+			matchedAreaId: null,
+			matchedSkillNodeId: null,
+		})),
 		...groundedSkillMatches.map((match) => ({
 			skill: match.skill,
 			matchedAreaId: null,
@@ -348,6 +399,7 @@ export function buildDiagnosticCvComparison(params: {
 
 	const mergedSkills = Array.from(
 		new Set([
+			...overviewSkills,
 			...items.map((item) => item.skill),
 			...(groundedDetails?.skills ?? []),
 		]),
@@ -373,6 +425,8 @@ export function buildDiagnosticCvComparison(params: {
 			cvUsedInAnalysis: false,
 			items,
 			...(hasAnyExtractedDetails(extractedDetails) ? { extractedDetails } : {}),
+			...(overview ? { overview } : {}),
+			...(sourceFile ? { sourceFile } : {}),
 			note: "No Skill Test answers were submitted to compare against your CV.",
 		};
 	}
@@ -384,7 +438,12 @@ export function buildDiagnosticCvComparison(params: {
 			cvUsedInAnalysis: true,
 			items: [],
 			...(hasAnyExtractedDetails(extractedDetails) ? { extractedDetails } : {}),
-			note: "Your CV text was checked, but no specific technical skills could be clearly identified to compare with this test.",
+			...(overview ? { overview } : {}),
+			...(sourceFile ? { sourceFile } : {}),
+			note:
+				overview?.documentStatus === "insufficient_info"
+					? overview.alignmentExplanation
+					: "Your CV text was checked, but no specific technical skills could be clearly identified to compare with this test.",
 		};
 	}
 
@@ -394,6 +453,8 @@ export function buildDiagnosticCvComparison(params: {
 		cvUsedInAnalysis: true,
 		items,
 		...(hasAnyExtractedDetails(extractedDetails) ? { extractedDetails } : {}),
+		...(overview ? { overview } : {}),
+		...(sourceFile ? { sourceFile } : {}),
 		note: "Skills listed on your CV are compared with your Skill Test answers. Only your test answers determine skill levels.",
 	};
 }
@@ -490,6 +551,57 @@ export function enrichCvComparisonWithCachedText(params: {
 			items.length > 0
 				? "Skills listed on your CV are compared with your Skill Test answers. Only your test answers determine skill levels."
 				: comparison.note,
+	};
+}
+
+/**
+ * Ensures any persisted or legacy `DiagnosticCvComparisonJson` includes an
+ * up-to-date, strictly grounded `overview` and `sourceFile` for "Your CV Overview".
+ */
+export function ensureCvComparisonOverview(params: {
+	comparison: DiagnosticCvComparisonJson;
+	cvAsset: CvAssetJson | null;
+	cachedCvText?: string | null;
+	trackContext: CvOverviewTrackContext;
+	now?: Date;
+}): DiagnosticCvComparisonJson {
+	const { comparison, cvAsset, cachedCvText, trackContext, now } = params;
+
+	const sourceFile: DiagnosticCvSourceFileJson | null = cvAsset
+		? {
+				fileName: cvAsset.fileName,
+				uploadedAt: cvAsset.uploadedAt,
+				expiresAt: cvAsset.expiresAt,
+				extractionStatus: cvAsset.extractionStatus ?? null,
+			}
+		: (comparison.sourceFile ?? null);
+
+	if (comparison.overview) {
+		return {
+			...comparison,
+			...(sourceFile ? { sourceFile } : {}),
+		};
+	}
+
+	const deterministic = buildDiagnosticCvOverviewDeterministic({
+		cvAsset,
+		cvText: cachedCvText,
+		persistedDetails: comparison.extractedDetails ?? null,
+		persistedSkills: comparison.items.map((item) => item.skill),
+		existingSourceFile: sourceFile,
+		trackContext,
+		now,
+	});
+
+	return {
+		...comparison,
+		...(hasAnyExtractedDetails(deterministic.extractedDetails)
+			? { extractedDetails: deterministic.extractedDetails }
+			: {}),
+		overview: deterministic.overview,
+		...(deterministic.sourceFile
+			? { sourceFile: deterministic.sourceFile }
+			: {}),
 	};
 }
 

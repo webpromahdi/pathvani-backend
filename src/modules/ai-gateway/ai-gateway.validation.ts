@@ -201,6 +201,34 @@ export const cvAnalysisOutputSchema = z.object({
 	groundingCheckPassed: z.boolean(),
 });
 
+export const diagnosticCvOverviewOutputSchema = z.object({
+	documentStatus: z.enum([
+		"processed",
+		"insufficient_info",
+		"incorrect_document",
+	]),
+	alignmentLevel: z.enum([
+		"strong_alignment",
+		"partial_overlap",
+		"limited_overlap",
+		"unrelated_background",
+		"early_stage",
+		"unable_to_assess",
+	]),
+	professionalBackground: z.string().min(1).max(140).nullable().default(null),
+	alignmentExplanation: z.string().min(1).max(450),
+	isCareerTransition: z.boolean().default(false),
+	isFreshGraduate: z.boolean().default(false),
+	relevantSkills: z.array(z.string().min(1).max(100)).max(25).default([]),
+	transferableSkills: z.array(z.string().min(1).max(100)).max(25).default([]),
+	otherSkills: z.array(z.string().min(1).max(100)).max(25).default([]),
+	skillsToExplore: z.array(z.string().min(1).max(100)).max(10).default([]),
+	education: z.array(z.string().min(1).max(200)).max(6).default([]),
+	experience: z.array(z.string().min(1).max(200)).max(6).default([]),
+	projects: z.array(z.string().min(1).max(200)).max(6).default([]),
+	certifications: z.array(z.string().min(1).max(200)).max(6).default([]),
+});
+
 export const sprintPlanRecommendationsOutputSchema = z.object({
 	whyThisSprint: z.object({
 		summary: z.string().min(10).max(500),
@@ -246,6 +274,9 @@ export type PeerFeedbackQualityOutput = z.infer<
 >;
 export type AiCoachReplyOutput = z.infer<typeof aiCoachReplyOutputSchema>;
 export type CvAnalysisOutput = z.infer<typeof cvAnalysisOutputSchema>;
+export type DiagnosticCvOverviewOutput = z.infer<
+	typeof diagnosticCvOverviewOutputSchema
+>;
 export type SprintPlanRecommendationsOutput = z.infer<
 	typeof sprintPlanRecommendationsOutputSchema
 >;

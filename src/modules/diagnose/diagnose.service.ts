@@ -9,6 +9,7 @@ import {
 	skillNodes,
 } from "../../db/schema/career-track.js";
 import {
+	type DiagnosticCvComparisonJson,
 	type DiagnosticReport,
 	diagnosticReports,
 } from "../../db/schema/diagnose.js";
@@ -61,6 +62,12 @@ import {
 	type LearnerDiagnosticAssessment,
 	resolveDiagnosticMissionConfig,
 } from "./diagnose-config.service.js";
+import { buildDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
+import {
+	analyzeDiagnosticCvOverview,
+	buildDiagnosticCvOverviewDeterministic,
+	loadTrackRkpTextsForCvOverview,
+} from "./diagnose-cv-overview.service.js";
 import {
 	type MappedDiagnosticReport,
 	mapPersistedDiagnosticReport,
@@ -126,6 +133,8 @@ export interface UploadDiagnosticCvResponse {
 	onboardingState: OnboardingStateJson;
 	replacedPreviousCv: boolean;
 	extractedPlainTextCached: boolean;
+	cvComparison?: DiagnosticCvComparisonJson;
+	reportCvRefreshed?: boolean;
 }
 
 export interface GetDiagnosticCvResponse {
@@ -746,7 +755,9 @@ export async function uploadDiagnosticCv(
 
 	// Best-effort extraction + PII redaction stored only ephemerally in Redis with matching CV TTL
 	let extractedPlainTextCached = false;
+	let extractedRedactedText: string | null = null;
 	let finalCvAsset: CvAssetJson = uploadedAsset;
+	const previousCacheKey = enrollment.cvAsset?.extractedTextCacheKey;
 	const validatedMime = uploadedAsset.mimeType as AllowedCvMimeType | undefined;
 
 	if (validatedMime) {
@@ -754,6 +765,7 @@ export async function uploadDiagnosticCv(
 			file.buffer,
 			validatedMime,
 		);
+		extractedRedactedText = redactedText;
 		if (redactedText) {
 			const cacheResult = await cacheExtractedCvText(
 				enrollment.id,
@@ -762,6 +774,9 @@ export async function uploadDiagnosticCv(
 			);
 			extractedPlainTextCached = cacheResult.cached;
 			if (cacheResult.cached) {
+				if (previousCacheKey && previousCacheKey !== cacheResult.cacheKey) {
+					await deleteCachedCvText(enrollment.id, previousCacheKey);
+				}
 				finalCvAsset = cvAssetJsonSchema.parse({
 					...uploadedAsset,
 					extractionStatus: "extracted",
@@ -769,6 +784,8 @@ export async function uploadDiagnosticCv(
 					extractedTextDigest: cacheResult.digest,
 				});
 			} else {
+				await deleteCachedCvText(enrollment.id, previousCacheKey);
+				await deleteCachedCvText(enrollment.id);
 				finalCvAsset = cvAssetJsonSchema.parse({
 					...uploadedAsset,
 					extractionStatus: "unavailable",
@@ -779,10 +796,8 @@ export async function uploadDiagnosticCv(
 				...uploadedAsset,
 				extractionStatus: "unavailable",
 			});
-			await deleteCachedCvText(
-				enrollment.id,
-				enrollment.cvAsset?.extractedTextCacheKey,
-			);
+			await deleteCachedCvText(enrollment.id, previousCacheKey);
+			await deleteCachedCvText(enrollment.id);
 		}
 	}
 
@@ -798,6 +813,54 @@ export async function uploadDiagnosticCv(
 	};
 
 	const db = getDb();
+
+	// If a completed diagnostic report already exists for this enrollment, reprocess ONLY
+	// the CV overview/comparison insights against the selected Career Track's Role Knowledge Pack
+	// without modifying Skill Test results, scores, priorities, entitlement, or Career Track.
+	let refreshedCvComparison: DiagnosticCvComparisonJson | undefined;
+	const existingReportRows = await db
+		.select()
+		.from(diagnosticReports)
+		.where(eq(diagnosticReports.enrollmentId, enrollment.id))
+		.limit(1);
+	const existingReport = existingReportRows[0];
+
+	if (existingReport?.analysisStatus === "completed") {
+		const [{ careerTrack, activePack }, rootSkills, pinnedPackRows] =
+			await Promise.all([
+				getActiveTrackWithPack(enrollment.careerTrackId),
+				loadTrackRootSkills(enrollment.careerTrackId),
+				db
+					.select()
+					.from(roleKnowledgePacks)
+					.where(eq(roleKnowledgePacks.id, existingReport.packId))
+					.limit(1),
+			]);
+		const reportPack = pinnedPackRows[0] ?? activePack;
+		const cvOverviewResult = await analyzeDiagnosticCvOverview({
+			actorUserId: enrollment.userId,
+			enrollmentId: enrollment.id,
+			cvAsset: finalCvAsset,
+			cvText: extractedRedactedText,
+			trackContext: {
+				careerTrack,
+				activePack: reportPack,
+				rootSkills,
+				skillMapNodes: existingReport.skillMapNodes,
+			},
+		});
+		refreshedCvComparison = buildDiagnosticCvComparison({
+			cvAsset: finalCvAsset,
+			cvTextAvailable: Boolean(extractedRedactedText),
+			cvUsedInAnalysis:
+				Boolean(extractedRedactedText) && existingReport.answeredCount > 0,
+			cvText: extractedRedactedText,
+			aiClaimedSkills: [],
+			skillMapNodes: existingReport.skillMapNodes,
+			overviewResult: cvOverviewResult,
+		});
+	}
+
 	await db.transaction(async (tx) => {
 		await tx
 			.update(enrollments)
@@ -806,6 +869,15 @@ export async function uploadDiagnosticCv(
 				onboardingState: nextOnboardingState,
 			})
 			.where(eq(enrollments.id, enrollment.id));
+
+		if (existingReport && refreshedCvComparison) {
+			await tx
+				.update(diagnosticReports)
+				.set({
+					cvComparison: refreshedCvComparison,
+				})
+				.where(eq(diagnosticReports.id, existingReport.id));
+		}
 
 		await recordAuditLog(
 			{
@@ -817,11 +889,13 @@ export async function uploadDiagnosticCv(
 				metadata: {
 					fileName: finalCvAsset.fileName,
 					fileSize: finalCvAsset.fileSize ?? file.buffer.byteLength,
+					fileSha256: finalCvAsset.fileSha256 ?? null,
 					mimeType: finalCvAsset.mimeType ?? null,
 					accessMode: finalCvAsset.accessMode ?? null,
 					expiresAt: finalCvAsset.expiresAt,
 					replacedPreviousCv,
 					extractedPlainTextCached,
+					reportCvRefreshed: Boolean(refreshedCvComparison),
 				},
 			},
 			tx,
@@ -842,11 +916,17 @@ export async function uploadDiagnosticCv(
 
 	return {
 		enrollmentId: enrollment.id,
-		cv: toSafeCvMetadata(finalCvAsset),
+		cv: toSafeCvMetadata(finalCvAsset, { includeIsExpired: true }),
 		cvAsset: finalCvAsset,
 		onboardingState: nextOnboardingState,
 		replacedPreviousCv,
 		extractedPlainTextCached,
+		...(refreshedCvComparison
+			? {
+					cvComparison: refreshedCvComparison,
+					reportCvRefreshed: true,
+				}
+			: {}),
 	};
 }
 
@@ -951,6 +1031,41 @@ export async function deleteDiagnosticCv(
 			};
 
 	const db = getDb();
+	const existingReportRows = await db
+		.select()
+		.from(diagnosticReports)
+		.where(eq(diagnosticReports.enrollmentId, enrollment.id))
+		.limit(1);
+	const existingReport = existingReportRows[0];
+
+	let clearedReportCvComparison: DiagnosticCvComparisonJson | null = null;
+	if (existingReport?.analysisStatus === "completed") {
+		const [{ careerTrack, activePack }, rootSkills] = await Promise.all([
+			getActiveTrackWithPack(enrollment.careerTrackId),
+			loadTrackRootSkills(enrollment.careerTrackId),
+		]);
+		const clearedOverview = buildDiagnosticCvOverviewDeterministic({
+			cvAsset: null,
+			cvText: null,
+			existingSourceFile: null,
+			trackContext: {
+				careerTrack,
+				activePack,
+				rootSkills,
+				skillMapNodes: existingReport.skillMapNodes,
+			},
+		});
+		clearedReportCvComparison = buildDiagnosticCvComparison({
+			cvAsset: null,
+			cvTextAvailable: false,
+			cvUsedInAnalysis: false,
+			cvText: null,
+			aiClaimedSkills: [],
+			skillMapNodes: existingReport.skillMapNodes,
+			overviewResult: clearedOverview,
+		});
+	}
+
 	await db.transaction(async (tx) => {
 		await tx
 			.update(enrollments)
@@ -959,6 +1074,15 @@ export async function deleteDiagnosticCv(
 				onboardingState: nextOnboardingState,
 			})
 			.where(eq(enrollments.id, enrollment.id));
+
+		if (existingReport && clearedReportCvComparison) {
+			await tx
+				.update(diagnosticReports)
+				.set({
+					cvComparison: clearedReportCvComparison,
+				})
+				.where(eq(diagnosticReports.id, existingReport.id));
+		}
 
 		await recordAuditLog(
 			{
@@ -1942,14 +2066,21 @@ export async function getDiagnosticReport(
 		const needsCvEnrichment =
 			Boolean(enrollment.cvAsset) &&
 			!isCvAssetExpired(enrollment.cvAsset as CvAssetJson) &&
-			(!persisted.cvComparison?.extractedDetails ||
+			(!persisted.cvComparison?.overview ||
+				!persisted.cvComparison?.extractedDetails ||
 				persisted.cvComparison.items.length === 0);
-		const cachedCvText = needsCvEnrichment
-			? await getCachedCvText(
-					enrollment.id,
-					enrollment.cvAsset?.extractedTextCacheKey,
-				)
-			: null;
+		const [cachedCvText, rkpTechStackTexts] = await Promise.all([
+			needsCvEnrichment
+				? getCachedCvText(
+						enrollment.id,
+						enrollment.cvAsset?.extractedTextCacheKey,
+						enrollment.cvAsset?.extractedTextDigest,
+					)
+				: Promise.resolve(null),
+			!persisted.cvComparison?.overview
+				? loadTrackRkpTextsForCvOverview(persisted.packId || activePack?.id)
+				: Promise.resolve(undefined),
+		]);
 
 		return mapPersistedDiagnosticReport({
 			report: persisted,
@@ -1960,6 +2091,7 @@ export async function getDiagnosticReport(
 			rootSkills,
 			cvAsset: enrollment.cvAsset ?? null,
 			cachedCvText,
+			rkpTechStackTexts,
 			missingEvaluationQuestionNumbers,
 			initialSkillMap,
 			readinessBaseline,
