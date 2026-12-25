@@ -233,23 +233,27 @@ export const PROMPT_REGISTRY: {
 } = {
 	diagnostic_skill_gap: {
 		workflow: "diagnostic_skill_gap",
-		promptVersion: "2.1.0",
+		promptVersion: "2.3.0",
 		tier: "reasoning",
-		maxOutputTokens: 2200,
-		maxDynamicInputTokens: 2400,
+		maxOutputTokens: 2800,
+		maxDynamicInputTokens: 2600,
 		quotaBucket: "general",
 		cacheable: false,
 		outputSchema: diagnosticSkillGapV2OutputSchema,
 		staticWorkflowInstructions: [
-			"TASK: Evaluate a learner's initial free diagnostic assessment and optional CV text against the Role Knowledge Pack.",
+			"TASK: Evaluate a learner's initial free diagnostic assessment and optional CV text against the selected Career Track's Role Knowledge Pack, Skill Hierarchy, and Approved Scoring Guide (Feature 2, Step 4).",
 			"INSTRUCTIONS:",
 			"1. Evaluate EVERY item in answeredQuestions (including later questions such as Q6, Q7, and Q8) using the approved Scoring Guide levels 0, 33.33, 66.67, and 100, preserving each item's exact questionId, questionNumber, skillNodeId, and areaId.",
-			"2. Never grade unansweredQuestions, never invent missing technical findings, and never include unassessed areas or unanswered questions in priorities.",
-			"3. Populate priorities ONLY for assessed questions with actual weaknesses or concept gaps (score < 66.67). Return priorities: [] when all assessed answers demonstrate sufficient proficiency.",
-			"4. Communication findings must cite observable written clarity, structure, and reasoning only.",
-			"5. Populate skillSeedScores only for assessed root skill UUIDs, covering every assessed skill across all answeredQuestions.",
-			"6. CV SKILL EXTRACTION: When Extracted CV Summary is provided, populate cvClaimedSkills with up to 8 concise technical skills explicitly written in the CV, mapping each to the closest assessmentArea (matchedAreaId, matchedSkillNodeId) or null if outside this track. NEVER fabricate skills absent from the CV, and NEVER let CV claims influence question scores, proficiency levels, or skillSeedScores. When no Extracted CV Summary is provided, return cvClaimedSkills: [].",
-			"7. Treat diagnostic output as an initial baseline estimate, never professional verification.",
+			"2. Never grade unansweredQuestions, never invent missing technical findings, and never include unassessed areas or skipped questions in strengthItems, skillGapItems, findings, or priorities.",
+			"3. STRENGTHS (strengthItems, 0–5 items): Include ONLY specific technical strengths clearly demonstrated in submitted answers. Combine related strengths across multiple answers into a single item and avoid repetition. Use a short, meaningful skill title (2–5 words, e.g. 'Data Cleaning', 'REST API Design') and one concise, beginner-friendly sentence addressing the learner directly with 'You' (e.g. 'You correctly explained how to identify missing values and remove duplicate records.'). NEVER fabricate strengths when answers are incorrect, vague, superficial, or lack technical evidence—return strengthItems: [] and set findings.strengths.headline to 'No assessed strengths yet' with questionNumbers: [].",
+			"4. SKILL GAPS (skillGapItems, 0–10 items, ordered most important first): Generate specific, concept-level skill gaps rather than broad curriculum categories or mechanically combined phrases. A single weak answer may reveal multiple distinct concept-level gaps (for example, 'Defining an ML Problem', 'Selecting Evaluation Metrics', and 'Validating Model Results'). Each gap must have a short, specific, beginner-friendly title (2–5 words) and one concise, grammatically correct sentence addressing the learner directly with 'You' that explains what they misunderstood, missed, or failed to explain (e.g. 'You didn't clearly explain what your model should predict or what problem it should solve.'). Combine duplicate findings across multiple answers so the same concept is never repeated. Classify each item with category ('weak_concept', 'missing_knowledge', 'incorrect_understanding', or 'practical_gap'). Keep broad curriculum skill categories for the Initial Skill Map and actionable next-step recommendations for priorities. Return skillGapItems: [] when all assessed answers demonstrate solid proficiency.",
+			"5. FORBIDDEN GENERIC & INTERNAL LANGUAGE: Never output generic praise or meta-evaluation labels such as 'Prompt Responsiveness', 'Provided direct responses to the diagnostic prompt', 'Attempted the question', or internal evaluation jargon ('diagnostic prompt', 'scoring guide', 'rubric', 'required concepts', 'normalized score'). Write plain, encouraging, specific technical feedback that a learner can immediately understand.",
+			"6. PER-QUESTION NOTES: Write each question's strengthNote, improvementNote, and communicationNote in direct, beginner-friendly 'You' phrasing grounded in that answer. Set strengthNote to null if the answer did not demonstrate a genuine technical strength; set improvementNote to null if no meaningful gap exists; set communicationNote to null unless there is an observable clarity or structure observation in the written answer.",
+			"7. PRIORITIES (priorities, 0–5 items): Populate priorities ONLY for assessed questions with actual weaknesses or concept gaps (score < 66.67). Combine related gaps under the same skill. Write whatToImprove, whyItMatters, and practiceNext in clear, learner-facing language with concrete next steps. Return priorities: [] when all assessed answers demonstrate sufficient proficiency.",
+			"8. ALIGN LEGACY FINDINGS: Keep findings.strengths, findings.needsImprovement, findings.missingConcept, and findings.communication consistent with strengthItems, skillGapItems, and observable written communication. When no strength exists, set findings.strengths.headline = 'No assessed strengths yet' and questionNumbers = []. When no gap exists, set findings.needsImprovement.headline = 'No major gaps identified' and questionNumbers = [].",
+			"9. Populate skillSeedScores only for assessed root skill UUIDs, covering every assessed skill across all answeredQuestions.",
+			"10. CV SKILL EXTRACTION: When Extracted CV Summary is provided, populate cvClaimedSkills with up to 8 concise technical skills explicitly written in the CV, mapping each to the closest assessmentArea (matchedAreaId, matchedSkillNodeId) or null if outside this track. NEVER fabricate skills absent from the CV, and NEVER treat CV-listed skills as demonstrated proficiency or let CV claims influence question scores, strengthItems, skillGapItems, or skillSeedScores. When no Extracted CV Summary is provided, return cvClaimedSkills: [].",
+			"11. Treat diagnostic output as an initial baseline estimate, never professional verification.",
 		].join("\n"),
 		buildDynamicUserContent: (input, { redactPii }) => {
 			const parts: string[] = [];
@@ -272,10 +276,13 @@ export const PROMPT_REGISTRY: {
 				parts.push(`Extracted CV Summary:\n${maybeRedact(compact, redactPii)}`);
 			}
 			const formattedResponses = input.answeredQuestions
-				.map(
-					(r) =>
-						`Q${r.questionNumber} [questionId=${r.questionId}, skillNodeId=${r.skillNodeId}, areaId=${r.areaId}]: ${r.prompt}\nRequired Concepts: ${r.requiredConcepts.join(", ")}\nLearner Answer: ${maybeRedact(r.learnerAnswer, redactPii)}\nReference: ${r.referenceAnswer}`,
-				)
+				.map((r) => {
+					const misconceptions =
+						r.commonMisconceptions.length > 0
+							? `\nCommon Misconceptions: ${r.commonMisconceptions.join("; ")}`
+							: "";
+					return `Q${r.questionNumber} [questionId=${r.questionId}, skillNodeId=${r.skillNodeId}, areaId=${r.areaId}, topic=${r.topic}]: ${r.prompt}\nRequired Concepts: ${r.requiredConcepts.join(", ")}${misconceptions}\nLearner Answer: ${maybeRedact(r.learnerAnswer, redactPii)}\nReference: ${r.referenceAnswer}`;
+				})
 				.join("\n\n");
 			const unanswered = input.unansweredQuestions
 				.map(
@@ -292,8 +299,13 @@ export const PROMPT_REGISTRY: {
 			return parts.join("\n\n");
 		},
 		sandboxGenerator: (input, rag) => {
-			const rootSkills = rag.retrievedSkillNodes.filter(
-				(n) => n.nodeType === "skill",
+			const areaTitleById = new Map(
+				input.assessmentAreas.map((area) => [area.id, area.title]),
+			);
+			const skillNameById = new Map(
+				rag.retrievedSkillNodes
+					.filter((n) => n.nodeType === "skill")
+					.map((n) => [n.id, n.name]),
 			);
 			const extractSandboxCvSkills = () => {
 				if (!input.cvText?.trim()) {
@@ -319,21 +331,32 @@ export const PROMPT_REGISTRY: {
 				});
 			};
 
+			const formatList = (items: string[]): string => {
+				if (items.length === 0) return "";
+				if (items.length === 1) return items[0] ?? "";
+				if (items.length === 2) return `${items[0]} and ${items[1]}`;
+				return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+			};
+
 			if (input.answeredQuestions.length === 0) {
 				return {
 					overallScore: null,
 					summary:
-						"No answers were submitted, so this diagnostic provides no assessed baseline.",
+						"No answers were submitted, so this diagnostic provides no assessed baseline yet.",
 					questionEvaluations: [],
+					strengthItems: [],
+					skillGapItems: [],
 					findings: {
 						strengths: {
-							headline: "No assessed strengths",
-							detail: "No questions were answered.",
+							headline: "No assessed strengths yet",
+							detail:
+								"No questions were answered, so no technical strengths were evaluated.",
 							questionNumbers: [],
 						},
 						needsImprovement: {
 							headline: "No weakness ranking",
-							detail: "Unanswered questions are not treated as incorrect.",
+							detail:
+								"Skipped questions remain unassessed and do not count against you.",
 							questionNumbers: [],
 						},
 						missingConcept: {
@@ -342,9 +365,9 @@ export const PROMPT_REGISTRY: {
 							questionNumbers: [],
 						},
 						communication: {
-							headline: "No communication findings",
+							headline: "No communication review",
 							detail:
-								"No written answers were available for observable communication review.",
+								"No written answers were submitted for observable communication review.",
 							questionNumbers: [],
 						},
 					},
@@ -353,11 +376,20 @@ export const PROMPT_REGISTRY: {
 					cvClaimedSkills: [],
 				};
 			}
+
 			const questionEvaluations = input.answeredQuestions.map((question) => {
 				const overlap = computeKeywordOverlapScore(
 					question.learnerAnswer,
 					question.requiredConcepts,
 				);
+				const hasDemonstratedConcept =
+					overlap.matched.length > 0 && overlap.score >= 33.33;
+				const hasMissingConcepts = overlap.missing.length > 0;
+				const wordCount = question.learnerAnswer
+					.trim()
+					.split(/\s+/)
+					.filter(Boolean).length;
+
 				return {
 					questionId: question.questionId,
 					questionNumber: question.questionNumber,
@@ -366,19 +398,24 @@ export const PROMPT_REGISTRY: {
 					score: overlap.score,
 					correctlyExplained: overlap.matched,
 					missingOrIncorrect: overlap.missing,
-					strengthNote: overlap.matched[0]
-						? `Addressed ${overlap.matched[0]}.`
+					strengthNote: hasDemonstratedConcept
+						? `You correctly explained ${formatList(overlap.matched.slice(0, 2))}.`
 						: null,
-					improvementNote: overlap.missing[0]
-						? `Strengthen ${overlap.missing[0]}.`
-						: null,
+					improvementNote: hasMissingConcepts
+						? `You did not yet cover ${formatList(overlap.missing.slice(0, 2))} in your answer.`
+						: overlap.score < 66.67
+							? `Your explanation of ${question.topic} needs more technical depth and a concrete example.`
+							: null,
 					communicationNote:
-						question.learnerAnswer.trim().length >= 80
-							? "The submitted response is sufficiently detailed for a clear explanation."
-							: "The submitted response could be more structured and include a concrete example.",
+						wordCount >= 18
+							? "You structured your written explanation clearly."
+							: wordCount >= 6
+								? "Your answer was brief; adding a short step-by-step example would make your reasoning clearer."
+								: null,
 					referenceExplanation: question.referenceAnswer,
 				};
 			});
+
 			const totalCount = questionEvaluations.length;
 			const baseScore = Math.min(
 				92,
@@ -407,71 +444,254 @@ export const PROMPT_REGISTRY: {
 				);
 			}
 
-			const strongSkillIds = new Set(
-				questionEvaluations
-					.filter((q) => q.score >= 66.67)
-					.map((q) => q.skillNodeId),
+			// Synthesize combined, non-repetitive strengthItems per skill
+			const strengthBuckets = new Map<
+				string,
+				{
+					title: string;
+					skillNodeId: string;
+					areaId: string;
+					concepts: string[];
+					questionNumbers: number[];
+				}
+			>();
+			for (const ev of questionEvaluations) {
+				if (ev.correctlyExplained.length === 0 || ev.score < 33.33) {
+					continue;
+				}
+				const qMeta = input.answeredQuestions.find(
+					(q) => q.questionId === ev.questionId,
+				);
+				const title = (
+					qMeta?.topic ||
+					areaTitleById.get(ev.areaId) ||
+					skillNameById.get(ev.skillNodeId) ||
+					ev.areaId
+				).slice(0, 80);
+				const existing = strengthBuckets.get(ev.skillNodeId);
+				if (existing) {
+					existing.concepts.push(...ev.correctlyExplained);
+					existing.questionNumbers.push(ev.questionNumber);
+				} else {
+					strengthBuckets.set(ev.skillNodeId, {
+						title,
+						skillNodeId: ev.skillNodeId,
+						areaId: ev.areaId,
+						concepts: [...ev.correctlyExplained],
+						questionNumbers: [ev.questionNumber],
+					});
+				}
+			}
+			const strengthItems = Array.from(strengthBuckets.values())
+				.slice(0, 5)
+				.map((bucket) => {
+					const uniqueConcepts = Array.from(new Set(bucket.concepts)).slice(
+						0,
+						3,
+					);
+					return {
+						title: bucket.title,
+						detail: `You correctly explained ${formatList(uniqueConcepts)}.`,
+						skillNodeId: bucket.skillNodeId,
+						areaId: bucket.areaId,
+						questionNumbers: Array.from(new Set(bucket.questionNumbers)).sort(
+							(a, b) => a - b,
+						),
+					};
+				});
+
+			// Synthesize prioritized, concept-level skillGapItems (a single weak answer may yield multiple distinct concept gaps)
+			const toConceptTitle = (raw: string): string => {
+				const cleaned = raw
+					.replace(/^(?:missing|lacks?|no|without)\s+/i, "")
+					.replace(/[.;:]+$/, "")
+					.trim();
+				const words = cleaned.split(/\s+/).slice(0, 5);
+				return words
+					.map((word) =>
+						/^[A-Z0-9]{2,}$/.test(word)
+							? word
+							: word.charAt(0).toUpperCase() + word.slice(1),
+					)
+					.join(" ")
+					.slice(0, 80);
+			};
+
+			const rawSandboxGaps: Array<{
+				title: string;
+				detail: string;
+				category:
+					| "weak_concept"
+					| "missing_knowledge"
+					| "incorrect_understanding"
+					| "practical_gap";
+				skillNodeId: string;
+				areaId: string;
+				lowestScore: number;
+				questionNumbers: number[];
+			}> = [];
+			const seenSandboxGapKeys = new Map<string, number>();
+
+			const sortedWeakEvals = [...questionEvaluations]
+				.filter((ev) => ev.score < 66.67)
+				.sort(
+					(a, b) => a.score - b.score || a.questionNumber - b.questionNumber,
+				);
+
+			for (const ev of sortedWeakEvals) {
+				const qMeta = input.answeredQuestions.find(
+					(q) => q.questionId === ev.questionId,
+				);
+				const fallbackTitle = (
+					qMeta?.topic ||
+					areaTitleById.get(ev.areaId) ||
+					skillNameById.get(ev.skillNodeId) ||
+					ev.areaId
+				).slice(0, 80);
+
+				if (ev.missingOrIncorrect.length > 0) {
+					for (const missingConcept of ev.missingOrIncorrect.slice(0, 3)) {
+						const title = toConceptTitle(missingConcept) || fallbackTitle;
+						const key = title.toLowerCase();
+						const existingIdx = seenSandboxGapKeys.get(key);
+						if (existingIdx !== undefined) {
+							const existing = rawSandboxGaps[existingIdx];
+							if (
+								existing &&
+								!existing.questionNumbers.includes(ev.questionNumber)
+							) {
+								existing.questionNumbers.push(ev.questionNumber);
+								existing.lowestScore = Math.min(existing.lowestScore, ev.score);
+							}
+							continue;
+						}
+						seenSandboxGapKeys.set(key, rawSandboxGaps.length);
+						rawSandboxGaps.push({
+							title,
+							detail: `You didn't explain ${missingConcept.trim().replace(/[.;]+$/, "")} in your answer.`,
+							category:
+								ev.score === 0
+									? "incorrect_understanding"
+									: "missing_knowledge",
+							skillNodeId: ev.skillNodeId,
+							areaId: ev.areaId,
+							lowestScore: ev.score,
+							questionNumbers: [ev.questionNumber],
+						});
+					}
+				} else {
+					const key = fallbackTitle.toLowerCase();
+					const existingIdx = seenSandboxGapKeys.get(key);
+					if (existingIdx !== undefined) {
+						const existing = rawSandboxGaps[existingIdx];
+						if (
+							existing &&
+							!existing.questionNumbers.includes(ev.questionNumber)
+						) {
+							existing.questionNumbers.push(ev.questionNumber);
+						}
+					} else {
+						seenSandboxGapKeys.set(key, rawSandboxGaps.length);
+						rawSandboxGaps.push({
+							title: fallbackTitle,
+							detail: `You didn't provide enough technical detail to show clear understanding of ${fallbackTitle}.`,
+							category:
+								ev.score === 0 ? "incorrect_understanding" : "weak_concept",
+							skillNodeId: ev.skillNodeId,
+							areaId: ev.areaId,
+							lowestScore: ev.score,
+							questionNumbers: [ev.questionNumber],
+						});
+					}
+				}
+			}
+
+			const skillGapItems = rawSandboxGaps.slice(0, 8).map((gap) => ({
+				title: gap.title,
+				detail: gap.detail,
+				category: gap.category,
+				skillNodeId: gap.skillNodeId,
+				areaId: gap.areaId,
+				questionNumbers: [...gap.questionNumbers].sort((a, b) => a - b),
+			}));
+
+			const firstStrength = strengthItems[0];
+			const firstGap = skillGapItems[0];
+			const commNotes = questionEvaluations.filter((q) =>
+				Boolean(q.communicationNote),
 			);
-			const topSkills = rootSkills
-				.filter((s) => strongSkillIds.has(s.id))
-				.slice(0, 2)
-				.map((s) => s.name);
 
 			return {
 				overallScore: baseScore,
-				summary: `Initial diagnostic baseline for ${rag.careerTrackName}: ${baseScore}/100.`,
+				summary: `Initial diagnostic baseline for ${rag.careerTrackName} based on ${totalCount} answered ${totalCount === 1 ? "question" : "questions"}.`,
 				questionEvaluations,
+				strengthItems,
+				skillGapItems,
 				findings: {
-					strengths: {
-						headline:
-							topSkills.length > 0
-								? `Foundational familiarity in ${topSkills.join(", ")}`
-								: "Initial technical strengths",
-						detail: "Based on concepts demonstrated in submitted answers.",
-						questionNumbers: questionEvaluations
-							.filter((q) => q.score >= 66.67)
-							.map((q) => q.questionNumber),
-					},
-					needsImprovement: {
-						headline: "Deeper evidence is needed",
-						detail:
-							"Strengthen explanations with concrete examples and trade-offs.",
-						questionNumbers: questionEvaluations
-							.filter((q) => q.score < 66.67)
-							.map((q) => q.questionNumber),
-					},
-					missingConcept: {
-						headline: "Concept gaps observed",
-						detail:
-							"Missing concepts were inferred only from submitted answers.",
-						questionNumbers: questionEvaluations
-							.filter((q) => q.missingOrIncorrect.length > 0)
-							.map((q) => q.questionNumber),
-					},
-					communication: {
-						headline: "Written communication",
-						detail:
-							"Comments are based only on observable structure and explanatory detail.",
-						questionNumbers: questionEvaluations.map((q) => q.questionNumber),
-					},
+					strengths: firstStrength
+						? {
+								headline: firstStrength.title,
+								detail: firstStrength.detail,
+								questionNumbers: strengthItems.flatMap(
+									(item) => item.questionNumbers,
+								),
+							}
+						: {
+								headline: "No assessed strengths yet",
+								detail:
+									"Your submitted answers did not yet show enough technical evidence of a clear strength.",
+								questionNumbers: [],
+							},
+					needsImprovement: firstGap
+						? {
+								headline: firstGap.title,
+								detail: firstGap.detail,
+								questionNumbers: skillGapItems.flatMap(
+									(item) => item.questionNumbers,
+								),
+							}
+						: {
+								headline: "No major gaps identified",
+								detail: "Your assessed answers met baseline proficiency.",
+								questionNumbers: [],
+							},
+					missingConcept: firstGap
+						? {
+								headline: firstGap.title,
+								detail: firstGap.detail,
+								questionNumbers: firstGap.questionNumbers,
+							}
+						: {
+								headline: "No missing concepts inferred",
+								detail:
+									"No major missing concepts were observed in your submitted answers.",
+								questionNumbers: [],
+							},
+					communication:
+						commNotes.length > 0
+							? {
+									headline: "Written explanation clarity",
+									detail:
+										commNotes[0]?.communicationNote ??
+										"Your written explanations were reviewed for clarity.",
+									questionNumbers: commNotes.map((q) => q.questionNumber),
+								}
+							: {
+									headline: "No communication review",
+									detail:
+										"Your answers were too brief to evaluate written technical communication.",
+									questionNumbers: [],
+								},
 				},
-				priorities: [...questionEvaluations]
-					.filter((q) => q.score < 66.67)
-					.sort(
-						(a, b) => a.score - b.score || a.questionNumber - b.questionNumber,
-					)
-					.slice(0, 5)
-					.map((q) => ({
-						skillNodeId: q.skillNodeId,
-						areaId: q.areaId,
-						title: `Improve ${q.areaId}`,
-						whatToImprove:
-							q.missingOrIncorrect.join(", ") || "Technical explanation",
-						whyItMatters: "This concept is foundational for the target role.",
-						practiceNext:
-							"Complete a focused Career Quest mission and explain the concept with a concrete example.",
-						questionNumbers: [q.questionNumber],
-					})),
+				priorities: skillGapItems.slice(0, 5).map((gap) => ({
+					skillNodeId: gap.skillNodeId,
+					areaId: gap.areaId,
+					title: gap.title,
+					whatToImprove: gap.detail,
+					whyItMatters: `Building solid mastery in ${gap.title} is important for ${rag.careerTrackName} work.`,
+					practiceNext: `Practice explaining ${gap.title} step by step using a concrete real-world example.`,
+					questionNumbers: gap.questionNumbers,
+				})),
 				skillSeedScores,
 				cvClaimedSkills: extractSandboxCvSkills(),
 			};

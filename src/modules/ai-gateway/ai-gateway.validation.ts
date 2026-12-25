@@ -30,6 +30,27 @@ export const diagnosticSkillGapOutputSchema = z.object({
 	}),
 });
 
+export const diagnosticFeedbackItemSchema = z.object({
+	title: z.string().min(1).max(80),
+	detail: z.string().min(1).max(320),
+	skillNodeId: z.uuid().nullable().default(null),
+	areaId: z.string().min(1).max(80).nullable().default(null),
+	questionNumbers: z.array(z.number().int().positive()).default([]),
+});
+
+export const diagnosticSkillGapItemSchema = diagnosticFeedbackItemSchema.extend(
+	{
+		category: z
+			.enum([
+				"weak_concept",
+				"missing_knowledge",
+				"incorrect_understanding",
+				"practical_gap",
+			])
+			.default("weak_concept"),
+	},
+);
+
 export const diagnosticSkillGapV2OutputSchema = z.object({
 	overallScore: z.number().min(0).max(100).nullable(),
 	summary: z.string().min(1).max(600),
@@ -50,6 +71,8 @@ export const diagnosticSkillGapV2OutputSchema = z.object({
 			}),
 		)
 		.default([]),
+	strengthItems: z.array(diagnosticFeedbackItemSchema).max(6).default([]),
+	skillGapItems: z.array(diagnosticSkillGapItemSchema).max(10).default([]),
 	findings: z.object({
 		strengths: z.object({
 			headline: z.string(),

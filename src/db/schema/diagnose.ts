@@ -46,11 +46,39 @@ export type DiagnosticFindingItemJson = z.infer<
 	typeof diagnosticFindingItemJsonSchema
 >;
 
+export const diagnosticReportFeedbackItemJsonSchema = z.object({
+	title: z.string().min(1).max(80),
+	detail: z.string().min(1).max(320),
+	category: z
+		.enum([
+			"weak_concept",
+			"missing_knowledge",
+			"incorrect_understanding",
+			"practical_gap",
+		])
+		.optional(),
+	skillNodeId: z.uuid().nullable().optional(),
+	areaId: z.string().min(1).max(80).nullable().optional(),
+	questionNumbers: z.array(z.number().int().positive()).default([]),
+});
+
+export type DiagnosticReportFeedbackItemJson = z.infer<
+	typeof diagnosticReportFeedbackItemJsonSchema
+>;
+
 export const diagnosticFindingJsonSchema = z.object({
 	strengths: diagnosticFindingItemJsonSchema,
 	needsImprovement: diagnosticFindingItemJsonSchema,
 	missingConcept: diagnosticFindingItemJsonSchema,
 	communication: diagnosticFindingItemJsonSchema,
+	strengthItems: z
+		.array(diagnosticReportFeedbackItemJsonSchema)
+		.max(6)
+		.optional(),
+	skillGapItems: z
+		.array(diagnosticReportFeedbackItemJsonSchema)
+		.max(10)
+		.optional(),
 });
 
 export type DiagnosticFindingJson = z.infer<typeof diagnosticFindingJsonSchema>;

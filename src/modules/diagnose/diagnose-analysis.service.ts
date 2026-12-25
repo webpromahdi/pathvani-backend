@@ -36,6 +36,10 @@ import {
 import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
 import { resolveDiagnosticMissionConfig } from "./diagnose-config.service.js";
 import { buildDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
+import {
+	sanitizeDiagnosticFindings,
+	sanitizeQuestionFeedbackNotes,
+} from "./diagnose-feedback.helper.js";
 import { rankDiagnosticPriorities } from "./diagnose-priorities.service.js";
 import { buildDiagnosticSkillMapNodes } from "./diagnose-skill-map.service.js";
 
@@ -500,6 +504,8 @@ export async function runDiagnosticAnalysis(params: {
 				summary:
 					"No answers were submitted, so this diagnostic provides no assessed baseline yet. Unanswered questions are not treated as incorrect.",
 				questionEvaluations: [],
+				strengthItems: [],
+				skillGapItems: [],
 				findings: {
 					strengths: {
 						headline: "No assessed strengths yet",
@@ -534,7 +540,7 @@ export async function runDiagnosticAnalysis(params: {
 				generatorMode,
 				provider: null,
 				model: null,
-				promptVersion: "2.1.0",
+				promptVersion: "2.3.0",
 			};
 		} else {
 			const aiInput: DiagnosticSkillGapInput = {
@@ -629,7 +635,7 @@ export async function runDiagnosticAnalysis(params: {
 			}
 		}
 
-		const persistedQuestionFeedback = challengeMappings.map((mapping) => {
+		const rawPersistedQuestionFeedback = challengeMappings.map((mapping) => {
 			const evaluation = evaluationByQuestionId.get(mapping.challenge.id);
 			if (!evaluation) {
 				return {
@@ -666,6 +672,9 @@ export async function runDiagnosticAnalysis(params: {
 				referenceExplanation: evaluation.referenceExplanation,
 			};
 		});
+		const persistedQuestionFeedback = sanitizeQuestionFeedbackNotes(
+			rawPersistedQuestionFeedback,
+		);
 
 		const skillMapNodes = buildDiagnosticSkillMapNodes({
 			assessmentAreas,
@@ -707,7 +716,7 @@ export async function runDiagnosticAnalysis(params: {
 			aiData.overallScore === null
 				? null
 				: roundTo2(Math.max(0, Math.min(100, aiData.overallScore)));
-		const persistedFindings = {
+		const rawFindings = {
 			strengths: {
 				kind: "strengths" as const,
 				label: "Your strengths",
@@ -749,6 +758,13 @@ export async function runDiagnosticAnalysis(params: {
 				),
 			},
 		};
+		const persistedFindings = sanitizeDiagnosticFindings({
+			answeredCount: answeredQuestions.length,
+			questionFeedback: persistedQuestionFeedback,
+			rawFindings,
+			rawStrengthItems: aiData.strengthItems,
+			rawSkillGapItems: aiData.skillGapItems,
+		});
 		// Only areas with 0 answered questions are unassessed areas (prevents contradicting ranked priorities)
 		const persistedUnassessedAreas = skillMapNodes
 			.filter(
@@ -788,14 +804,21 @@ export async function runDiagnosticAnalysis(params: {
 			aiSuggestedPriorities: aiData.priorities,
 		});
 		const legacyStrengths =
-			aiData.strengths ?? aiData.findings.strengths.detail;
+			persistedFindings.strengthItems &&
+			persistedFindings.strengthItems.length > 0
+				? persistedFindings.strengthItems.map(
+						(item) => `${item.title}: ${item.detail}`,
+					)
+				: [persistedFindings.strengths.detail];
 		const legacyWeak =
-			aiData.weakConcepts ?? aiData.findings.needsImprovement.detail;
-		const legacyMissing =
-			aiData.missingKnowledge ?? aiData.findings.missingConcept.detail;
-		const legacyCommunication = aiData.communicationNotes ?? [
-			aiData.findings.communication.detail,
-		];
+			persistedFindings.skillGapItems &&
+			persistedFindings.skillGapItems.length > 0
+				? persistedFindings.skillGapItems.map(
+						(item) => `${item.title}: ${item.detail}`,
+					)
+				: [persistedFindings.needsImprovement.detail];
+		const legacyMissing = [persistedFindings.missingConcept.detail];
+		const legacyCommunication = [persistedFindings.communication.detail];
 		const legacyPriorities = ranked.priorities.map(
 			(priority) => `${priority.title}: ${priority.practiceNext}`,
 		);
@@ -885,13 +908,11 @@ export async function runDiagnosticAnalysis(params: {
 						score: overallScore ?? 0,
 						correctlyExplained: aiData.correctlyExplained ?? [],
 						missingOrIncorrect: aiData.missingOrIncorrect ?? [],
-						strength: aiData.strength ?? aiData.findings.strengths.detail,
-						improvementPoint:
-							aiData.improvementPoint ??
-							aiData.findings.needsImprovement.detail,
+						strength: persistedFindings.strengths.detail,
+						improvementPoint: persistedFindings.needsImprovement.detail,
 						referenceExplanation:
 							aiData.referenceExplanation ??
-							aiData.findings.missingConcept.detail,
+							persistedFindings.missingConcept.detail,
 						recommendedAction: legacyPriorities[0],
 						skillGapReport: {
 							strengths: Array.isArray(legacyStrengths)

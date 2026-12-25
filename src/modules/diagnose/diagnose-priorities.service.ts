@@ -391,10 +391,19 @@ export function rankDiagnosticPriorities(
 				weakest?.topic?.trim() ||
 				skill?.name ||
 				areaId;
+			const aiWhatToImprove = matchedAi?.whatToImprove?.trim();
+			const primaryImprovementNote = improvementNotes[0]?.trim();
 			const whatToImprove =
+				(aiWhatToImprove && /^you\b|^your\b/i.test(aiWhatToImprove)
+					? aiWhatToImprove
+					: null) ||
+				(primaryImprovementNote &&
+				/^you\b|^your\b/i.test(primaryImprovementNote)
+					? primaryImprovementNote
+					: null) ||
 				uniqueMissing.join("; ") ||
 				improvementNotes.join("; ") ||
-				matchedAi?.whatToImprove?.trim() ||
+				aiWhatToImprove ||
 				`Strengthen core concepts and technical reasoning in ${weakest?.topic || skill?.name || title}.`;
 			const whyItMatters =
 				matchedAi?.whyItMatters?.trim() ||
