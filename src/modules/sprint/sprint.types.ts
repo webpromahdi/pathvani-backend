@@ -27,6 +27,7 @@ export type IsoWeekdayNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type SprintPace = "relaxed" | "standard" | "intensive";
 export type PreparationGoal =
 	| "balanced"
+	| "weak_areas"
 	| "fundamentals"
 	| "problem_solving"
 	| "interview_performance"

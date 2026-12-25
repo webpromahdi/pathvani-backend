@@ -747,6 +747,8 @@ export function assembleFullSprintWeekResponse(
 		decaySuspendedByPassExpiry: expiredPass,
 	};
 
+	const paceLabel =
+		prefs.preferredPace === "relaxed" ? "light" : prefs.preferredPace;
 	const resolvedWhy: SprintWhyThisSprintJson = whyThisSprint ??
 		latestGeneration?.whyThisSprint ?? {
 			summary: hasGeneratedPlan
@@ -754,7 +756,7 @@ export function assembleFullSprintWeekResponse(
 				: `Complete Sprint Setup to generate a personalized ${careerTrack.name} weekly plan.`,
 			reasons: hasGeneratedPlan
 				? [
-						`Scheduled for ${prefs.preferredStudyDays.length} days (${prefs.totalWeeklyMinutes} min/week) at a ${prefs.preferredPace} pace.`,
+						`Scheduled for ${prefs.preferredStudyDays.length} days (${prefs.totalWeeklyMinutes} min/week) at a ${paceLabel} pace.`,
 					]
 				: [],
 			evidenceSources: hasGeneratedPlan

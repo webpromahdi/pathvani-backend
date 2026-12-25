@@ -25,6 +25,7 @@ export const MAX_DAILY_MINUTES = 240;
 
 const VALID_PREPARATION_GOALS: ReadonlySet<PreparationGoal> = new Set([
 	"balanced",
+	"weak_areas",
 	"fundamentals",
 	"problem_solving",
 	"interview_performance",

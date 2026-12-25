@@ -91,6 +91,7 @@ export const sprintPreferencesBodySchema = z
 		preferredPace: z.enum(["relaxed", "standard", "intensive"]),
 		preparationGoal: z.enum([
 			"balanced",
+			"weak_areas",
 			"fundamentals",
 			"problem_solving",
 			"interview_performance",
@@ -162,6 +163,7 @@ export const generateSprintBodySchema = z
 		preparationGoal: z
 			.enum([
 				"balanced",
+				"weak_areas",
 				"fundamentals",
 				"problem_solving",
 				"interview_performance",
@@ -306,6 +308,7 @@ export const updateSprintScheduleBodySchema = z
 		preparationGoal: z
 			.enum([
 				"balanced",
+				"weak_areas",
 				"fundamentals",
 				"problem_solving",
 				"interview_performance",

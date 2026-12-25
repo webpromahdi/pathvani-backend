@@ -294,6 +294,230 @@ test("deterministic scheduler enforces strict per-day minute caps, excludes unas
 	);
 });
 
+test("preparation pace controls intensity while preparation goals meaningfully shape activity prioritization and insufficient evidence falls back to foundational prep", () => {
+	const monday = "2026-12-21";
+	const weekBounds = getDhakaWeekBoundsForDate(
+		{
+			passStartedAt: new Date("2026-12-21T00:00:00+06:00"),
+			createdAt: new Date("2026-12-21T00:00:00+06:00"),
+		},
+		monday,
+	);
+
+	const baseInput = {
+		careerTrack: {
+			id: "c1000000-0000-4000-8000-000000000001",
+			name: "Machine Learning Engineer",
+			slug: "machine-learning-engineer",
+		},
+		packVersion: "1.0.0",
+		weekBounds,
+		todayDhaka: monday,
+		passExpiryDate: "2027-03-21",
+		batchId: null,
+		userId: "u1000000-0000-4000-8000-000000000001",
+		assessedWeakSkills: [
+			{
+				skillNodeId: "a1000000-0000-4000-8000-000000000001",
+				name: "Model Evaluation",
+				slug: "model-evaluation",
+				status: "needs_improvement",
+				isMustHave: true,
+				masteryScore: 30,
+				freshnessFactor: 1,
+				priorityScore: 85,
+			},
+			{
+				skillNodeId: "a1000000-0000-4000-8000-000000000002",
+				name: "Feature Engineering",
+				slug: "feature-engineering",
+				status: "developing",
+				isMustHave: true,
+				masteryScore: 55,
+				freshnessFactor: 1,
+				priorityScore: 70,
+			},
+		],
+		unassessedSkills: [],
+		missingCheckpoints: [],
+		reviewTargets: [
+			{
+				nodeId: "a1000000-0000-4000-8000-000000000001",
+				skillName: "Model Evaluation",
+				title: "Targeted Review: Model Evaluation",
+				source: "diagnostic_priority",
+				priority: 75,
+			},
+		],
+		approvedMissions: [],
+		rootSkillByNodeId: new Map(),
+		passedMissionIds: new Set<string>(),
+		scheduledInterviewsInWeek: [],
+		activePausedDates: new Set<string>(),
+		lockedDates: new Set<string>(),
+		peerPracticeEnabled: true,
+		professionalMockInterviewUnlocked: false,
+		preMentorThreshold: 51,
+	};
+
+	const lightBalanced = buildDeterministicWeeklySchedule({
+		...baseInput,
+		preferences: {
+			preferredStudyDays: [1, 2, 3, 4, 5],
+			dailyMinutes: 45,
+			dailyMinuteOverrides: {},
+			preferredPace: "relaxed",
+			preparationGoal: "balanced",
+			upcomingInterviewDate: null,
+		},
+	});
+	const intensiveBalanced = buildDeterministicWeeklySchedule({
+		...baseInput,
+		preferences: {
+			preferredStudyDays: [1, 2, 3, 4, 5],
+			dailyMinutes: 45,
+			dailyMinuteOverrides: {},
+			preferredPace: "intensive",
+			preparationGoal: "balanced",
+			upcomingInterviewDate: null,
+		},
+	});
+	const lightTasks = lightBalanced.days.flatMap((d) => d.plannedTasks);
+	const intensiveTasks = intensiveBalanced.days.flatMap((d) => d.plannedTasks);
+
+	// Light has zero daily quests & zero independent challenges on balanced, while Intensive includes both
+	assert.equal(
+		lightTasks.filter((t) => t.taskType === "daily_quest").length,
+		0,
+	);
+	assert.equal(
+		lightTasks.filter((t) => t.taskType === "independent_challenge").length,
+		0,
+	);
+	assert.ok(
+		intensiveTasks.filter((t) => t.taskType === "independent_challenge")
+			.length > 0,
+	);
+	assert.ok(
+		intensiveTasks.filter((t) => t.taskType === "daily_quest").length > 0,
+	);
+	// All days strictly stay within their 45 min cap
+	for (const day of [...lightBalanced.days, ...intensiveBalanced.days]) {
+		const sum = day.plannedTasks.reduce(
+			(acc, t) => acc + (t.estimatedMinutes ?? 0),
+			0,
+		);
+		assert.ok(sum <= day.plannedBudgetMinutes);
+	}
+
+	// Goal comparison on identical Standard pace & 45-min daily budget
+	const weakAreasPlan = buildDeterministicWeeklySchedule({
+		...baseInput,
+		preferences: {
+			preferredStudyDays: [1, 2, 3, 4, 5],
+			dailyMinutes: 45,
+			dailyMinuteOverrides: {},
+			preferredPace: "standard",
+			preparationGoal: "weak_areas",
+			upcomingInterviewDate: null,
+		},
+	});
+	const interviewPlan = buildDeterministicWeeklySchedule({
+		...baseInput,
+		preferences: {
+			preferredStudyDays: [1, 2, 3, 4, 5],
+			dailyMinutes: 45,
+			dailyMinuteOverrides: {},
+			preferredPace: "standard",
+			preparationGoal: "interview_performance",
+			upcomingInterviewDate: null,
+		},
+	});
+	const problemSolvingPlan = buildDeterministicWeeklySchedule({
+		...baseInput,
+		preferences: {
+			preferredStudyDays: [1, 2, 3, 4, 5],
+			dailyMinutes: 45,
+			dailyMinuteOverrides: {},
+			preferredPace: "standard",
+			preparationGoal: "problem_solving",
+			upcomingInterviewDate: null,
+		},
+	});
+
+	const weakTasks = weakAreasPlan.days.flatMap((d) => d.plannedTasks);
+	const interviewTasks = interviewPlan.days.flatMap((d) => d.plannedTasks);
+	const problemTasks = problemSolvingPlan.days.flatMap((d) => d.plannedTasks);
+
+	assert.ok(
+		weakTasks.some((t) => t.taskType === "targeted_review"),
+		"Improve weak areas should prioritize targeted review for diagnostic gaps",
+	);
+	assert.equal(
+		weakTasks.some((t) => t.taskType === "peer_interview"),
+		false,
+		"Improve weak areas should not auto-add optional peer interviews over weak-area remediation",
+	);
+	assert.ok(
+		interviewTasks.some((t) => t.taskType === "peer_interview"),
+		"Interview preparation should prioritize peer mock interview when enabled",
+	);
+	assert.equal(
+		interviewTasks.some((t) => t.taskType === "mentor_interview"),
+		false,
+		"Professional mock interview must remain gated when not unlocked",
+	);
+	assert.ok(
+		problemTasks.filter((t) => t.taskType === "independent_challenge").length >
+			weakTasks.filter((t) => t.taskType === "independent_challenge").length,
+		"Practical problem solving should schedule more independent hands-on challenges than weak areas",
+	);
+
+	// Insufficient assessment evidence -> foundational preparation without mislabeling unassessed skills as weaknesses
+	const foundationalPlan = buildDeterministicWeeklySchedule({
+		...baseInput,
+		assessedWeakSkills: [],
+		reviewTargets: [],
+		unassessedSkills: [
+			{
+				skillNodeId: "a1000000-0000-4000-8000-000000000010",
+				name: "Optional MLOps",
+				slug: "optional-mlops",
+				isMustHave: false,
+			},
+			{
+				skillNodeId: "a1000000-0000-4000-8000-000000000011",
+				name: "Core Supervised Learning",
+				slug: "core-supervised-learning",
+				isMustHave: true,
+			},
+		],
+		preferences: {
+			preferredStudyDays: [1, 2, 3],
+			dailyMinutes: 45,
+			dailyMinuteOverrides: {},
+			preferredPace: "standard",
+			preparationGoal: "weak_areas",
+			upcomingInterviewDate: null,
+		},
+	});
+	const foundationalTasks = foundationalPlan.days.flatMap(
+		(d) => d.plannedTasks,
+	);
+	assert.ok(
+		foundationalTasks.some((t) => t.taskType === "diagnostic_review"),
+		"Foundational plan should start with diagnostic skill map review",
+	);
+	assert.ok(
+		foundationalTasks.some((t) => t.skillName === "Core Supervised Learning"),
+		"Foundational plan should prioritize must-have core skills first",
+	);
+	assert.equal(
+		foundationalPlan.whyThisSprint.summary.toLowerCase().includes("weakness"),
+		false,
+	);
+});
+
 test("rebalanceRemainingWeekDays preserves completed tasks, pauses, and dayVisualState classifies all variants", () => {
 	assert.equal(
 		deriveSprintDayVisualState(

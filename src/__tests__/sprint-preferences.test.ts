@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { IntakeProfileJson } from "../db/schema/enrollment.js";
+import { sprintPreferencesBodySchema } from "../modules/sprint/sprint.validation.js";
 import {
 	computeTotalWeeklyMinutes,
 	mergeSprintPreferencesIntoIntakeProfile,
 	normalizeSprintPreferencesFromEnrollment,
 } from "../modules/sprint/sprint-preferences.helper.js";
-import { sprintPreferencesBodySchema } from "../modules/sprint/sprint.validation.js";
 import { addDaysToDateKey, getDhakaDateString } from "../utils/dhaka-date.js";
 
 let server: import("node:http").Server | undefined;
@@ -141,6 +141,17 @@ test("sprintPreferencesBodySchema enforces weekday, duration, override subset, a
 		upcomingInterviewDate: todayDhaka,
 	});
 	assert.equal(valid.success, true);
+
+	// Valid with weak_areas goal (2x2 Sprint Setup option)
+	const weakAreas = sprintPreferencesBodySchema.safeParse({
+		preferredStudyDays: [1, 2, 3, 4, 5],
+		dailyMinutes: 45,
+		dailyMinuteOverrides: { "2": 60 },
+		preferredPace: "relaxed",
+		preparationGoal: "weak_areas",
+		upcomingInterviewDate: null,
+	});
+	assert.equal(weakAreas.success, true);
 
 	// Valid all 7 days with null interview date
 	const allSeven = sprintPreferencesBodySchema.safeParse({
