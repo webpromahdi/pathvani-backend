@@ -58,7 +58,10 @@ import {
 	resolveDiagnosticPrioritiesView,
 	resolveDiagnosticPriorityEmptyReason,
 } from "../modules/diagnose/diagnose-priorities.service.js";
-import { buildDiagnosticSkillMapNodes } from "../modules/diagnose/diagnose-skill-map.service.js";
+import {
+	buildDiagnosticSkillMapNodes,
+	enrichDiagnosticSkillMapNodes,
+} from "../modules/diagnose/diagnose-skill-map.service.js";
 import { buildDiagnosticSummaryFromReport } from "../modules/enrollment/diagnostic-summary.helper.js";
 import { AppError } from "../utils/app-error.js";
 
@@ -2525,4 +2528,281 @@ test("CV text cache rejects stale entries on digest mismatch and SandboxStorageA
 		expectedSha,
 	);
 	await sandbox.deleteFile(uploaded.cloudinaryPublicId);
+});
+
+test("Skill Map enrichment distinguishes assessed, skipped, outside_test_coverage, and insufficient_evidence while preserving curriculum identity and clamping Mastered", () => {
+	const trackId = "c1000000-0000-4000-8000-000000000001";
+	const topicId1 = "20000000-0000-4000-8000-000000000001";
+	const topicId2 = "20000000-0000-4000-8000-000000000002";
+
+	const allNodes: SkillNode[] = [
+		makeRootSkill(0, {
+			slug: "s01-ml-problem-framing-and-engineering-lifecycle",
+			name: "ML Problem Framing and Engineering Lifecycle",
+			description:
+				"Translate a product need into a feasible ML task and success criteria.",
+			assessmentAreaKey: "s01-ml-problem-framing-and-engineering-lifecycle",
+			isMustHave: true,
+		}),
+		makeRootSkill(1, {
+			slug: "s02-python-numpy-mathematics-and-probability",
+			name: "Python, NumPy, Mathematics and Probability",
+			description: "Python, NumPy, linear algebra, probability, gradients.",
+			assessmentAreaKey: "s02-python-numpy-mathematics-and-probability",
+			isMustHave: true,
+		}),
+		makeRootSkill(2, {
+			slug: "s03-threat-landscape-mitre",
+			name: "Threat Landscape, MITRE ATT\\&CK and Threat Intelligence",
+			description:
+				"Interpret threat indicators. Work domains: Phishing, malware, ATT\\&CK tactics, IOCs.",
+			assessmentAreaKey: "s03-threat-landscape-mitre",
+			isMustHave: false,
+		}),
+		makeRootSkill(3, {
+			slug: "s04-model-evaluation-validation-and-optimization",
+			name: "Model Evaluation, Validation and Optimization",
+			description: "Measure generalization, choose thresholds and tune safely.",
+			assessmentAreaKey: "s04-model-evaluation-validation-and-optimization",
+			isMustHave: false,
+		}),
+		makeRootSkill(4, {
+			slug: "s05-deep-learning-and-pytorch",
+			name: "Deep Learning and PyTorch",
+			description: "Implement a small neural network and diagnose training.",
+			assessmentAreaKey: "s05-deep-learning-and-pytorch",
+			isMustHave: false,
+		}),
+		{
+			id: topicId1,
+			careerTrackId: trackId,
+			parentId: SKILL_IDS[0],
+			nodeType: "topic",
+			slug: "s01-core",
+			name: "ML Problem Framing and Engineering Lifecycle — Core Chapter",
+			description: null,
+			icon: null,
+			assessmentAreaKey: null,
+			sortOrder: 1,
+			isMustHave: true,
+			isCheckpointRequired: true,
+			weight: "0.00",
+			createdAt: NOW,
+			updatedAt: NOW,
+		},
+		{
+			id: "30000000-0000-4000-8000-000000000001",
+			careerTrackId: trackId,
+			parentId: topicId1,
+			nodeType: "concept",
+			slug: "target-variables",
+			name: "Target variables and prediction horizon",
+			description: null,
+			icon: null,
+			assessmentAreaKey: null,
+			sortOrder: 1,
+			isMustHave: true,
+			isCheckpointRequired: false,
+			weight: "0.00",
+			createdAt: NOW,
+			updatedAt: NOW,
+		},
+		{
+			id: "30000000-0000-4000-8000-000000000002",
+			careerTrackId: trackId,
+			parentId: topicId1,
+			nodeType: "concept",
+			slug: "success-criteria",
+			name: "Success criteria",
+			description: null,
+			icon: null,
+			assessmentAreaKey: null,
+			sortOrder: 2,
+			isMustHave: true,
+			isCheckpointRequired: false,
+			weight: "0.00",
+			createdAt: NOW,
+			updatedAt: NOW,
+		},
+		{
+			id: topicId2,
+			careerTrackId: trackId,
+			parentId: SKILL_IDS[4],
+			nodeType: "topic",
+			slug: "s05-core",
+			name: "Deep Learning and PyTorch — Core Chapter",
+			description: null,
+			icon: null,
+			assessmentAreaKey: null,
+			sortOrder: 1,
+			isMustHave: false,
+			isCheckpointRequired: false,
+			weight: "0.00",
+			createdAt: NOW,
+			updatedAt: NOW,
+		},
+		{
+			id: "30000000-0000-4000-8000-000000000003",
+			careerTrackId: trackId,
+			parentId: topicId2,
+			nodeType: "concept",
+			slug: "autograd",
+			name: "Backpropagation and autograd",
+			description: null,
+			icon: null,
+			assessmentAreaKey: null,
+			sortOrder: 1,
+			isMustHave: false,
+			isCheckpointRequired: false,
+			weight: "0.00",
+			createdAt: NOW,
+			updatedAt: NOW,
+		},
+	];
+
+	const enriched = enrichDiagnosticSkillMapNodes({
+		nodes: [
+			{
+				areaId: "s01-ml-problem-framing-and-engineering-lifecycle",
+				skillNodeId: SKILL_IDS[0],
+				title: "ML Problem Framing and Engineering Lifecycle",
+				icon: "code",
+				proficiency: "needs_improvement",
+				estimate: 20,
+				questionNumbers: [1],
+				answeredQuestionNumbers: [1],
+				unassessedQuestionNumbers: [],
+			},
+			{
+				areaId: "s02-python-numpy-mathematics-and-probability",
+				skillNodeId: SKILL_IDS[1],
+				title: "Python, NumPy, Mathematics and Probability",
+				icon: "code",
+				proficiency: "not_assessed",
+				estimate: null,
+				questionNumbers: [2],
+				answeredQuestionNumbers: [],
+				unassessedQuestionNumbers: [2],
+			},
+			{
+				areaId: "s03-threat-landscape-mitre",
+				skillNodeId: SKILL_IDS[2],
+				title: "Threat Landscape, MITRE ATT\\&CK and Threat Intelligence",
+				icon: "shield",
+				proficiency: "mastered", // Must be clamped to proficient
+				estimate: 92,
+				questionNumbers: [3],
+				answeredQuestionNumbers: [3],
+				unassessedQuestionNumbers: [],
+			},
+			{
+				areaId: "s04-model-evaluation-validation-and-optimization",
+				skillNodeId: SKILL_IDS[3],
+				title: "Model Evaluation, Validation and Optimization",
+				icon: "code",
+				proficiency: "not_assessed",
+				estimate: null,
+				questionNumbers: [4],
+				answeredQuestionNumbers: [4], // Answered, yet no evaluation score -> insufficient_evidence
+				unassessedQuestionNumbers: [],
+			},
+			{
+				areaId: "s05-deep-learning-and-pytorch",
+				skillNodeId: SKILL_IDS[4],
+				title: "Deep Learning and PyTorch",
+				icon: "code",
+				proficiency: "not_assessed",
+				estimate: 0, // Must be sanitized to null for unassessed!
+				questionNumbers: [],
+				answeredQuestionNumbers: [],
+				unassessedQuestionNumbers: [],
+			},
+		],
+		assessmentAreas: [],
+		allTrackSkillNodes: allNodes,
+		rkpChunks: [
+			{
+				sectionType: "proficiency_expectation",
+				skillCode: "S02",
+				skillNodeId: SKILL_IDS[1],
+				content:
+					"Beginner: Use Python, NumPy arrays, and basic probability. Intermediate: Debug vectorized operations.",
+			},
+		],
+		questionFeedback: [
+			makeFeedback(1, 0, "assessed", 20, {
+				areaId: "s01-ml-problem-framing-and-engineering-lifecycle",
+				correctlyExplained: [],
+				missingOrIncorrect: [
+					"Relies solely on ad-hoc manual checks",
+					"Missing target variable and success metric",
+				],
+				strengthNote: null,
+				improvementNote: null,
+				referenceExplanation: "SECRET_REFERENCE_ANSWER_NEVER_EXPOSE",
+			}),
+			makeFeedback(3, 2, "assessed", 92, {
+				areaId: "s03-threat-landscape-mitre",
+				correctlyExplained: ["ATT&CK tactics", "behavioral indicators"],
+				strengthNote:
+					"You accurately connected ATT&CK tactics to behavioral detection.",
+				improvementNote: null,
+				referenceExplanation: "SECRET_REFERENCE_ANSWER_2",
+			}),
+		],
+	});
+
+	assert.equal(enriched.length, 5);
+
+	// 1. Assessed needs_improvement: concise display name, original identity intact, evidence feedback without reference answer
+	const mlNode = enriched[0];
+	assert.equal(
+		mlNode?.areaId,
+		"s01-ml-problem-framing-and-engineering-lifecycle",
+	);
+	assert.equal(mlNode?.skillNodeId, SKILL_IDS[0]);
+	assert.equal(mlNode?.displayName, "ML Problem Framing");
+	assert.equal(mlNode?.assessmentStatus, "assessed");
+	assert.equal(mlNode?.proficiency, "needs_improvement");
+	assert.equal(mlNode?.unassessedReason, null);
+	assert.ok(mlNode?.feedback && /manual checks/i.test(mlNode.feedback));
+	assert.equal(mlNode?.feedback?.includes("SECRET_REFERENCE_ANSWER"), false);
+	assert.ok((mlNode?.keyTopics?.length ?? 0) >= 2);
+
+	// 2. Skipped question: RKP proficiency fallback replaces raw keyword list description
+	const pyNode = enriched[1];
+	assert.equal(pyNode?.displayName, "Python, NumPy & Mathematics");
+	assert.equal(pyNode?.assessmentStatus, "skipped");
+	assert.equal(pyNode?.estimate, null);
+	assert.equal(pyNode?.feedback, null);
+	assert.equal(
+		pyNode?.unassessedReason,
+		"You skipped the question for this area.",
+	);
+	assert.match(pyNode?.description ?? "", /Use Python, NumPy arrays/i);
+	assert.ok((pyNode?.keyTopics ?? []).some((t) => /NumPy/i.test(t)));
+
+	// 3. Mastered clamped to proficient; markdown escape cleaned (uses "and" to avoid double ampersand with ATT&CK)
+	const threatNode = enriched[2];
+	assert.equal(threatNode?.displayName, "Threat Landscape and MITRE ATT&CK");
+	assert.equal(threatNode?.assessmentStatus, "assessed");
+	assert.equal(threatNode?.proficiency, "proficient");
+	assert.match(threatNode?.feedback ?? "", /ATT&CK tactics/);
+
+	// 4. Answered without evaluation -> insufficient_evidence
+	const evalNode = enriched[3];
+	assert.equal(evalNode?.assessmentStatus, "insufficient_evidence");
+	assert.equal(evalNode?.proficiency, "not_assessed");
+	assert.equal(evalNode?.estimate, null);
+	assert.equal(evalNode?.feedback, null);
+	assert.match(evalNode?.unassessedReason ?? "", /enough assessment evidence/i);
+
+	// 5. Outside test coverage -> never gets estimate 0
+	const dlNode = enriched[4];
+	assert.equal(dlNode?.displayName, "Deep Learning & PyTorch");
+	assert.equal(dlNode?.assessmentStatus, "outside_test_coverage");
+	assert.equal(dlNode?.proficiency, "not_assessed");
+	assert.equal(dlNode?.estimate, null);
+	assert.equal(dlNode?.feedback, null);
+	assert.match(dlNode?.unassessedReason ?? "", /wasn't covered/i);
 });
