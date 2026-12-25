@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
@@ -36,6 +37,7 @@ import {
 import { mapMasteryScoreToStatus } from "../scoring/mastery.service.js";
 import { resolveDiagnosticMissionConfig } from "./diagnose-config.service.js";
 import { buildDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
+import { analyzeDiagnosticCvOverview } from "./diagnose-cv-overview.service.js";
 import {
 	sanitizeDiagnosticFindings,
 	sanitizeQuestionFeedbackNotes,
@@ -173,6 +175,7 @@ async function resolveEffectiveCvTextForAnalysis(
 	const cached = await getCachedCvText(
 		enrollment.id,
 		cvAsset.extractedTextCacheKey,
+		cvAsset.extractedTextDigest,
 	);
 	if (cached) {
 		return cached;
@@ -204,8 +207,24 @@ async function resolveEffectiveCvTextForAnalysis(
 		) {
 			return undefined;
 		}
+		const downloadedBuffer = Buffer.from(arrayBuffer);
+		if (
+			typeof cvAsset.fileSize === "number" &&
+			downloadedBuffer.byteLength !== cvAsset.fileSize
+		) {
+			return undefined;
+		}
+		if (cvAsset.fileSha256) {
+			const downloadedSha256 = crypto
+				.createHash("sha256")
+				.update(downloadedBuffer)
+				.digest("hex");
+			if (downloadedSha256 !== cvAsset.fileSha256.toLowerCase()) {
+				return undefined;
+			}
+		}
 		const redacted = await extractRedactedCvText(
-			Buffer.from(arrayBuffer),
+			downloadedBuffer,
 			cvAsset.mimeType as AllowedCvMimeType,
 		);
 		if (!redacted) return undefined;
@@ -823,6 +842,19 @@ export async function runDiagnosticAnalysis(params: {
 			(priority) => `${priority.title}: ${priority.practiceNext}`,
 		);
 
+		const cvOverviewResult = await analyzeDiagnosticCvOverview({
+			actorUserId: params.enrollment.userId,
+			enrollmentId: params.enrollment.id,
+			cvAsset: params.enrollment.cvAsset ?? null,
+			cvText: effectiveCvText ?? null,
+			trackContext: {
+				careerTrack,
+				activePack: pinnedPack,
+				rootSkills,
+				skillMapNodes,
+			},
+		});
+
 		const cvComparison = buildDiagnosticCvComparison({
 			cvAsset: params.enrollment.cvAsset ?? null,
 			cvTextAvailable: Boolean(effectiveCvText),
@@ -831,6 +863,7 @@ export async function runDiagnosticAnalysis(params: {
 			cvText: effectiveCvText,
 			aiClaimedSkills: aiData.cvClaimedSkills ?? [],
 			skillMapNodes,
+			overviewResult: cvOverviewResult,
 		});
 
 		const scoringConfig = await getActiveConfiguration(

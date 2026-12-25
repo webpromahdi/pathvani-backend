@@ -168,6 +168,10 @@ export const cvAssetJsonSchema = z.object({
 	url: z.url(),
 	fileName: z.string(),
 	fileSize: z.number().int().nonnegative().optional(),
+	fileSha256: z
+		.string()
+		.regex(/^[a-f0-9]{64}$/i)
+		.optional(),
 	mimeType: z.string().max(120).optional(),
 	accessMode: z.enum(["authenticated", "sandbox", "public_legacy"]).optional(),
 	extractionStatus: z.enum(["extracted", "unavailable"]).optional(),

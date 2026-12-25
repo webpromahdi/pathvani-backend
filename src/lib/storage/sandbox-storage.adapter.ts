@@ -18,6 +18,8 @@ import {
 
 interface StoredSandboxFile {
 	asset: CvAssetJson;
+	buffer: Buffer;
+	fileSha256: string;
 	sizeBytes: number;
 	mimeType: string;
 }
@@ -53,11 +55,15 @@ export class SandboxStorageAdapter implements FileStorageAdapter {
 
 	async uploadCv(input: PreparedCvUpload): Promise<CvAssetJson> {
 		const fullPublicId = `${input.folder}/${input.publicId}`;
+		const fileSha256 =
+			input.fileSha256 ??
+			crypto.createHash("sha256").update(input.buffer).digest("hex");
 		const asset = cvAssetJsonSchema.parse({
 			cloudinaryPublicId: fullPublicId,
 			url: `https://sandbox-storage.pathvani.local/${encodeURI(fullPublicId)}`,
 			fileName: input.sanitizedFileName,
 			fileSize: input.buffer.byteLength,
+			fileSha256,
 			mimeType: input.mimeType,
 			accessMode: "sandbox",
 			uploadedAt: input.uploadedAt.toISOString(),
@@ -66,6 +72,8 @@ export class SandboxStorageAdapter implements FileStorageAdapter {
 
 		sandboxStore.set(fullPublicId, {
 			asset,
+			buffer: Buffer.from(input.buffer),
+			fileSha256,
 			sizeBytes: input.buffer.byteLength,
 			mimeType: input.mimeType,
 		});
@@ -105,6 +113,11 @@ export class SandboxStorageAdapter implements FileStorageAdapter {
 
 	hasFile(publicId: string): boolean {
 		return sandboxStore.has(publicId);
+	}
+
+	getStoredBuffer(publicId: string): Buffer | null {
+		const stored = sandboxStore.get(publicId);
+		return stored ? Buffer.from(stored.buffer) : null;
 	}
 
 	clearAll(): void {

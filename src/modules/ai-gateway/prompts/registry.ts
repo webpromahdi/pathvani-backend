@@ -11,6 +11,8 @@ import {
 	aiCoachReplyOutputSchema,
 	type CvAnalysisOutput,
 	cvAnalysisOutputSchema,
+	type DiagnosticCvOverviewOutput,
+	diagnosticCvOverviewOutputSchema,
 	type DiagnosticQuestionSetOutput,
 	type DiagnosticSkillGapV2Output,
 	diagnosticQuestionSetOutputSchema,
@@ -109,6 +111,16 @@ export interface CvAnalysisInput {
 	jobDescription?: string;
 }
 
+export interface DiagnosticCvOverviewInput {
+	cvText: string;
+	careerTrackTitle: string;
+	careerTrackDescription?: string;
+	trackTechnicalSkills: string[];
+	trackSkillNames: string[];
+	groundedSkills: string[];
+	groundedSectionsSummary?: string;
+}
+
 export interface SprintPlanRecommendationsInput {
 	careerTrackTitle: string;
 	preparationGoal:
@@ -151,6 +163,7 @@ export interface AiWorkflowInputMap {
 	peer_feedback_quality: PeerFeedbackQualityInput;
 	ai_coach_reply: AiCoachReplyInput;
 	cv_analysis: CvAnalysisInput;
+	diagnostic_cv_overview: DiagnosticCvOverviewInput;
 	sprint_plan_recommendations: SprintPlanRecommendationsInput;
 }
 
@@ -162,6 +175,7 @@ export interface AiWorkflowOutputMap {
 	peer_feedback_quality: PeerFeedbackQualityOutput;
 	ai_coach_reply: AiCoachReplyOutput;
 	cv_analysis: CvAnalysisOutput;
+	diagnostic_cv_overview: DiagnosticCvOverviewOutput;
 	sprint_plan_recommendations: SprintPlanRecommendationsOutput;
 }
 
@@ -236,7 +250,7 @@ export const PROMPT_REGISTRY: {
 		promptVersion: "2.3.0",
 		tier: "reasoning",
 		maxOutputTokens: 2800,
-		maxDynamicInputTokens: 2600,
+		maxDynamicInputTokens: 3600,
 		quotaBucket: "general",
 		cacheable: false,
 		outputSchema: diagnosticSkillGapV2OutputSchema,
@@ -272,7 +286,7 @@ export const PROMPT_REGISTRY: {
 				parts.push(`Career Track Assessment Areas:\n${areaList}`);
 			}
 			if (input.cvText) {
-				const compact = compactCvText(input.cvText, 1800);
+				const compact = compactCvText(input.cvText, 3500);
 				parts.push(`Extracted CV Summary:\n${maybeRedact(compact, redactPii)}`);
 			}
 			const formattedResponses = input.answeredQuestions
@@ -1183,6 +1197,130 @@ export const PROMPT_REGISTRY: {
 					"Use standard section headings (Experience, Projects, Skills, Education) and single-column text layout.",
 				],
 				groundingCheckPassed: true,
+			};
+		},
+	},
+
+	diagnostic_cv_overview: {
+		workflow: "diagnostic_cv_overview",
+		promptVersion: "1.0.0",
+		tier: "fast",
+		maxOutputTokens: 1200,
+		maxDynamicInputTokens: 2800,
+		quotaBucket: "cv_analysis",
+		cacheable: false,
+		outputSchema: diagnosticCvOverviewOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Produce a structured, beginner-friendly 'Your CV Overview' comparing a learner's uploaded CV text against their selected Career Track's Role Knowledge Pack.",
+			"CRITICAL RULES:",
+			"1. NEVER assume a different or non-technical professional background means an incorrect CV. Career switchers (e.g., Frontend Developer targeting Machine Learning Engineer, or Accounting targeting Backend Developer) have valid CVs (`documentStatus: 'processed'`, `isCareerTransition: true`). Use `documentStatus: 'incorrect_document'` ONLY when the text is clearly NOT a CV/resume (e.g., invoice, receipt, exam paper, essay, recipe, bank statement, raw code dump). Use `documentStatus: 'insufficient_info'` when the file has too little information to determine background or skills.",
+			"2. NEVER fabricate skills, education, work experience, projects, or certifications not literally present in the CV text. Leave empty arrays when absent and set `professionalBackground` to null if unclear.",
+			"3. NEVER generate alignment percentages, match scores, or numeric ratings (no '45% match', no '3/5').",
+			"4. NEVER treat CV-listed or missing skills as evidence of actual proficiency. Skill Test answers alone determine skill levels.",
+			"5. SKILL CATEGORIZATION: Partition ONLY skills literally found in the CV into three mutually exclusive lists: `relevantSkills` (directly core to this Career Track's Role Knowledge Pack), `transferableSkills` (general programming, engineering, analytical, or workflow skills that transfer usefully to this track, e.g., JavaScript/TypeScript/Git/SQL for Machine Learning Engineer), and `otherSkills` (valid CV skills outside this track's core or transferable set, e.g., React.js/Tailwind CSS for Machine Learning Engineer).",
+			"6. SKILLS TO EXPLORE: List 3–6 concise core skill names required by this Career Track's Role Knowledge Pack that were NOT found in the CV. Return [] if `documentStatus` is 'incorrect_document' or if all core track skills are already listed.",
+			"7. ALIGNMENT LEVEL: Choose `strong_alignment` (direct track match), `partial_overlap` (adjacent/partial overlap), `limited_overlap` (distinct tech background with limited/transferable overlap), `unrelated_background` (valid non-overlapping career CV), `early_stage` (fresh graduate or student building initial foundations), or `unable_to_assess` (insufficient_info or incorrect_document).",
+			"8. EXPLANATION: Write 1–2 concise, warm, beginner-friendly sentences for `alignmentExplanation`. For career transitions, reassure the learner that they can keep their CV if they are switching careers (e.g., 'Your CV focuses on frontend development. If you're switching careers, you can keep this CV.').",
+			"9. EXTRACTED SECTIONS: Extract concise, PII-free summaries for `education`, `experience`, `projects`, and `certifications` strictly from the CV text (omit any section not present).",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const compactCv = compactCvText(input.cvText, 7500);
+			const parts = [
+				`Target Career Track: ${input.careerTrackTitle}`,
+				input.careerTrackDescription
+					? `Track Description: ${input.careerTrackDescription}`
+					: null,
+				input.trackTechnicalSkills.length > 0
+					? `Track Technical Skills: ${input.trackTechnicalSkills.join(", ")}`
+					: null,
+				input.trackSkillNames.length > 0
+					? `Role Knowledge Pack Core Skill Nodes: ${input.trackSkillNames.join(", ")}`
+					: null,
+				input.groundedSkills.length > 0
+					? `Pre-detected Grounded CV Skills: ${input.groundedSkills.join(", ")}`
+					: null,
+				input.groundedSectionsSummary
+					? `Pre-detected CV Sections: ${input.groundedSectionsSummary}`
+					: null,
+				`Redacted CV Text:\n${maybeRedact(compactCv, redactPii)}`,
+			].filter((part): part is string => part !== null);
+			return parts.join("\n\n");
+		},
+		sandboxGenerator: (input, rag) => {
+			const lowerCv = input.cvText.toLowerCase();
+			const trackTerms = new Set(
+				[
+					...input.trackTechnicalSkills,
+					...input.trackSkillNames,
+					...rag.retrievedSkillNodes
+						.filter((n) => n.nodeType === "skill")
+						.map((n) => n.name),
+				].map((s) => s.toLowerCase()),
+			);
+			const relevantSkills: string[] = [];
+			const transferableSkills: string[] = [];
+			const otherSkills: string[] = [];
+			for (const skill of input.groundedSkills) {
+				const lower = skill.toLowerCase();
+				if (
+					Array.from(trackTerms).some(
+						(t) => t === lower || t.includes(lower) || lower.includes(t),
+					)
+				) {
+					relevantSkills.push(skill);
+				} else if (
+					[
+						"javascript",
+						"typescript",
+						"python",
+						"git",
+						"sql",
+						"docker",
+						"linux",
+						"rest apis",
+					].includes(lower)
+				) {
+					transferableSkills.push(skill);
+				} else {
+					otherSkills.push(skill);
+				}
+			}
+			const skillsToExplore = (
+				input.trackTechnicalSkills.length > 0
+					? input.trackTechnicalSkills
+					: input.trackSkillNames
+			)
+				.filter((req) => !lowerCv.includes(req.toLowerCase()))
+				.slice(0, 5);
+			const alignmentLevel =
+				relevantSkills.length >= 3
+					? "strong_alignment"
+					: relevantSkills.length >= 1
+						? "partial_overlap"
+						: transferableSkills.length >= 1
+							? "limited_overlap"
+							: "unable_to_assess";
+			return {
+				documentStatus:
+					input.groundedSkills.length > 0 ? "processed" : "insufficient_info",
+				alignmentLevel,
+				professionalBackground: null,
+				alignmentExplanation:
+					relevantSkills.length > 0
+						? `Your CV includes skills that overlap with ${input.careerTrackTitle}. Only your Skill Test answers determine your skill levels.`
+						: `Your CV has limited direct overlap with ${input.careerTrackTitle}. If you're switching careers, you can keep this CV.`,
+				isCareerTransition:
+					relevantSkills.length === 0 &&
+					(transferableSkills.length > 0 || otherSkills.length > 0),
+				isFreshGraduate: false,
+				relevantSkills,
+				transferableSkills,
+				otherSkills,
+				skillsToExplore,
+				education: [],
+				experience: [],
+				projects: [],
+				certifications: [],
 			};
 		},
 	},

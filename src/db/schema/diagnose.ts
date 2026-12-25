@@ -211,16 +211,86 @@ export type DiagnosticCvComparisonItemJson = z.infer<
 >;
 
 export const diagnosticCvExtractedDetailsJsonSchema = z.object({
-	skills: z.array(z.string().min(1).max(120)).max(25).default([]),
-	education: z.array(z.string().min(1).max(200)).max(6).default([]),
-	experience: z.array(z.string().min(1).max(200)).max(6).default([]),
-	projects: z.array(z.string().min(1).max(200)).max(6).default([]),
-	certifications: z.array(z.string().min(1).max(200)).max(6).default([]),
+	skills: z.array(z.string().min(1).max(120)).max(30).default([]),
+	education: z.array(z.string().min(1).max(200)).max(8).default([]),
+	experience: z.array(z.string().min(1).max(200)).max(8).default([]),
+	projects: z.array(z.string().min(1).max(200)).max(8).default([]),
+	certifications: z.array(z.string().min(1).max(200)).max(8).default([]),
 	detectedSections: z.array(z.string().min(1).max(60)).max(10).default([]),
 });
 
 export type DiagnosticCvExtractedDetailsJson = z.infer<
 	typeof diagnosticCvExtractedDetailsJsonSchema
+>;
+
+export const diagnosticCvDocumentStatusEnum = z.enum([
+	"processed",
+	"insufficient_info",
+	"incorrect_document",
+	"parsing_failed",
+	"expired",
+	"not_uploaded",
+]);
+
+export type DiagnosticCvDocumentStatus = z.infer<
+	typeof diagnosticCvDocumentStatusEnum
+>;
+
+export const diagnosticCvAlignmentLevelEnum = z.enum([
+	"strong_alignment",
+	"partial_overlap",
+	"limited_overlap",
+	"unrelated_background",
+	"early_stage",
+	"unable_to_assess",
+]);
+
+export type DiagnosticCvAlignmentLevel = z.infer<
+	typeof diagnosticCvAlignmentLevelEnum
+>;
+
+export const diagnosticCvSkillCategoriesJsonSchema = z.object({
+	relevant: z.array(z.string().min(1).max(120)).max(25).default([]),
+	transferable: z.array(z.string().min(1).max(120)).max(25).default([]),
+	other: z.array(z.string().min(1).max(120)).max(25).default([]),
+});
+
+export type DiagnosticCvSkillCategoriesJson = z.infer<
+	typeof diagnosticCvSkillCategoriesJsonSchema
+>;
+
+export const diagnosticCvSourceFileJsonSchema = z.object({
+	fileName: z.string().min(1).max(200),
+	uploadedAt: z.string().min(1).max(80),
+	expiresAt: z.string().min(1).max(80).nullable().optional(),
+	extractionStatus: z.enum(["extracted", "unavailable"]).nullable().optional(),
+});
+
+export type DiagnosticCvSourceFileJson = z.infer<
+	typeof diagnosticCvSourceFileJsonSchema
+>;
+
+export const diagnosticCvOverviewJsonSchema = z.object({
+	documentStatus: diagnosticCvDocumentStatusEnum,
+	processingLabel: z.string().min(1).max(120),
+	alignmentLevel: diagnosticCvAlignmentLevelEnum,
+	alignmentLabel: z.string().min(1).max(80),
+	professionalBackground: z.string().min(1).max(160).nullable().default(null),
+	targetTrackName: z.string().min(1).max(160),
+	alignmentExplanation: z.string().min(1).max(600),
+	isCareerTransition: z.boolean().default(false),
+	isFreshGraduate: z.boolean().default(false),
+	skillCategories: diagnosticCvSkillCategoriesJsonSchema,
+	skillsToExplore: z.array(z.string().min(1).max(120)).max(15).default([]),
+	skillsToExploreNote: z.string().min(1).max(300).nullable().default(null),
+	totalSkillsCount: z.number().int().min(0).default(0),
+	packId: z.uuid().nullable().optional(),
+	packVersion: z.string().max(40).nullable().optional(),
+	analyzedAt: z.string().max(80).optional(),
+});
+
+export type DiagnosticCvOverviewJson = z.infer<
+	typeof diagnosticCvOverviewJsonSchema
 >;
 
 export const diagnosticCvComparisonJsonSchema = z.object({
@@ -235,6 +305,8 @@ export const diagnosticCvComparisonJsonSchema = z.object({
 	cvUsedInAnalysis: z.boolean().nullable(),
 	items: z.array(diagnosticCvComparisonItemJsonSchema).default([]),
 	extractedDetails: diagnosticCvExtractedDetailsJsonSchema.optional(),
+	overview: diagnosticCvOverviewJsonSchema.optional(),
+	sourceFile: diagnosticCvSourceFileJsonSchema.nullable().optional(),
 	note: z.string().min(1).max(500),
 });
 

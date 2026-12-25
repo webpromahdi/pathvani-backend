@@ -37,6 +37,11 @@ export interface ExpiredCvCleanupResult {
 
 export function getFileStorageAdapter(): FileStorageAdapter {
 	const config = getEnvConfig();
+	// Isolate automated tests from live Cloudinary buckets so test fixtures can
+	// never mix with or overwrite real learner CV assets.
+	if (config.NODE_ENV === "test") {
+		return sandboxAdapter;
+	}
 	if (config.STORAGE_PROVIDER === "cloudinary") {
 		const health = cloudinaryAdapter.healthCheck();
 		if (health.configured) {
@@ -219,10 +224,15 @@ export async function uploadTemporaryCv(
 	const config = getEnvConfig();
 	const randomSuffix = crypto.randomBytes(6).toString("hex");
 	const publicId = `${input.userId}_${input.enrollmentId}_${Date.now()}_${randomSuffix}`;
+	const fileSha256 = crypto
+		.createHash("sha256")
+		.update(input.buffer)
+		.digest("hex");
 
 	const adapter = getFileStorageAdapter();
 	return adapter.uploadCv({
 		buffer: input.buffer,
+		fileSha256,
 		sanitizedFileName,
 		mimeType,
 		publicId,
