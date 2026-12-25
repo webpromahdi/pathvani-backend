@@ -1,9 +1,14 @@
 import type {
 	DiagnosticCvComparisonItemJson,
 	DiagnosticCvComparisonJson,
+	DiagnosticCvExtractedDetailsJson,
 	DiagnosticSkillMapNodeJson,
 } from "../../db/schema/diagnose.js";
 import type { CvAssetJson } from "../../db/schema/enrollment.js";
+import {
+	extractGroundedCvDetails,
+	extractGroundedCvSkills,
+} from "./diagnose-cv-extractor.service.js";
 
 export interface AiCvClaimedSkillInput {
 	skill: string;
@@ -11,7 +16,7 @@ export interface AiCvClaimedSkillInput {
 	matchedSkillNodeId?: string | null;
 }
 
-const MAX_CV_COMPARISON_ITEMS = 8;
+const MAX_CV_COMPARISON_ITEMS = 12;
 
 const SKILL_AREA_HINT_ALIASES: ReadonlyArray<{
 	skillTerms: readonly string[];
@@ -86,10 +91,35 @@ const SKILL_AREA_HINT_ALIASES: ReadonlyArray<{
 			"kubernetes",
 			"ci/cd",
 			"aws",
+			"google cloud",
+			"azure",
+			"terraform",
 			"deployment",
 			"devops",
 		],
-		areaTerms: ["deployment", "operations", "devops"],
+		areaTerms: ["deployment", "operations", "devops", "cloud"],
+	},
+	{
+		skillTerms: [
+			"python",
+			"pandas",
+			"numpy",
+			"scikit-learn",
+			"pytorch",
+			"tensorflow",
+			"machine learning",
+			"deep learning",
+			"nlp",
+			"opencv",
+		],
+		areaTerms: [
+			"python",
+			"data",
+			"preprocessing",
+			"machine learning",
+			"modeling",
+			"prediction",
+		],
 	},
 ];
 
@@ -202,15 +232,29 @@ function mapNodeToTestResult(node: DiagnosticSkillMapNodeJson | null): {
 	}
 }
 
+function hasAnyExtractedDetails(
+	details: DiagnosticCvExtractedDetailsJson | undefined,
+): boolean {
+	if (!details) return false;
+	return (
+		details.skills.length > 0 ||
+		details.education.length > 0 ||
+		details.experience.length > 0 ||
+		details.projects.length > 0 ||
+		details.certifications.length > 0
+	);
+}
+
 /**
  * Deterministically builds the persisted CV-vs-Skill-Test comparison from
- * AI-extracted CV skills and authoritative Skill Test results.
+ * AI-extracted CV skills, grounded CV text extraction, and authoritative Skill Test results.
  * CV claims NEVER determine or boost proficiency levels.
  */
 export function buildDiagnosticCvComparison(params: {
 	cvAsset: CvAssetJson | null;
 	cvTextAvailable: boolean;
 	cvUsedInAnalysis: boolean;
+	cvText?: string | null;
 	aiClaimedSkills: readonly AiCvClaimedSkillInput[];
 	skillMapNodes: readonly DiagnosticSkillMapNodeJson[];
 }): DiagnosticCvComparisonJson {
@@ -218,9 +262,22 @@ export function buildDiagnosticCvComparison(params: {
 		cvAsset,
 		cvTextAvailable,
 		cvUsedInAnalysis,
+		cvText,
 		aiClaimedSkills,
 		skillMapNodes,
 	} = params;
+
+	const trackAreaTitles = skillMapNodes.map((node) => ({
+		title: node.title,
+		areaId: node.areaId,
+	}));
+
+	const groundedDetails = cvText
+		? extractGroundedCvDetails(cvText, trackAreaTitles)
+		: undefined;
+	const groundedSkillMatches = cvText
+		? extractGroundedCvSkills(cvText, trackAreaTitles)
+		: [];
 
 	if (!cvTextAvailable) {
 		const explicitlyUnavailable = cvAsset?.extractionStatus === "unavailable";
@@ -242,20 +299,19 @@ export function buildDiagnosticCvComparison(params: {
 		};
 	}
 
-	if (!cvUsedInAnalysis) {
-		return {
-			status: "cv_not_used",
-			cvTextExtracted: true,
-			cvUsedInAnalysis: false,
-			items: [],
-			note: "No Skill Test answers were submitted to compare against your CV.",
-		};
-	}
+	const combinedClaims: AiCvClaimedSkillInput[] = [
+		...aiClaimedSkills,
+		...groundedSkillMatches.map((match) => ({
+			skill: match.skill,
+			matchedAreaId: null,
+			matchedSkillNodeId: null,
+		})),
+	];
 
 	const seenSkills = new Set<string>();
 	const items: DiagnosticCvComparisonItemJson[] = [];
 
-	for (const claimed of aiClaimedSkills) {
+	for (const claimed of combinedClaims) {
 		const cleanSkill = claimed.skill.trim();
 		if (!cleanSkill) continue;
 		const key = cleanSkill.toLowerCase();
@@ -263,7 +319,17 @@ export function buildDiagnosticCvComparison(params: {
 		seenSkills.add(key);
 
 		const matchedNode = findMatchingSkillNode(claimed, skillMapNodes);
-		const { testResult, questionNumbers } = mapNodeToTestResult(matchedNode);
+		const { testResult, questionNumbers } = cvUsedInAnalysis
+			? mapNodeToTestResult(matchedNode)
+			: {
+					testResult:
+						matchedNode && matchedNode.unassessedQuestionNumbers.length > 0
+							? ("skipped" as const)
+							: ("not_tested" as const),
+					questionNumbers: matchedNode
+						? [...matchedNode.unassessedQuestionNumbers].sort((a, b) => a - b)
+						: [],
+				};
 
 		items.push({
 			skill: cleanSkill,
@@ -280,12 +346,44 @@ export function buildDiagnosticCvComparison(params: {
 		}
 	}
 
+	const mergedSkills = Array.from(
+		new Set([
+			...items.map((item) => item.skill),
+			...(groundedDetails?.skills ?? []),
+		]),
+	);
+	const extractedDetails: DiagnosticCvExtractedDetailsJson | undefined =
+		groundedDetails || mergedSkills.length > 0
+			? {
+					skills: mergedSkills,
+					education: groundedDetails?.education ?? [],
+					experience: groundedDetails?.experience ?? [],
+					projects: groundedDetails?.projects ?? [],
+					certifications: groundedDetails?.certifications ?? [],
+					detectedSections:
+						groundedDetails?.detectedSections ??
+						(mergedSkills.length > 0 ? ["Skills"] : []),
+				}
+			: undefined;
+
+	if (!cvUsedInAnalysis) {
+		return {
+			status: "cv_not_used",
+			cvTextExtracted: true,
+			cvUsedInAnalysis: false,
+			items,
+			...(hasAnyExtractedDetails(extractedDetails) ? { extractedDetails } : {}),
+			note: "No Skill Test answers were submitted to compare against your CV.",
+		};
+	}
+
 	if (items.length === 0) {
 		return {
 			status: "no_cv_skills_detected",
 			cvTextExtracted: true,
 			cvUsedInAnalysis: true,
 			items: [],
+			...(hasAnyExtractedDetails(extractedDetails) ? { extractedDetails } : {}),
 			note: "Your CV text was checked, but no specific technical skills could be clearly identified to compare with this test.",
 		};
 	}
@@ -295,7 +393,103 @@ export function buildDiagnosticCvComparison(params: {
 		cvTextExtracted: true,
 		cvUsedInAnalysis: true,
 		items,
+		...(hasAnyExtractedDetails(extractedDetails) ? { extractedDetails } : {}),
 		note: "Skills listed on your CV are compared with your Skill Test answers. Only your test answers determine skill levels.",
+	};
+}
+
+/**
+ * Truthful read-time enrichment for reports persisted before `extractedDetails`
+ * existed, when redacted CV text is still available in the ephemeral cache.
+ * Never fabricates CV skills or details.
+ */
+export function enrichCvComparisonWithCachedText(params: {
+	comparison: DiagnosticCvComparisonJson;
+	cachedCvText: string | null;
+	skillMapNodes: readonly DiagnosticSkillMapNodeJson[];
+}): DiagnosticCvComparisonJson {
+	const { comparison, cachedCvText, skillMapNodes } = params;
+	if (!cachedCvText?.trim()) {
+		return comparison;
+	}
+	if (
+		comparison.extractedDetails &&
+		hasAnyExtractedDetails(comparison.extractedDetails) &&
+		comparison.items.length > 0
+	) {
+		return comparison;
+	}
+
+	const trackAreaTitles = skillMapNodes.map((node) => ({
+		title: node.title,
+		areaId: node.areaId,
+	}));
+	const groundedDetails = extractGroundedCvDetails(
+		cachedCvText,
+		trackAreaTitles,
+	);
+	const mergedSkills = Array.from(
+		new Set([
+			...comparison.items.map((item) => item.skill),
+			...groundedDetails.skills,
+		]),
+	);
+
+	// If persisted comparison already had items, preserve them and only attach grounded extractedDetails
+	if (comparison.items.length > 0) {
+		return {
+			...comparison,
+			extractedDetails: {
+				...groundedDetails,
+				skills: mergedSkills,
+			},
+		};
+	}
+
+	// If persisted comparison had no items (e.g. legacy report or sparse extraction) while cached CV text exists,
+	// deterministically map grounded CV skills against the persisted skillMapNodes
+	const groundedMatches = extractGroundedCvSkills(
+		cachedCvText,
+		trackAreaTitles,
+	);
+	if (
+		groundedMatches.length === 0 &&
+		!hasAnyExtractedDetails(groundedDetails)
+	) {
+		return comparison;
+	}
+
+	const items: DiagnosticCvComparisonItemJson[] = groundedMatches
+		.slice(0, MAX_CV_COMPARISON_ITEMS)
+		.map((match) => {
+			const matchedNode = findMatchingSkillNode(
+				{ skill: match.skill },
+				skillMapNodes,
+			);
+			const { testResult, questionNumbers } = mapNodeToTestResult(matchedNode);
+			return {
+				skill: match.skill,
+				matchedAreaId: matchedNode?.areaId ?? null,
+				matchedSkillNodeId: matchedNode?.skillNodeId ?? null,
+				matchedAreaTitle: matchedNode?.title ?? null,
+				testResult,
+				questionNumbers,
+			};
+		});
+
+	return {
+		...comparison,
+		status: items.length > 0 ? "compared" : comparison.status,
+		cvTextExtracted: true,
+		items,
+		extractedDetails: {
+			...groundedDetails,
+			skills: mergedSkills,
+		},
+		note:
+			items.length > 0
+				? "Skills listed on your CV are compared with your Skill Test answers. Only your test answers determine skill levels."
+				: comparison.note,
 	};
 }
 

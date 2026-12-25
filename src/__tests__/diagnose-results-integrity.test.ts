@@ -28,8 +28,14 @@ import {
 } from "../modules/diagnose/diagnose-config.service.js";
 import {
 	buildDiagnosticCvComparison,
+	enrichCvComparisonWithCachedText,
 	resolveLegacyDiagnosticCvComparison,
 } from "../modules/diagnose/diagnose-cv-comparison.service.js";
+import { extractGroundedCvDetails } from "../modules/diagnose/diagnose-cv-extractor.service.js";
+import {
+	sanitizeDiagnosticFindings,
+	sanitizeQuestionFeedbackNotes,
+} from "../modules/diagnose/diagnose-feedback.helper.js";
 import {
 	rankDiagnosticPriorities,
 	resolveDiagnosticPrioritiesView,
@@ -1233,4 +1239,596 @@ test("matchQuestionEvaluationsToAnsweredQuestions recovers Q6/Q8 on questionId d
 	});
 	// Only Q6 and Q8 were answered without evaluation; skipped Q5 and Q7 are NOT missing evaluations
 	assert.deepEqual(missing, [6, 8]);
+});
+
+test("DefaultCvTextExtractor resolves per-font ToUnicode CMaps and Tm positioning without cross-font collisions", async () => {
+	const extractor = new DefaultCvTextExtractor();
+
+	// Font F1 maps <0001..0004> -> "Java", Font F2 maps <0001..0006> -> "Python"
+	// Without per-font CMap resolution, F2 would overwrite F1's <0001..0004> glyphs!
+	const cmap1 = zlib.deflateSync(
+		Buffer.from(
+			[
+				"beginbfchar",
+				"<0001> <004A>", // J
+				"<0002> <0061>", // a
+				"<0003> <0076>", // v
+				"<0004> <0053>", // S
+				"<0005> <0063>", // c
+				"<0006> <0072>", // r
+				"<0007> <0069>", // i
+				"<0008> <0070>", // p
+				"<0009> <0074>", // t
+				"endbfchar",
+			].join("\n"),
+			"latin1",
+		),
+	);
+	const cmap2 = zlib.deflateSync(
+		Buffer.from(
+			[
+				"beginbfchar",
+				"<0001> <0050>", // P
+				"<0002> <0079>", // y
+				"<0003> <0074>", // t
+				"<0004> <0068>", // h
+				"<0005> <006F>", // o
+				"<0006> <006E>", // n
+				"endbfchar",
+			].join("\n"),
+			"latin1",
+		),
+	);
+	const contentStream = zlib.deflateSync(
+		Buffer.from(
+			[
+				"BT",
+				"/F1 12 Tf 1 0 0 1 72 720 Tm <0001000200030002000400050006000700080009> Tj",
+				"/F2 12 Tf 1 0 0 1 72 700 Tm <000100020003000400050006> Tj",
+				"ET",
+			].join("\n"),
+			"latin1",
+		),
+	);
+
+	const pdfBuffer = Buffer.concat([
+		Buffer.from(
+			"%PDF-1.7\n1 0 obj\n<< /Type /Page /Resources << /Font << /F1 2 0 R /F2 3 0 R >> >> >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from(
+			"2 0 obj\n<< /Type /Font /ToUnicode 4 0 R >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from(
+			"3 0 obj\n<< /Type /Font /ToUnicode 5 0 R >>\nendobj\n",
+			"latin1",
+		),
+		Buffer.from("4 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"),
+		cmap1,
+		Buffer.from(
+			"\nendstream\nendobj\n5 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		cmap2,
+		Buffer.from(
+			"\nendstream\nendobj\n6 0 obj\n<< /Filter /FlateDecode >>\nstream\n",
+			"latin1",
+		),
+		contentStream,
+		Buffer.from("\nendstream\nendobj\n%%EOF", "latin1"),
+	]);
+
+	const extracted = await extractor.extractText(pdfBuffer, "application/pdf");
+	assert.ok(extracted);
+	assert.match(extracted, /JavaScript/);
+	assert.match(extracted, /Python/);
+});
+
+test("extractGroundedCvDetails and buildDiagnosticCvComparison extract accurate CV details and keep CV skills distinct from test proficiency", () => {
+	const cvText = [
+		"Technical Skills",
+		"JavaScript, TypeScript, React.js, Next.js, Tailwind CSS",
+		"Education",
+		"B.Sc. in Computer Science and Engineering, Dhaka University",
+		"Experience",
+		"Frontend Developer Intern at Acme Labs (2025 - Present)",
+		"Projects",
+		"Built a real-time analytics dashboard with Next.js and Tailwind CSS",
+	].join("\n");
+
+	const details = extractGroundedCvDetails(cvText);
+	assert.deepEqual(details.skills, [
+		"JavaScript",
+		"TypeScript",
+		"React.js",
+		"Next.js",
+		"Tailwind CSS",
+	]);
+	assert.equal(details.education.length, 1);
+	assert.match(details.education[0] ?? "", /Computer Science/);
+	assert.equal(details.experience.length, 1);
+	assert.equal(details.projects.length, 1);
+
+	// Track is Machine Learning Engineer: none of the frontend CV skills were assessed in the test
+	const mlNodes = [
+		{
+			areaId: "checking-predictions",
+			skillNodeId: SKILL_IDS[0],
+			title: "Checking predictions",
+			icon: "code",
+			proficiency: "developing" as const,
+			estimate: 45,
+			questionNumbers: [1],
+			answeredQuestionNumbers: [1],
+			unassessedQuestionNumbers: [],
+		},
+		{
+			areaId: "python-programming",
+			skillNodeId: SKILL_IDS[1],
+			title: "Python programming",
+			icon: "code",
+			proficiency: "not_assessed" as const,
+			estimate: null,
+			questionNumbers: [2],
+			answeredQuestionNumbers: [],
+			unassessedQuestionNumbers: [2],
+		},
+	];
+
+	const comparison = buildDiagnosticCvComparison({
+		cvAsset: {
+			cloudinaryPublicId: "cv/ml",
+			url: "https://example.com/cv.pdf",
+			fileName: "mahdi_cv.pdf",
+			extractionStatus: "extracted",
+			uploadedAt: NOW.toISOString(),
+			expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString(),
+		},
+		cvTextAvailable: true,
+		cvUsedInAnalysis: true,
+		cvText,
+		aiClaimedSkills: [],
+		skillMapNodes: mlNodes,
+	});
+
+	assert.equal(comparison.status, "compared");
+	assert.equal(comparison.items.length, 5);
+	assert.equal(
+		comparison.items.every((item) => item.testResult === "not_tested"),
+		true,
+	);
+	assert.equal(comparison.extractedDetails?.skills.length, 5);
+	assert.equal(comparison.extractedDetails?.education.length, 1);
+
+	// Read-time enrichment recovers details when cached CV text exists on older reports
+	const enriched = enrichCvComparisonWithCachedText({
+		comparison: {
+			status: "legacy_unconfirmed",
+			cvTextExtracted: true,
+			cvUsedInAnalysis: null,
+			items: [],
+			note: "Legacy report",
+		},
+		cachedCvText: cvText,
+		skillMapNodes: mlNodes,
+	});
+	assert.equal(enriched.status, "compared");
+	assert.equal(enriched.items.length, 5);
+	assert.equal(enriched.extractedDetails?.skills.length, 5);
+});
+
+// ============================================================================
+// Feature 2 Step 4: Feedback Quality Guardrails Across All Scenarios & Tracks
+// ============================================================================
+test("Feedback Quality — Incorrect answer strips 'Prompt Responsiveness' and returns empty strengths with specific You-addressed skill gap", () => {
+	const rawFeedback: DiagnosticQuestionFeedbackJson[] = [
+		makeFeedback(1, 0, "assessed", 0, {
+			topic: "ML Problem Framing",
+			correctlyExplained: [],
+			missingOrIncorrect: [
+				"target variable definition",
+				"evaluation metric selection",
+			],
+			strengthNote: "Provided direct responses to the diagnostic prompt.",
+			improvementNote:
+				"You relied only on manual inspection without defining a target variable or evaluation metrics.",
+			communicationNote: null,
+		}),
+		makeFeedback(2, 1, "unassessed", null),
+		makeFeedback(3, 2, "unassessed", null),
+	];
+
+	const sanitizedFeedback = sanitizeQuestionFeedbackNotes(rawFeedback);
+	assert.equal(sanitizedFeedback[0]?.strengthNote, null);
+	assert.deepEqual(sanitizedFeedback[0]?.correctlyExplained, []);
+
+	const findings = sanitizeDiagnosticFindings({
+		answeredCount: 1,
+		questionFeedback: sanitizedFeedback,
+		rawFindings: {
+			strengths: {
+				kind: "strengths",
+				label: "Your strengths",
+				headline: "Prompt Responsiveness",
+				detail: "Provided direct responses to the diagnostic prompt.",
+				questionNumbers: [1],
+			},
+			needsImprovement: {
+				kind: "needs_improvement",
+				label: "Needs improvement",
+				headline: "ML Problem Framing",
+				detail:
+					"You relied only on manual inspection without defining a target variable or evaluation metrics.",
+				questionNumbers: [1],
+			},
+			missingConcept: {
+				kind: "missing_concept",
+				label: "Missing concept",
+				headline: "Target and Metrics",
+				detail:
+					"You did not define the prediction target or evaluation metric.",
+				questionNumbers: [1],
+			},
+			communication: {
+				kind: "communication",
+				label: "Communication",
+				headline: "No communication review",
+				detail: "Not enough written detail.",
+				questionNumbers: [],
+			},
+		},
+		rawStrengthItems: [
+			{
+				title: "Prompt Responsiveness",
+				detail: "Provided direct responses to the diagnostic prompt.",
+				questionNumbers: [1],
+			},
+		],
+		rawSkillGapItems: [
+			{
+				title: "ML Problem Framing",
+				detail:
+					"You relied only on manual inspection without defining a target variable or evaluation metrics.",
+				category: "practical_gap",
+				skillNodeId: SKILL_IDS[0],
+				areaId: "area-1",
+				questionNumbers: [1],
+			},
+			// Attempted skipped question injection must be filtered out
+			{
+				title: "Python & NumPy",
+				detail: "You skipped this question.",
+				category: "missing_knowledge",
+				skillNodeId: SKILL_IDS[1],
+				areaId: "area-2",
+				questionNumbers: [2],
+			},
+		],
+	});
+
+	assert.deepEqual(findings.strengthItems, []);
+	assert.equal(findings.strengths.headline, "No assessed strengths yet");
+	assert.deepEqual(findings.strengths.questionNumbers, []);
+	assert.equal(findings.skillGapItems?.length, 1);
+	assert.equal(findings.skillGapItems?.[0]?.title, "ML Problem Framing");
+	assert.match(findings.skillGapItems?.[0]?.detail ?? "", /^You\b/);
+	assert.deepEqual(findings.skillGapItems?.[0]?.questionNumbers, [1]);
+
+	// Summary helper must never surface "Prompt Responsiveness"
+	const summary = buildDiagnosticSummaryFromReport({
+		report: makePersistedReport({
+			answeredCount: 1,
+			totalQuestions: 3,
+			skippedQuestionNumbers: [2, 3],
+			findings,
+			questionFeedback: sanitizedFeedback,
+			skillMapNodes: [
+				{
+					areaId: "area-1",
+					skillNodeId: SKILL_IDS[0],
+					title: "ML Problem Framing",
+					icon: "code",
+					proficiency: "needs_improvement",
+					estimate: 0,
+					questionNumbers: [1],
+					answeredQuestionNumbers: [1],
+					unassessedQuestionNumbers: [],
+				},
+			],
+		}),
+		diagnostic: {
+			status: "completed",
+			analysisStatus: "completed",
+			answeredCount: 1,
+			totalQuestions: 3,
+			retryEligible: false,
+		},
+		trackTitle: "Machine Learning Engineer",
+	});
+	assert.equal(summary?.strongestSkill, null);
+});
+
+test("Feedback Quality — Complete assessment combines related multi-answer findings without repetition across Career Tracks", () => {
+	const questionFeedback: DiagnosticQuestionFeedbackJson[] = [
+		makeFeedback(1, 0, "assessed", 100, {
+			topic: "Data Cleaning",
+			correctlyExplained: ["missing value handling", "duplicate removal"],
+			strengthNote:
+				"You correctly explained how to identify missing values and remove duplicate records.",
+		}),
+		makeFeedback(2, 0, "assessed", 85, {
+			topic: "Data Cleaning",
+			correctlyExplained: ["outlier inspection"],
+			strengthNote: "You explained how to inspect outliers before training.",
+		}),
+		makeFeedback(3, 1, "assessed", 33.33, {
+			topic: "Model Evaluation",
+			correctlyExplained: [],
+			missingOrIncorrect: ["precision and recall", "class imbalance"],
+			strengthNote: null,
+			improvementNote:
+				"You relied only on accuracy without considering other metrics that could help evaluate your model.",
+		}),
+		makeFeedback(4, 1, "assessed", 33.33, {
+			topic: "Model Evaluation",
+			correctlyExplained: [],
+			missingOrIncorrect: ["F1 score"],
+			strengthNote: null,
+			improvementNote: "You did not mention F1 score for imbalanced datasets.",
+		}),
+	];
+
+	const findings = sanitizeDiagnosticFindings({
+		answeredCount: 4,
+		questionFeedback,
+		rawFindings: null,
+		rawStrengthItems: [
+			{
+				title: "Data Cleaning",
+				detail:
+					"You correctly explained how to identify missing values and remove duplicate records.",
+				skillNodeId: SKILL_IDS[0],
+				areaId: "area-1",
+				questionNumbers: [1],
+			},
+			{
+				title: "Data Cleaning",
+				detail: "You also handled outliers cleanly.",
+				skillNodeId: SKILL_IDS[0],
+				areaId: "area-1",
+				questionNumbers: [2],
+			},
+		],
+		rawSkillGapItems: [
+			{
+				title: "Model Evaluation",
+				detail:
+					"You relied only on accuracy without considering other metrics that could help evaluate your model.",
+				category: "weak_concept",
+				skillNodeId: SKILL_IDS[1],
+				areaId: "area-2",
+				questionNumbers: [3, 4],
+			},
+		],
+	});
+
+	// Deduplicated into 1 combined strength and 1 combined skill gap
+	assert.equal(findings.strengthItems?.length, 1);
+	assert.equal(findings.strengthItems?.[0]?.title, "Data Cleaning");
+	assert.deepEqual(findings.strengthItems?.[0]?.questionNumbers, [1, 2]);
+	assert.equal(findings.skillGapItems?.length, 1);
+	assert.equal(findings.skillGapItems?.[0]?.title, "Model Evaluation");
+	assert.deepEqual(findings.skillGapItems?.[0]?.questionNumbers, [3, 4]);
+});
+
+test("Feedback Quality — Insufficient evidence (0 answers) & sandbox CV separation never treat CV skills as demonstrated proficiency", () => {
+	const rag: RetrievedPackContext = {
+		careerTrackId: "c1000000-0000-4000-8000-000000000001",
+		careerTrackName: "Frontend Developer",
+		careerTrackSlug: "frontend-developer",
+		careerTrackCategory: "engineering",
+		packId: "p1000000-0000-4000-8000-000000000001",
+		packVersion: "1.0.0",
+		ragIndexRef: "rkp:frontend-developer:v1.0.0",
+		scoringGuide: { levels: [], criteria: [], feedbackRequirements: [] },
+		mustHaveSkillIds: [SKILL_IDS[0]],
+		retrievedSkillNodes: [
+			{
+				id: SKILL_IDS[0],
+				parentId: null,
+				nodeType: "skill",
+				name: "React",
+				description: "React fundamentals",
+				isMustHave: true,
+				isCheckpointRequired: true,
+				weight: "30",
+			},
+		],
+		retrievedMissionIds: [],
+		retrievedChunks: [],
+		contextText: "",
+		estimatedTokens: 100,
+		truncated: false,
+	};
+
+	// Zero answers -> empty states
+	const zeroOutput = PROMPT_REGISTRY.diagnostic_skill_gap.sandboxGenerator(
+		{
+			careerTrackTitle: "Frontend Developer",
+			cvText: "Skills: React, TypeScript, Next.js",
+			assessmentAreas: [
+				{
+					id: "react",
+					skillNodeId: SKILL_IDS[0],
+					title: "React",
+					description: "Components & Hooks",
+				},
+			],
+			answeredQuestions: [],
+			unansweredQuestions: [
+				{
+					questionId: "q1",
+					questionNumber: 1,
+					skillNodeId: SKILL_IDS[0],
+					areaId: "react",
+					topic: "React Hooks",
+				},
+			],
+		},
+		rag,
+	);
+	assert.deepEqual(zeroOutput.strengthItems, []);
+	assert.deepEqual(zeroOutput.skillGapItems, []);
+	assert.deepEqual(zeroOutput.priorities, []);
+
+	// Wrong/vague answer with React on CV -> CV skill never turns into a strength
+	const wrongOutput = PROMPT_REGISTRY.diagnostic_skill_gap.sandboxGenerator(
+		{
+			careerTrackTitle: "Frontend Developer",
+			cvText: "Skills: React, TypeScript, Next.js",
+			assessmentAreas: [
+				{
+					id: "react",
+					skillNodeId: SKILL_IDS[0],
+					title: "React",
+					description: "Components & Hooks",
+				},
+			],
+			answeredQuestions: [
+				{
+					questionId: "q1",
+					questionNumber: 1,
+					skillNodeId: SKILL_IDS[0],
+					areaId: "react",
+					topic: "React State Management",
+					prompt: "Explain why mutating state directly causes bugs in React.",
+					learnerAnswer: "Not sure.",
+					referenceAnswer:
+						"Direct mutation skips reference equality checks so React does not re-render.",
+					requiredConcepts: [
+						"immutability",
+						"reference equality",
+						"re-render trigger",
+					],
+					commonMisconceptions: ["Assuming React deeply diffs mutated objects"],
+				},
+			],
+			unansweredQuestions: [],
+		},
+		rag,
+	);
+	assert.deepEqual(wrongOutput.strengthItems, []);
+	assert.equal(wrongOutput.skillGapItems.length, 3);
+	assert.equal(wrongOutput.skillGapItems[0]?.title, "Immutability");
+	assert.match(wrongOutput.skillGapItems[0]?.detail ?? "", /^You\b/);
+	assert.equal(wrongOutput.questionEvaluations[0]?.strengthNote, null);
+});
+
+test("Concept-Level Skill Gaps — Single answer reveals multiple distinct gaps, combines duplicates across answers, and upgrades legacy saved reports", () => {
+	// 1. Single weak answer producing 3 distinct concept-level gaps under the same skillNodeId
+	const mlQuestionFeedback: DiagnosticQuestionFeedbackJson[] = [
+		makeFeedback(1, 0, "assessed", 0, {
+			topic: "ML Problem Framing and Engineering Lifecycle",
+			correctlyExplained: [],
+			missingOrIncorrect: [
+				"Relies solely on ad-hoc manual inspection",
+				"Missing systematic verification and scope definition",
+			],
+			strengthNote: null,
+			improvementNote: null,
+		}),
+		makeFeedback(2, 1, "assessed", 33.33, {
+			topic: "Model Evaluation",
+			correctlyExplained: [],
+			missingOrIncorrect: [
+				"Missing systematic verification and scope definition",
+			],
+			strengthNote: null,
+			improvementNote: null,
+		}),
+	];
+
+	const multiGapFindings = sanitizeDiagnosticFindings({
+		answeredCount: 2,
+		questionFeedback: mlQuestionFeedback,
+		rawFindings: null,
+		rawSkillGapItems: [
+			{
+				title: "Defining an ML Problem",
+				detail:
+					"You didn't clearly explain what your model should predict or what problem it should solve.",
+				category: "missing_knowledge",
+				skillNodeId: SKILL_IDS[0],
+				areaId: "area-1",
+				questionNumbers: [1],
+			},
+			{
+				title: "Selecting Evaluation Metrics",
+				detail:
+					"You didn't specify how you would measure the performance of your model.",
+				category: "missing_knowledge",
+				skillNodeId: SKILL_IDS[0],
+				areaId: "area-1",
+				questionNumbers: [1],
+			},
+			{
+				title: "Validating Model Results",
+				detail:
+					"You relied on manual inspection without explaining how you would systematically verify the results.",
+				category: "practical_gap",
+				skillNodeId: SKILL_IDS[0],
+				areaId: "area-1",
+				questionNumbers: [1],
+			},
+			// Duplicate concept from Q2 should merge into Q1+Q2 instead of repeating
+			{
+				title: "Validating Model Results",
+				detail:
+					"You didn't explain a systematic validation workflow across splits.",
+				category: "practical_gap",
+				skillNodeId: SKILL_IDS[1],
+				areaId: "area-2",
+				questionNumbers: [2],
+			},
+		],
+	});
+
+	assert.equal(multiGapFindings.skillGapItems?.length, 3);
+	assert.deepEqual(
+		multiGapFindings.skillGapItems?.map((g) => g.title),
+		[
+			"Defining an ML Problem",
+			"Selecting Evaluation Metrics",
+			"Validating Model Results",
+		],
+	);
+	assert.deepEqual(
+		multiGapFindings.skillGapItems?.[2]?.questionNumbers,
+		[1, 2],
+	);
+
+	// 2. Legacy saved report (no persisted skillGapItems) converts raw rubric phrases into separate grammatical You-sentences
+	const legacyUpgraded = sanitizeDiagnosticFindings({
+		answeredCount: 2,
+		questionFeedback: mlQuestionFeedback,
+		rawFindings: null,
+		rawSkillGapItems: undefined,
+	});
+
+	assert.equal(legacyUpgraded.skillGapItems?.length, 2);
+	assert.equal(legacyUpgraded.skillGapItems?.[0]?.title, "Validating Results");
+	assert.equal(
+		legacyUpgraded.skillGapItems?.[0]?.detail,
+		"You relied only on ad-hoc manual inspection without explaining a more systematic approach.",
+	);
+	assert.equal(
+		legacyUpgraded.skillGapItems?.[1]?.title,
+		"Verification and Scope Definition",
+	);
+	assert.equal(
+		legacyUpgraded.skillGapItems?.[1]?.detail,
+		"You didn't explain systematic verification and scope definition in your answer.",
+	);
+	assert.deepEqual(legacyUpgraded.skillGapItems?.[1]?.questionNumbers, [1, 2]);
 });

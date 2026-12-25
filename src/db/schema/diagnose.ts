@@ -46,11 +46,39 @@ export type DiagnosticFindingItemJson = z.infer<
 	typeof diagnosticFindingItemJsonSchema
 >;
 
+export const diagnosticReportFeedbackItemJsonSchema = z.object({
+	title: z.string().min(1).max(80),
+	detail: z.string().min(1).max(320),
+	category: z
+		.enum([
+			"weak_concept",
+			"missing_knowledge",
+			"incorrect_understanding",
+			"practical_gap",
+		])
+		.optional(),
+	skillNodeId: z.uuid().nullable().optional(),
+	areaId: z.string().min(1).max(80).nullable().optional(),
+	questionNumbers: z.array(z.number().int().positive()).default([]),
+});
+
+export type DiagnosticReportFeedbackItemJson = z.infer<
+	typeof diagnosticReportFeedbackItemJsonSchema
+>;
+
 export const diagnosticFindingJsonSchema = z.object({
 	strengths: diagnosticFindingItemJsonSchema,
 	needsImprovement: diagnosticFindingItemJsonSchema,
 	missingConcept: diagnosticFindingItemJsonSchema,
 	communication: diagnosticFindingItemJsonSchema,
+	strengthItems: z
+		.array(diagnosticReportFeedbackItemJsonSchema)
+		.max(6)
+		.optional(),
+	skillGapItems: z
+		.array(diagnosticReportFeedbackItemJsonSchema)
+		.max(10)
+		.optional(),
 });
 
 export type DiagnosticFindingJson = z.infer<typeof diagnosticFindingJsonSchema>;
@@ -182,6 +210,19 @@ export type DiagnosticCvComparisonItemJson = z.infer<
 	typeof diagnosticCvComparisonItemJsonSchema
 >;
 
+export const diagnosticCvExtractedDetailsJsonSchema = z.object({
+	skills: z.array(z.string().min(1).max(120)).max(25).default([]),
+	education: z.array(z.string().min(1).max(200)).max(6).default([]),
+	experience: z.array(z.string().min(1).max(200)).max(6).default([]),
+	projects: z.array(z.string().min(1).max(200)).max(6).default([]),
+	certifications: z.array(z.string().min(1).max(200)).max(6).default([]),
+	detectedSections: z.array(z.string().min(1).max(60)).max(10).default([]),
+});
+
+export type DiagnosticCvExtractedDetailsJson = z.infer<
+	typeof diagnosticCvExtractedDetailsJsonSchema
+>;
+
 export const diagnosticCvComparisonJsonSchema = z.object({
 	status: z.enum([
 		"compared",
@@ -193,6 +234,7 @@ export const diagnosticCvComparisonJsonSchema = z.object({
 	cvTextExtracted: z.boolean().nullable(),
 	cvUsedInAnalysis: z.boolean().nullable(),
 	items: z.array(diagnosticCvComparisonItemJsonSchema).default([]),
+	extractedDetails: diagnosticCvExtractedDetailsJsonSchema.optional(),
 	note: z.string().min(1).max(500),
 });
 

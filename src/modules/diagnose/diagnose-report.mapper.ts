@@ -9,7 +9,14 @@ import type {
 } from "../../db/schema/diagnose.js";
 import type { CvAssetJson, Enrollment } from "../../db/schema/enrollment.js";
 import type { MissionAttempt } from "../../db/schema/quest-mission.js";
-import { resolveLegacyDiagnosticCvComparison } from "./diagnose-cv-comparison.service.js";
+import {
+	enrichCvComparisonWithCachedText,
+	resolveLegacyDiagnosticCvComparison,
+} from "./diagnose-cv-comparison.service.js";
+import {
+	sanitizeDiagnosticFindings,
+	sanitizeQuestionFeedbackNotes,
+} from "./diagnose-feedback.helper.js";
 
 export interface MappedDiagnosticReport {
 	id: string;
@@ -104,6 +111,7 @@ export function mapPersistedDiagnosticReport(params: {
 	activePack: RoleKnowledgePack | null;
 	rootSkills: SkillNode[];
 	cvAsset: CvAssetJson | null;
+	cachedCvText?: string | null;
 	missingEvaluationQuestionNumbers?: number[];
 	initialSkillMap: MappedDiagnosticReport["initialSkillMap"];
 	readinessBaseline: MappedDiagnosticReport["readinessBaseline"];
@@ -133,7 +141,7 @@ export function mapPersistedDiagnosticReport(params: {
 	const missingEvalSet = new Set(missingEvaluationQuestionNumbers);
 	const skippedSet = new Set(report.skippedQuestionNumbers);
 
-	const questionFeedback = report.questionFeedback.map((feedback) => {
+	const rawQuestionFeedback = report.questionFeedback.map((feedback) => {
 		if (feedback.status !== "unassessed") {
 			return feedback;
 		}
@@ -150,12 +158,18 @@ export function mapPersistedDiagnosticReport(params: {
 				: null,
 		};
 	});
+	const questionFeedback = sanitizeQuestionFeedbackNotes(rawQuestionFeedback);
 
-	const cvComparison =
+	const baseCvComparison =
 		report.cvComparison ??
 		resolveLegacyDiagnosticCvComparison({
 			cvAsset: params.cvAsset,
 		});
+	const cvComparison = enrichCvComparisonWithCachedText({
+		comparison: baseCvComparison,
+		cachedCvText: params.cachedCvText ?? null,
+		skillMapNodes: report.skillMapNodes,
+	});
 	const unassessedQuestionNumbers = report.skippedQuestionNumbers;
 	const unassessedAreas =
 		report.unassessedAreas.length > 0
@@ -170,36 +184,48 @@ export function mapPersistedDiagnosticReport(params: {
 					]
 				: [];
 
-	const findings = report.findings ?? {
-		strengths: {
-			kind: "strengths",
-			label: "Your strengths",
-			headline: "Initial technical strengths",
-			detail: "No strength finding was persisted.",
-			questionNumbers: [],
-		},
-		needsImprovement: {
-			kind: "needs_improvement",
-			label: "Needs improvement",
-			headline: "Areas to improve",
-			detail: "No improvement finding was persisted.",
-			questionNumbers: [],
-		},
-		missingConcept: {
-			kind: "missing_concept",
-			label: "Missing concept",
-			headline: "Missing concepts",
-			detail: "No missing-concept finding was persisted.",
-			questionNumbers: [],
-		},
-		communication: {
-			kind: "communication",
-			label: "Communication",
-			headline: "Written communication",
-			detail: "No observable communication finding was persisted.",
-			questionNumbers: [],
-		},
-	};
+	const findings =
+		questionFeedback.length > 0 || report.answeredCount === 0
+			? sanitizeDiagnosticFindings({
+					answeredCount: report.answeredCount,
+					questionFeedback,
+					rawFindings: report.findings,
+					rawStrengthItems: report.findings?.strengthItems,
+					rawSkillGapItems: report.findings?.skillGapItems,
+					priorities: report.priorities,
+				})
+			: (report.findings ?? {
+					strengths: {
+						kind: "strengths",
+						label: "Your strengths",
+						headline: "No assessed strengths yet",
+						detail: "No strength finding was persisted.",
+						questionNumbers: [],
+					},
+					needsImprovement: {
+						kind: "needs_improvement",
+						label: "Needs improvement",
+						headline: "Areas to improve",
+						detail: "No improvement finding was persisted.",
+						questionNumbers: [],
+					},
+					missingConcept: {
+						kind: "missing_concept",
+						label: "Missing concept",
+						headline: "Missing concepts",
+						detail: "No missing-concept finding was persisted.",
+						questionNumbers: [],
+					},
+					communication: {
+						kind: "communication",
+						label: "Communication",
+						headline: "Written communication",
+						detail: "No observable communication finding was persisted.",
+						questionNumbers: [],
+					},
+					strengthItems: [],
+					skillGapItems: [],
+				});
 
 	const legacySkillGapReport = {
 		strengths: legacy?.strengths ?? [findings.strengths.detail],

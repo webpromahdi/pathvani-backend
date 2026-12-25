@@ -160,6 +160,8 @@ const PLACEHOLDER_STRENGTH_PATTERNS: readonly RegExp[] = [
 	/^none$/i,
 	/^n\/a$/i,
 	/^initial\s+technical\s+strengths?$/i,
+	/\bprompt\s+responsiveness\b/i,
+	/\bdirect\s+responses?\s+to\s+(?:the\s+)?(?:diagnostic\s+)?prompt\b/i,
 ];
 
 export function formatRoleSubject(trackTitle: string): string {
@@ -353,9 +355,16 @@ export function buildDiagnosticSummaryFromReport(
 
 	let strongestSkill: DiagnosticStrongestSkillDto | null = null;
 	if (answeredCount > 0 && assessedAreasCount > 0) {
-		const rawHeadline = report.findings?.strengths?.headline?.trim();
+		const firstStrengthItem = report.findings?.strengthItems?.find(
+			(item) => !isPlaceholderStrengthHeadline(item.title),
+		);
+		const rawHeadline =
+			firstStrengthItem?.title?.trim() ??
+			report.findings?.strengths?.headline?.trim();
 		const strengthQuestionNumbers = new Set(
-			report.findings?.strengths?.questionNumbers ?? [],
+			firstStrengthItem?.questionNumbers ??
+				report.findings?.strengths?.questionNumbers ??
+				[],
 		);
 		const bestNode = sortedAssessedNodes[0] ?? null;
 		const bestSkill = sortedAssessedSkills[0] ?? null;
