@@ -27,6 +27,7 @@ export const listScoreLedgerQuerySchema = z
 		limit: z.coerce.number().int().min(1).max(100).default(20),
 		eventType: ledgerEventTypeSchema.optional(),
 		skillNodeId: z.uuid("Invalid skillNodeId").optional(),
+		eligibility: z.enum(["all", "eligible", "assisted_or_info"]).default("all"),
 		from: isoDateOrDateTimeSchema.optional(),
 		to: isoDateOrDateTimeSchema.optional(),
 	})

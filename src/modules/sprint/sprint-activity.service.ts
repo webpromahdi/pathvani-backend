@@ -446,6 +446,16 @@ export async function recordPreparationActivity(
 						"This activity belongs to a future Pathvani module and cannot be completed manually.",
 				);
 			}
+			if (
+				input.blockDeferredTasks &&
+				matched.taskType !== "diagnostic_review"
+			) {
+				throw new AppError(
+					409,
+					"ACTIVITY_REQUIRES_OWNING_MODULE",
+					"Complete this activity inside its owning Pathvani module (Career Quest or Mock Interviews) so it is verified server-side.",
+				);
+			}
 			matched.completed = true;
 			matched.status = "completed";
 			matched.completedAt = occurredAt.toISOString();
@@ -493,6 +503,16 @@ export async function recordPreparationActivity(
 						"ACTIVITY_MODULE_NOT_AVAILABLE",
 						matched.availabilityNote ??
 							"This activity belongs to a future Pathvani module and cannot be completed manually.",
+					);
+				}
+				if (
+					input.blockDeferredTasks &&
+					matched.taskType !== "diagnostic_review"
+				) {
+					throw new AppError(
+						409,
+						"ACTIVITY_REQUIRES_OWNING_MODULE",
+						"Complete this activity inside its owning Pathvani module (Career Quest or Mock Interviews) so it is verified server-side.",
 					);
 				}
 				matched.completed = true;

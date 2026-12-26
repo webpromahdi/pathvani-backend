@@ -298,18 +298,21 @@ function googleCallback(req: Request, res: Response, next: NextFunction): void {
 
 	clearOAuthStateCookie(res);
 
+	const redirectToGoogleError = (message: string) => {
+		const frontendBase = getEnvConfig().FRONTEND_URL.replace(/\/$/, "");
+		res.redirect(
+			`${frontendBase}/auth/google/callback?status=error&error=${encodeURIComponent(message)}`,
+		);
+	};
+
 	if (
 		!incomingState ||
 		!cookieState ||
 		!timingSafeStringEqual(incomingState, cookieState) ||
 		!verifyOAuthStateToken(incomingState)
 	) {
-		next(
-			new AppError(
-				403,
-				"INVALID_OAUTH_STATE",
-				"Invalid or expired Google OAuth state. Please try signing in again.",
-			),
+		redirectToGoogleError(
+			"Your Google sign-in session expired. Please try signing in again.",
 		);
 		return;
 	}
@@ -324,27 +327,19 @@ function googleCallback(req: Request, res: Response, next: NextFunction): void {
 		) => {
 			try {
 				if (err) {
-					next(
+					redirectToGoogleError(
 						err instanceof AppError
-							? err
-							: new AppError(
-									401,
-									"GOOGLE_AUTH_FAILED",
-									err instanceof Error
-										? err.message
-										: "Google authentication failed.",
-								),
+							? err.message
+							: err instanceof Error
+								? err.message
+								: "Google authentication failed. Please try again.",
 					);
 					return;
 				}
 
 				if (!user) {
-					next(
-						new AppError(
-							401,
-							"GOOGLE_AUTH_FAILED",
-							info?.message || "Google authentication failed.",
-						),
+					redirectToGoogleError(
+						info?.message || "Google authentication failed. Please try again.",
 					);
 					return;
 				}
@@ -356,7 +351,11 @@ function googleCallback(req: Request, res: Response, next: NextFunction): void {
 				const frontendBase = getEnvConfig().FRONTEND_URL.replace(/\/$/, "");
 				res.redirect(`${frontendBase}/auth/google/callback?status=success`);
 			} catch (error) {
-				next(error);
+				redirectToGoogleError(
+					error instanceof AppError
+						? error.message
+						: "Google authentication failed. Please try again.",
+				);
 			}
 		},
 	) as RequestHandler;

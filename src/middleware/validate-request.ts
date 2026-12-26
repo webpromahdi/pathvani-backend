@@ -60,7 +60,11 @@ export function validateRequest(schemas: ValidationSchemas): RequestHandler {
 		}
 
 		if (details.length > 0) {
-			next(new AppError(422, "VALIDATION_ERROR", "Validation failed", details));
+			const topMessage =
+				details.length === 1 && details[0]?.message
+					? details[0].message
+					: "Please check the highlighted fields and try again.";
+			next(new AppError(422, "VALIDATION_ERROR", topMessage, details));
 			return;
 		}
 

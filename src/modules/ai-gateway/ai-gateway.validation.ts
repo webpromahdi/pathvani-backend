@@ -5,7 +5,12 @@ import {
 } from "../../db/schema/career-track.js";
 import {
 	difficultyEnum,
+	discoverConceptCardJsonSchema,
+	discoverWorkedExampleJsonSchema,
+	questChallengeConceptCriterionJsonSchema,
 	questChallengeJsonSchema,
+	questChallengeOptionJsonSchema,
+	questSimplerPracticeJsonSchema,
 } from "../../db/schema/quest-mission.js";
 
 // ============================================================================
@@ -253,6 +258,159 @@ export const sprintPlanRecommendationsOutputSchema = z.object({
 		)
 		.max(10),
 });
+
+export const careerQuestDiscoverOutputSchema = z.object({
+	title: z.string().min(6).max(180),
+	briefHeadline: z.string().min(6).max(180),
+	missionBrief: z.string().min(20).max(900),
+	workplaceContext: z.string().min(20).max(1100),
+	expectedOutcome: z.string().min(15).max(500),
+	learningOutcomes: z.array(z.string().min(8).max(260)).min(2).max(5),
+	discoverStage: z.object({
+		definition: z.string().min(20).max(950),
+		conceptCards: z
+			.array(discoverConceptCardJsonSchema)
+			.min(2)
+			.max(3)
+			.optional(),
+		workedExample: discoverWorkedExampleJsonSchema,
+		keyPrinciples: z.array(z.string().min(10).max(320)).min(2).max(6),
+		terminologyItems: z
+			.array(
+				z.object({
+					term: z.string().min(1).max(120),
+					meaning: z.string().min(8).max(360),
+				}),
+			)
+			.min(1)
+			.max(6),
+		example: z.string().min(10).max(700).optional(),
+		codeExample: z
+			.object({
+				language: z.string().min(1).max(40),
+				content: z.string().min(5).max(3000),
+			})
+			.optional(),
+		commonMisconceptions: z.array(z.string().min(10).max(320)).min(1).max(5),
+		whenUsed: z.string().min(10).max(500),
+		interviewAngle: z.string().min(10).max(500),
+		recommendedResources: z
+			.array(z.object({ title: z.string().min(2).max(180), url: z.url() }))
+			.max(4)
+			.default([]),
+	}),
+	sourceChunkCodes: z.array(z.string().min(1).max(80)).max(12).default([]),
+});
+
+export const careerQuestGeneratedChallengeSchema = z.object({
+	id: z.string().min(2).max(80),
+	shortTitle: z.string().min(4).max(110),
+	challengeType: questChallengeJsonSchema.shape.challengeType,
+	responseMode: z.enum([
+		"single_choice",
+		"multiple_choice",
+		"text",
+		"code_response",
+	]),
+	prompt: z.string().min(15).max(1500),
+	scenario: z.string().max(1100).optional(),
+	code: z
+		.object({
+			language: z.string().min(1).max(40),
+			content: z.string().min(5).max(3000),
+		})
+		.optional(),
+	codeStarter: z.string().max(3000).optional(),
+	codeLanguage: z.string().max(40).optional(),
+	choiceOptions: z
+		.array(questChallengeOptionJsonSchema)
+		.min(3)
+		.max(6)
+		.optional(),
+	correctOptionId: z.string().min(1).max(32).optional(),
+	correctOptionIds: z.array(z.string().min(1).max(32)).min(1).max(5).optional(),
+	placeholder: z.string().max(220).optional(),
+	minWords: z.number().int().min(8).max(120).optional(),
+	referenceAnswer: z.string().min(15).max(2000),
+	keyFormula: z.string().max(260).optional(),
+	takeawayTip: z.string().min(10).max(360),
+	requiredConcepts: z.array(z.string().min(2).max(200)).min(1).max(6),
+	conceptCriteria: z
+		.array(questChallengeConceptCriterionJsonSchema)
+		.min(1)
+		.max(5),
+	commonMisconceptions: z.array(z.string().min(5).max(300)).max(4).default([]),
+	hint: z.string().min(10).max(400),
+	workedExample: z.string().min(15).max(900),
+	simplerPractice: questSimplerPracticeJsonSchema.optional(),
+	followUpQuestions: z.array(z.string().min(8).max(300)).max(3).default([]),
+	sourceChunkCodes: z.array(z.string().min(1).max(80)).max(8).default([]),
+	maxPoints: z.number().positive().max(100),
+});
+
+export const careerQuestChallengesOutputSchema = z.object({
+	challenges: z.array(careerQuestGeneratedChallengeSchema).min(1).max(6),
+	scoringGuideRef: z.string().max(160).optional(),
+	technicalVersion: z.string().max(40).optional(),
+});
+
+export const careerQuestRetryVariantOutputSchema = z.object({
+	prompt: z.string().min(15).max(1500),
+	scenario: z.string().max(1100).optional(),
+	code: z
+		.object({
+			language: z.string().min(1).max(40),
+			content: z.string().min(5).max(3000),
+		})
+		.optional(),
+	responseMode: z.enum([
+		"single_choice",
+		"multiple_choice",
+		"text",
+		"code_response",
+	]),
+	choiceOptions: z
+		.array(questChallengeOptionJsonSchema)
+		.min(3)
+		.max(6)
+		.optional(),
+	correctOptionId: z.string().min(1).max(32).optional(),
+	correctOptionIds: z.array(z.string().min(1).max(32)).min(1).max(5).optional(),
+	referenceAnswer: z.string().min(15).max(2000),
+	requiredConcepts: z.array(z.string().min(2).max(200)).min(1).max(6),
+	conceptCriteria: z
+		.array(questChallengeConceptCriterionJsonSchema)
+		.min(1)
+		.max(5),
+});
+
+export const careerQuestChallengeEvaluationOutputSchema = z.object({
+	score: z.number().min(0).max(100),
+	resultStatus: z.enum(["correct", "partial", "incorrect"]),
+	correctlyExplained: z.array(z.string().min(2).max(220)).max(10),
+	missingOrIncorrect: z.array(z.string().min(2).max(220)).max(10),
+	strength: z.string().min(10).max(450),
+	improvementPoint: z.string().min(10).max(450),
+	referenceExplanation: z.string().min(15).max(1600),
+	recommendedAction: z.string().min(10).max(360),
+	takeawayTip: z.string().min(10).max(360),
+});
+
+export type CareerQuestDiscoverOutput = z.infer<
+	typeof careerQuestDiscoverOutputSchema
+>;
+export type CareerQuestGeneratedChallenge = z.infer<
+	typeof careerQuestGeneratedChallengeSchema
+>;
+export type CareerQuestChallengesOutput = z.infer<
+	typeof careerQuestChallengesOutputSchema
+>;
+export type CareerQuestRetryVariantOutput = z.infer<
+	typeof careerQuestRetryVariantOutputSchema
+>;
+export type CareerQuestChallengeEvaluationOutput = z.infer<
+	typeof careerQuestChallengeEvaluationOutputSchema
+>;
 
 export type DiagnosticSkillGapOutput = z.infer<
 	typeof diagnosticSkillGapOutputSchema

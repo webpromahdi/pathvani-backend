@@ -57,6 +57,8 @@ export interface ExecuteWorkflowParams<W extends AiWorkflowName> {
 		maxChunks?: number;
 		maxContextTokens?: number;
 		excludeAnswerKeys?: boolean;
+		preferredExternalCodes?: string[];
+		excludeExternalCodes?: string[];
 	};
 	/** Bypass Redis response cache (defaults to false). */
 	bypassCache?: boolean;
@@ -309,6 +311,8 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 		maxChunks: params.ragOptions?.maxChunks,
 		maxContextTokens: params.ragOptions?.maxContextTokens,
 		excludeAnswerKeys: params.ragOptions?.excludeAnswerKeys,
+		preferredExternalCodes: params.ragOptions?.preferredExternalCodes,
+		excludeExternalCodes: params.ragOptions?.excludeExternalCodes,
 	});
 
 	// 3. Redis exact-key response cache for cacheable pack-scoped workflows
@@ -447,8 +451,13 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 
 		let response: StructuredInvokeResponse | null = null;
 		let lastError: unknown = null;
+		const maxAttempts = 3;
 
-		for (let attempt = 1; attempt <= 2; attempt += 1) {
+		for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+			if (attempt > 1) {
+				const backoffMs = Math.min(2000, 250 * 2 ** (attempt - 2));
+				await new Promise((resolve) => setTimeout(resolve, backoffMs));
+			}
 			try {
 				const attemptRunConfig = {
 					...runConfig,
@@ -457,8 +466,8 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 
 				if (isGemini && geminiSystemMessage && cleanJsonSchema) {
 					const retryHint =
-						attempt === 2
-							? `\n\nIMPORTANT RETRY FIX: Your previous JSON response failed schema validation (${
+						attempt > 1
+							? `\n\nIMPORTANT RETRY FIX (Attempt ${attempt}): Your previous JSON response failed schema validation (${
 									lastError instanceof z.ZodError
 										? lastError.issues
 												.map(
@@ -466,7 +475,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 												)
 												.slice(0, 5)
 												.join("; ")
-										: "invalid JSON structure"
+										: "invalid JSON structure or transient timeout"
 								}). Return strictly valid JSON matching every required field and type.`
 							: "";
 					const invokeMessages = [
@@ -489,7 +498,7 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 							: [
 									messages[0],
 									new HumanMessage(
-										`${userText}\n\nIMPORTANT RETRY FIX: Your previous response did not match the required JSON schema. Return strictly valid JSON matching all required fields and types.`,
+										`${userText}\n\nIMPORTANT RETRY FIX (Attempt ${attempt}): Your previous response did not match the required JSON schema. Return strictly valid JSON matching all required fields and types.`,
 									),
 								];
 					response = (await structuredModel.invoke(

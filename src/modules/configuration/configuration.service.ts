@@ -122,6 +122,7 @@ export async function getActiveConfigurations(
 					"freshness_rules",
 					"pause_limits",
 					"practice_credits",
+					"career_quest_rules",
 				]
 			: [...PUBLIC_SAFE_CONFIG_TYPES];
 

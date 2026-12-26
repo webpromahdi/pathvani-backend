@@ -185,6 +185,12 @@ export async function registerLearner(
 				409,
 				"EMAIL_ALREADY_REGISTERED",
 				"An account with this email already exists.",
+				[
+					{
+						path: "email",
+						message: "An account with this email already exists.",
+					},
+				],
 			);
 		}
 		if (phone && existing.phone === phone) {
@@ -192,6 +198,12 @@ export async function registerLearner(
 				409,
 				"PHONE_ALREADY_REGISTERED",
 				"An account with this phone number already exists.",
+				[
+					{
+						path: "phone",
+						message: "An account with this phone number already exists.",
+					},
+				],
 			);
 		}
 	}
@@ -268,6 +280,13 @@ export async function verifyRegistrationEmail(
 			400,
 			"OTP_EXPIRED_OR_INVALID",
 			"Verification code is invalid or has expired. Please request a new code.",
+			[
+				{
+					path: "otp",
+					message:
+						"Verification code is invalid or has expired. Please request a new code.",
+				},
+			],
 		);
 	}
 
@@ -284,10 +303,22 @@ export async function verifyRegistrationEmail(
 				429,
 				"OTP_MAX_ATTEMPTS_EXCEEDED",
 				"Too many failed verification attempts. Please request a new OTP.",
+				[
+					{
+						path: "otp",
+						message:
+							"Too many failed verification attempts. Please request a new code.",
+					},
+				],
 			);
 		}
 
-		throw new AppError(400, "INVALID_OTP", "Invalid verification code.");
+		throw new AppError(400, "INVALID_OTP", "Invalid verification code.", [
+			{
+				path: "otp",
+				message: "Invalid verification code. Please check the 6-digit code.",
+			},
+		]);
 	}
 
 	if (!pendingRaw) {
@@ -363,12 +394,24 @@ export async function verifyRegistrationEmail(
 					409,
 					"PHONE_ALREADY_REGISTERED",
 					"An account with this phone number already exists.",
+					[
+						{
+							path: "phone",
+							message: "An account with this phone number already exists.",
+						},
+					],
 				);
 			}
 			throw new AppError(
 				409,
 				"EMAIL_ALREADY_REGISTERED",
 				"An account with this email already exists.",
+				[
+					{
+						path: "email",
+						message: "An account with this email already exists.",
+					},
+				],
 			);
 		}
 		throw error;
@@ -751,6 +794,13 @@ export async function resetPassword(input: ResetPasswordInput): Promise<void> {
 			400,
 			"OTP_EXPIRED_OR_INVALID",
 			"Password reset code is invalid or has expired. Please request a new code.",
+			[
+				{
+					path: "otp",
+					message:
+						"Password reset code is invalid or has expired. Please request a new code.",
+				},
+			],
 		);
 	}
 
@@ -772,10 +822,22 @@ export async function resetPassword(input: ResetPasswordInput): Promise<void> {
 				429,
 				"OTP_MAX_ATTEMPTS_EXCEEDED",
 				"Too many failed verification attempts. Please request a new password reset code.",
+				[
+					{
+						path: "otp",
+						message:
+							"Too many failed verification attempts. Please request a new password reset code.",
+					},
+				],
 			);
 		}
 
-		throw new AppError(400, "INVALID_OTP", "Invalid verification code.");
+		throw new AppError(400, "INVALID_OTP", "Invalid verification code.", [
+			{
+				path: "otp",
+				message: "Invalid verification code. Please check the 6-digit code.",
+			},
+		]);
 	}
 
 	const db = getDb();
@@ -802,6 +864,23 @@ export async function resetPassword(input: ResetPasswordInput): Promise<void> {
 			400,
 			"GOOGLE_ACCOUNT_NO_PASSWORD",
 			"This account signs in with Google and does not have a local password.",
+		);
+	}
+
+	if (
+		user.passwordHash &&
+		(await verifyPassword(user.passwordHash, newPassword))
+	) {
+		throw new AppError(
+			400,
+			"SAME_PASSWORD",
+			"New password must be different from your current password.",
+			[
+				{
+					path: "newPassword",
+					message: "New password must be different from your current password.",
+				},
+			],
 		);
 	}
 
@@ -869,6 +948,12 @@ export async function changePassword(
 				401,
 				"INVALID_CURRENT_PASSWORD",
 				"Current password is incorrect.",
+				[
+					{
+						path: "currentPassword",
+						message: "Current password is incorrect.",
+					},
+				],
 			);
 		}
 
@@ -877,25 +962,47 @@ export async function changePassword(
 				400,
 				"SAME_PASSWORD",
 				"New password must be different from your current password.",
+				[
+					{
+						path: "newPassword",
+						message:
+							"New password must be different from your current password.",
+					},
+				],
 			);
 		}
-	} else if (input.currentPassword && user.passwordHash) {
-		const matches = await verifyPassword(
-			user.passwordHash,
-			input.currentPassword,
-		);
-		if (!matches) {
-			throw new AppError(
-				401,
-				"INVALID_CURRENT_PASSWORD",
-				"Current password is incorrect.",
+	} else if (user.passwordHash) {
+		if (input.currentPassword) {
+			const matches = await verifyPassword(
+				user.passwordHash,
+				input.currentPassword,
 			);
+			if (!matches) {
+				throw new AppError(
+					401,
+					"INVALID_CURRENT_PASSWORD",
+					"Current password is incorrect.",
+					[
+						{
+							path: "currentPassword",
+							message: "Current password is incorrect.",
+						},
+					],
+				);
+			}
 		}
-		if (input.currentPassword === input.newPassword) {
+		if (await verifyPassword(user.passwordHash, input.newPassword)) {
 			throw new AppError(
 				400,
 				"SAME_PASSWORD",
 				"New password must be different from your temporary password.",
+				[
+					{
+						path: "newPassword",
+						message:
+							"New password must be different from your temporary password.",
+					},
+				],
 			);
 		}
 	}
