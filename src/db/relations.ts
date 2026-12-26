@@ -13,7 +13,13 @@ import { auditLogs, reviewRequests } from "./schema/governance.js";
 import { mockInterviews, scorecards, squads } from "./schema/interview.js";
 import { readinessPassports } from "./schema/passport.js";
 import { payments } from "./schema/payment.js";
-import { missionAttempts, questMissions } from "./schema/quest-mission.js";
+import {
+	missionAttempts,
+	missionGenerations,
+	questMissions,
+	targetedReviewItems,
+	xpEvents,
+} from "./schema/quest-mission.js";
 import {
 	jobApplications,
 	jobPosts,
@@ -172,6 +178,9 @@ export const enrollmentsRelations = relations(enrollments, ({ one, many }) => ({
 		references: [squads.id],
 	}),
 	missionAttempts: many(missionAttempts),
+	missionGenerations: many(missionGenerations),
+	targetedReviewItems: many(targetedReviewItems),
+	xpEvents: many(xpEvents),
 	diagnosticReport: one(diagnosticReports),
 	sprintDays: many(sprintDays),
 	sprintGenerations: many(sprintGenerations),
@@ -197,18 +206,46 @@ export const questMissionsRelations = relations(
 		skillNode: one(skillNodes, {
 			fields: [questMissions.skillNodeId],
 			references: [skillNodes.id],
+			relationName: "mission_skill_node",
+		}),
+		chapterNode: one(skillNodes, {
+			fields: [questMissions.chapterNodeId],
+			references: [skillNodes.id],
+			relationName: "mission_chapter_node",
+		}),
+		conceptNode: one(skillNodes, {
+			fields: [questMissions.conceptNodeId],
+			references: [skillNodes.id],
+			relationName: "mission_concept_node",
+		}),
+		prerequisiteChapterNode: one(skillNodes, {
+			fields: [questMissions.prerequisiteChapterNodeId],
+			references: [skillNodes.id],
+			relationName: "mission_prereq_chapter_node",
 		}),
 		batch: one(batches, {
 			fields: [questMissions.batchId],
 			references: [batches.id],
 		}),
+		generatedBy: one(users, {
+			fields: [questMissions.generatedByUserId],
+			references: [users.id],
+			relationName: "generated_missions",
+		}),
+		reviewedBy: one(users, {
+			fields: [questMissions.reviewedByUserId],
+			references: [users.id],
+			relationName: "reviewed_missions",
+		}),
 		attempts: many(missionAttempts),
+		xpEvents: many(xpEvents),
+		reviewItems: many(targetedReviewItems),
 	}),
 );
 
 export const missionAttemptsRelations = relations(
 	missionAttempts,
-	({ one }) => ({
+	({ one, many }) => ({
 		enrollment: one(enrollments, {
 			fields: [missionAttempts.enrollmentId],
 			references: [enrollments.id],
@@ -225,9 +262,109 @@ export const missionAttemptsRelations = relations(
 			fields: [missionAttempts.packId],
 			references: [roleKnowledgePacks.id],
 		}),
+		scoringConfig: one(configurations, {
+			fields: [missionAttempts.scoringConfigId],
+			references: [configurations.id],
+		}),
+		parentAttempt: one(missionAttempts, {
+			fields: [missionAttempts.parentAttemptId],
+			references: [missionAttempts.id],
+			relationName: "attempt_retry_lineage",
+		}),
 		diagnosticReport: one(diagnosticReports),
+		xpEvents: many(xpEvents),
 	}),
 );
+
+export const missionGenerationsRelations = relations(
+	missionGenerations,
+	({ one }) => ({
+		enrollment: one(enrollments, {
+			fields: [missionGenerations.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [missionGenerations.userId],
+			references: [users.id],
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [missionGenerations.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [missionGenerations.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+		targetMission: one(questMissions, {
+			fields: [missionGenerations.targetMissionId],
+			references: [questMissions.id],
+		}),
+	}),
+);
+
+export const targetedReviewItemsRelations = relations(
+	targetedReviewItems,
+	({ one }) => ({
+		enrollment: one(enrollments, {
+			fields: [targetedReviewItems.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [targetedReviewItems.userId],
+			references: [users.id],
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [targetedReviewItems.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		skillNode: one(skillNodes, {
+			fields: [targetedReviewItems.skillNodeId],
+			references: [skillNodes.id],
+			relationName: "review_skill_node",
+		}),
+		chapterNode: one(skillNodes, {
+			fields: [targetedReviewItems.chapterNodeId],
+			references: [skillNodes.id],
+			relationName: "review_chapter_node",
+		}),
+		conceptNode: one(skillNodes, {
+			fields: [targetedReviewItems.conceptNodeId],
+			references: [skillNodes.id],
+			relationName: "review_concept_node",
+		}),
+		mission: one(questMissions, {
+			fields: [targetedReviewItems.missionId],
+			references: [questMissions.id],
+		}),
+	}),
+);
+
+export const xpEventsRelations = relations(xpEvents, ({ one }) => ({
+	enrollment: one(enrollments, {
+		fields: [xpEvents.enrollmentId],
+		references: [enrollments.id],
+	}),
+	user: one(users, {
+		fields: [xpEvents.userId],
+		references: [users.id],
+	}),
+	careerTrack: one(careerTracks, {
+		fields: [xpEvents.careerTrackId],
+		references: [careerTracks.id],
+	}),
+	config: one(configurations, {
+		fields: [xpEvents.configId],
+		references: [configurations.id],
+	}),
+	mission: one(questMissions, {
+		fields: [xpEvents.missionId],
+		references: [questMissions.id],
+	}),
+	attempt: one(missionAttempts, {
+		fields: [xpEvents.attemptId],
+		references: [missionAttempts.id],
+	}),
+}));
 
 export const diagnosticReportsRelations = relations(
 	diagnosticReports,

@@ -1,6 +1,17 @@
-import { and, asc, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	notInArray,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import {
+	type PackProvenanceJson,
 	type RoleKnowledgeChunk,
 	roleKnowledgeChunks,
 	type ScoringGuideJson,
@@ -32,6 +43,10 @@ export interface RetrievePackContextInput {
 	maxContextTokens?: number;
 	/** Exclude answer-key-sensitive chunks (e.g., pre-submission assessment mode, Doc §11.1). */
 	excludeAnswerKeys?: boolean;
+	/** Prefer specific chunk external codes (e.g., relatedQuestionCodes for a concept). */
+	preferredExternalCodes?: string[];
+	/** Exclude previously used chunk external codes to avoid repetition. */
+	excludeExternalCodes?: string[];
 }
 
 export interface RetrievedPackChunkRef {
@@ -41,6 +56,7 @@ export interface RetrievedPackChunkRef {
 	skillCode: string | null;
 	conceptCode: string | null;
 	title: string;
+	content: string;
 	tokenCount: number;
 }
 
@@ -53,6 +69,7 @@ export interface RetrievedPackContext {
 	packVersion: string;
 	ragIndexRef: string | null;
 	scoringGuide: ScoringGuideJson;
+	provenance?: PackProvenanceJson;
 	mustHaveSkillIds: string[];
 	retrievedSkillNodes: Array<{
 		id: string;
@@ -335,6 +352,18 @@ async function fetchCandidateKnowledgeChunks(params: {
 		);
 	}
 
+	if (
+		params.input.excludeExternalCodes &&
+		params.input.excludeExternalCodes.length > 0
+	) {
+		baseConditions.push(
+			notInArray(
+				roleKnowledgeChunks.externalCode,
+				params.input.excludeExternalCodes,
+			),
+		);
+	}
+
 	const hasExplicitScope =
 		Boolean(
 			params.input.skillNodeIds && params.input.skillNodeIds.length > 0,
@@ -355,6 +384,28 @@ async function fetchCandidateKnowledgeChunks(params: {
 			}
 		}
 	};
+
+	// Strategy 0: Explicitly preferred external codes (e.g. relatedQuestionCodes for target concept)
+	if (
+		params.input.preferredExternalCodes &&
+		params.input.preferredExternalCodes.length > 0
+	) {
+		const preferredRows = await db
+			.select()
+			.from(roleKnowledgeChunks)
+			.where(
+				and(
+					...baseConditions,
+					inArray(
+						roleKnowledgeChunks.externalCode,
+						params.input.preferredExternalCodes.slice(0, 12),
+					),
+				),
+			)
+			.orderBy(asc(roleKnowledgeChunks.sortOrder))
+			.limit(maxChunks);
+		appendUnique(preferredRows);
+	}
 
 	// Strategy 1: Native PostgreSQL Full-Text Search (GIN index) when queryText is provided
 	if (queryText) {
@@ -592,6 +643,7 @@ export async function retrievePackContext(
 		packVersion: activePack.version,
 		ragIndexRef: activePack.ragIndexRef,
 		scoringGuide: activePack.scoringGuide,
+		provenance: activePack.provenance ?? [],
 		mustHaveSkillIds: activePack.mustHaveSkillIds,
 		retrievedSkillNodes: selectedNodes.map((node) => ({
 			id: node.id,
@@ -611,6 +663,7 @@ export async function retrievePackContext(
 			skillCode: chunk.skillCode,
 			conceptCode: chunk.conceptCode,
 			title: chunk.title,
+			content: chunk.content,
 			tokenCount: chunk.tokenCount,
 		})),
 		contextText: bounded.text,

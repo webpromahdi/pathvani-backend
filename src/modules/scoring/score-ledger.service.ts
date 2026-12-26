@@ -95,6 +95,7 @@ export interface EnrichedScoreLedgerItem {
 	sprintDayId: string | null;
 	correctsEntryId: string | null;
 	isSuperseded: boolean;
+	isMasteryEligible: boolean;
 	normalizedScore: number;
 	pointsDelta: number;
 	evidence: LedgerEvidenceJson;
@@ -437,6 +438,22 @@ export function resolveEffectiveLedgerEntries(
 	return result;
 }
 
+const MASTERY_LEDGER_EVENT_TYPES: readonly LedgerEventType[] = [
+	"diagnostic",
+	"quest_mission",
+	"chapter_checkpoint",
+	"daily_quest",
+	"mentor_scorecard",
+];
+
+const INFO_ONLY_LEDGER_EVENT_TYPES: readonly LedgerEventType[] = [
+	"active_day",
+	"peer_scorecard",
+	"freshness_decay",
+	"freshness_restore",
+	"scorecard_correction",
+];
+
 /**
  * Paginated Score Ledger history for a learner enrollment (Doc §7.15–§7.16).
  */
@@ -449,6 +466,15 @@ export async function listLedgerEntries(
 
 	if (query.eventType) {
 		conditions.push(eq(scoreLedger.eventType, query.eventType));
+	}
+	if (query.eligibility === "eligible") {
+		conditions.push(
+			inArray(scoreLedger.eventType, [...MASTERY_LEDGER_EVENT_TYPES]),
+		);
+	} else if (query.eligibility === "assisted_or_info") {
+		conditions.push(
+			inArray(scoreLedger.eventType, [...INFO_ONLY_LEDGER_EVENT_TYPES]),
+		);
 	}
 	if (query.skillNodeId) {
 		conditions.push(eq(scoreLedger.skillNodeId, query.skillNodeId));
@@ -570,6 +596,7 @@ export async function listLedgerEntries(
 			sprintDayId: row.sprintDayId,
 			correctsEntryId: row.correctsEntryId,
 			isSuperseded: supersededIds.has(row.id),
+			isMasteryEligible: MASTERY_LEDGER_EVENT_TYPES.includes(row.eventType),
 			normalizedScore: parseNumeric(row.normalizedScore),
 			pointsDelta: parseNumeric(row.pointsDelta),
 			evidence: row.evidence,

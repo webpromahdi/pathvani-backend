@@ -11,6 +11,7 @@ import { aiGatewayRoutes } from "./modules/ai-gateway/ai-gateway.routes.js";
 import { auditLogRoutes } from "./modules/audit-log/audit-log.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { batchRoutes } from "./modules/batch/batch.routes.js";
+import { careerQuestRoutes } from "./modules/career-quest/career-quest.routes.js";
 import { careerTrackRoutes } from "./modules/career-track/career-track.routes.js";
 import { configurationRoutes } from "./modules/configuration/configuration.routes.js";
 import { diagnoseRoutes } from "./modules/diagnose/diagnose.routes.js";
@@ -67,6 +68,7 @@ app.use(
 			"X-Requested-With",
 			"Accept",
 			"Origin",
+			"Idempotency-Key",
 		],
 	}),
 );
@@ -96,6 +98,7 @@ app.use("/api/v1/scoring", scoringRoutes);
 app.use("/api/v1/diagnose", diagnoseRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/sprints", sprintRoutes);
+app.use("/api/v1/career-quest", careerQuestRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

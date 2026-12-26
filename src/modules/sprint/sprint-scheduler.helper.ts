@@ -140,11 +140,11 @@ function buildDestinationRef(
 				: "/learner/career-quest";
 		case "chapter_checkpoint":
 			return referenceId
-				? `/learner/career-quest/checkpoints/${referenceId}`
+				? `/learner/career-quest/missions/${referenceId}`
 				: "/learner/career-quest";
 		case "daily_quest":
 			return referenceId
-				? `/learner/career-quest/daily/${referenceId}`
+				? `/learner/career-quest/missions/${referenceId}`
 				: "/learner/career-quest";
 		case "targeted_review":
 			return "/learner/career-quest/review";
@@ -810,8 +810,10 @@ export function buildDeterministicWeeklySchedule(
 						"chapter_checkpoint",
 						matchedCheckpoint?.id,
 					),
-					availableInCurrentPhase: false,
-					availabilityNote: DEFERRED_AVAILABILITY_NOTES.chapter_checkpoint,
+					availableInCurrentPhase: Boolean(matchedCheckpoint),
+					availabilityNote: matchedCheckpoint
+						? "Available now in Career Quest."
+						: DEFERRED_AVAILABILITY_NOTES.chapter_checkpoint,
 					eligibility: {
 						requiredTier: "paid_pass",
 						requiresPreMentorThreshold: false,
@@ -998,8 +1000,10 @@ export function buildDeterministicWeeklySchedule(
 					existingHint: targetSkill.actionHint,
 				}),
 				destinationRef: buildDestinationRef(taskType, matchedMission?.id),
-				availableInCurrentPhase: false,
-				availabilityNote: DEFERRED_AVAILABILITY_NOTES[taskType],
+				availableInCurrentPhase: Boolean(matchedMission),
+				availabilityNote: matchedMission
+					? "Available now in Career Quest."
+					: DEFERRED_AVAILABILITY_NOTES[taskType],
 				eligibility: {
 					requiredTier: "paid_pass",
 					requiresPreMentorThreshold: false,
@@ -1122,8 +1126,10 @@ export function buildDeterministicWeeklySchedule(
 			isMandatoryCheckpoint: false,
 			actionHint: "Review key concepts before your next independent attempt.",
 			destinationRef: buildDestinationRef("targeted_review", matchedReview?.id),
-			availableInCurrentPhase: false,
-			availabilityNote: DEFERRED_AVAILABILITY_NOTES.targeted_review,
+			availableInCurrentPhase: Boolean(matchedReview),
+			availabilityNote: matchedReview
+				? "Available now in Career Quest."
+				: DEFERRED_AVAILABILITY_NOTES.targeted_review,
 			eligibility: {
 				requiredTier: "paid_pass",
 				requiresPreMentorThreshold: false,
@@ -1184,8 +1190,10 @@ export function buildDeterministicWeeklySchedule(
 				isMandatoryCheckpoint: false,
 				actionHint: "Short 5-minute warm-up to keep concepts fresh.",
 				destinationRef: buildDestinationRef("daily_quest", matchedDaily?.id),
-				availableInCurrentPhase: false,
-				availabilityNote: DEFERRED_AVAILABILITY_NOTES.daily_quest,
+				availableInCurrentPhase: Boolean(matchedDaily),
+				availabilityNote: matchedDaily
+					? "Available now in Career Quest."
+					: DEFERRED_AVAILABILITY_NOTES.daily_quest,
 				eligibility: {
 					requiredTier: "paid_pass",
 					requiresPreMentorThreshold: false,

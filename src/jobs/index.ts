@@ -1,4 +1,8 @@
 import {
+	careerQuestDailyMaintenanceJobDefinition,
+	runCareerQuestDailyMaintenanceJob,
+} from "./career-quest-daily-maintenance.job.js";
+import {
 	type IdempotentJobResult,
 	type ScheduledJobDefinition,
 	startJobScheduler,
@@ -27,6 +31,7 @@ const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
 	pauseLifecycleJobDefinition,
 	weeklySprintRolloverJobDefinition,
 	pendingPaymentReconciliationJobDefinition,
+	careerQuestDailyMaintenanceJobDefinition,
 ];
 
 /**
@@ -40,6 +45,7 @@ export function startBackgroundJobs(): boolean {
 			await runPauseLifecycleJob({ asOfDate });
 			await runWeeklySprintRolloverJob({ asOfDate });
 			await runPendingPaymentReconciliationJob({ asOfDate });
+			await runCareerQuestDailyMaintenanceJob({ asOfDate });
 		},
 	});
 }
@@ -86,6 +92,16 @@ export async function triggerPendingPaymentReconciliation(options?: {
 	force?: boolean;
 }): Promise<IdempotentJobResult> {
 	return runPendingPaymentReconciliationJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export async function triggerCareerQuestDailyMaintenance(options?: {
+	asOfDate?: Date;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runCareerQuestDailyMaintenanceJob({
 		...options,
 		force: options?.force ?? true,
 	});

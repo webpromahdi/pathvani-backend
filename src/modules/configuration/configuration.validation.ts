@@ -11,6 +11,7 @@ export const PUBLIC_SAFE_CONFIG_TYPES: readonly ConfigType[] = [
 	"freshness_rules",
 	"pause_limits",
 	"practice_credits",
+	"career_quest_rules",
 ] as const;
 
 export const scoringWeightsPayloadSchema = z
@@ -205,6 +206,38 @@ export const practiceCreditsPayloadSchema = z
 		message: "initialCredits cannot exceed maxCredits",
 	});
 
+export const careerRoadMilestoneConfigSchema = z
+	.object({
+		id: z.string().trim().min(1).max(64),
+		level: z.number().int().min(1).max(100),
+		title: z.string().trim().min(2).max(120),
+		xpRequired: z.number().int().min(0),
+		rewardLabel: z.string().trim().min(2).max(120),
+		rewardDetail: z.string().trim().min(2).max(300),
+	})
+	.strict();
+
+export const careerQuestRulesPayloadSchema = z
+	.object({
+		defaultPassThreshold: z.number().int().min(40).max(100),
+		checkpointPassThreshold: z.number().int().min(50).max(100),
+		reviewPassScoreMin: z.number().int().min(50).max(100),
+		reviewIntervalsDays: z
+			.array(z.number().int().min(1).max(180))
+			.min(1)
+			.max(10),
+		reviewMasteryConsecutivePasses: z.number().int().min(1).max(10),
+		autoApproveValidatedRkpMissions: z.boolean(),
+		maxChallengesPerStandardMission: z.number().int().min(1).max(6),
+		maxChallengesPerCheckpoint: z.number().int().min(1).max(8),
+		maxChallengesPerDailyQuest: z.number().int().min(1).max(4),
+		careerRoadMilestones: z
+			.array(careerRoadMilestoneConfigSchema)
+			.min(2)
+			.max(20),
+	})
+	.strict();
+
 export interface ConfigurationPayloadMap {
 	scoring_weights: z.infer<typeof scoringWeightsPayloadSchema>;
 	unlock_thresholds: z.infer<typeof unlockThresholdsPayloadSchema>;
@@ -214,6 +247,7 @@ export interface ConfigurationPayloadMap {
 	freshness_rules: z.infer<typeof freshnessRulesPayloadSchema>;
 	pause_limits: z.infer<typeof pauseLimitsPayloadSchema>;
 	practice_credits: z.infer<typeof practiceCreditsPayloadSchema>;
+	career_quest_rules: z.infer<typeof careerQuestRulesPayloadSchema>;
 }
 
 export const DEFAULT_CONFIGURATION_PAYLOADS: ConfigurationPayloadMap = {
@@ -313,6 +347,68 @@ export const DEFAULT_CONFIGURATION_PAYLOADS: ConfigurationPayloadMap = {
 		maxScoredInterviewsSamePartnerIn28Days: 2,
 		freeCancellationWindowHours: 2,
 	},
+	career_quest_rules: {
+		defaultPassThreshold: 70,
+		checkpointPassThreshold: 70,
+		reviewPassScoreMin: 70,
+		reviewIntervalsDays: [1, 3, 7, 14, 30],
+		reviewMasteryConsecutivePasses: 3,
+		autoApproveValidatedRkpMissions: true,
+		maxChallengesPerStandardMission: 3,
+		maxChallengesPerCheckpoint: 4,
+		maxChallengesPerDailyQuest: 2,
+		careerRoadMilestones: [
+			{
+				id: "road-1",
+				level: 1,
+				title: "Starter Pace",
+				xpRequired: 0,
+				rewardLabel: "Quest Log",
+				rewardDetail: "Begin your Career Quest learning pathway.",
+			},
+			{
+				id: "road-2",
+				level: 2,
+				title: "Concept Builder",
+				xpRequired: 150,
+				rewardLabel: "Foundation Marker",
+				rewardDetail: "Completed initial core concept practice.",
+			},
+			{
+				id: "road-3",
+				level: 3,
+				title: "Steady Practitioner",
+				xpRequired: 350,
+				rewardLabel: "Practice Badge Frame",
+				rewardDetail: "Sustained practice across multiple concepts.",
+			},
+			{
+				id: "road-4",
+				level: 4,
+				title: "Checkpoint Challenger",
+				xpRequired: 650,
+				rewardLabel: "Bonus Practice Drills",
+				rewardDetail: "Consistent work toward chapter milestones.",
+			},
+			{
+				id: "road-5",
+				level: 5,
+				title: "Interview Contender",
+				xpRequired: 1000,
+				rewardLabel: "Preparation Marker",
+				rewardDetail: "Deep Career Quest practice commitment.",
+			},
+			{
+				id: "road-6",
+				level: 6,
+				title: "Track Finisher",
+				xpRequired: 1500,
+				rewardLabel: "Completion Accent",
+				rewardDetail:
+					"Completed extensive preparation practice across the track.",
+			},
+		],
+	},
 };
 
 const isoDateTimeField = z.iso.datetime({ offset: true }).or(z.iso.datetime());
@@ -376,6 +472,13 @@ export const createConfigurationSchema = z.discriminatedUnion("configType", [
 		.object({
 			configType: z.literal("practice_credits"),
 			payload: practiceCreditsPayloadSchema,
+			...baseCreateFields,
+		})
+		.strict(),
+	z
+		.object({
+			configType: z.literal("career_quest_rules"),
+			payload: careerQuestRulesPayloadSchema,
 			...baseCreateFields,
 		})
 		.strict(),
