@@ -1,41 +1,116 @@
 import { z } from "zod";
 
 const emailField = z
-	.email("Please provide a valid email address")
+	.email("Please provide a valid email address.")
 	.trim()
 	.toLowerCase()
-	.max(255, "Email address is too long");
+	.max(255, "Email address is too long.");
+
+const PASSWORD_RULES = [
+	{
+		label: "at least 8 characters",
+		test: (value: string) => value.length >= 8,
+	},
+	{
+		label: "an uppercase letter (A-Z)",
+		test: (value: string) => /[A-Z]/.test(value),
+	},
+	{
+		label: "a lowercase letter (a-z)",
+		test: (value: string) => /[a-z]/.test(value),
+	},
+	{
+		label: "a number (0-9)",
+		test: (value: string) => /[0-9]/.test(value),
+	},
+	{
+		label: "a special character (e.g. !@#$%)",
+		test: (value: string) => /[^A-Za-z0-9]/.test(value),
+	},
+] as const;
+
+function formatList(items: string[]): string {
+	if (items.length === 0) return "";
+	if (items.length === 1) return items[0] ?? "";
+	if (items.length === 2) return `${items[0]} and ${items[1]}`;
+	return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+export function getMissingPasswordMessage(value: string): string | null {
+	if (value.length === 0) {
+		return "Password is required.";
+	}
+	if (value.length > 128) {
+		return "Password must be at most 128 characters long.";
+	}
+	const missing = PASSWORD_RULES.filter((rule) => !rule.test(value)).map(
+		(rule) => rule.label,
+	);
+	if (missing.length === 0) {
+		return null;
+	}
+	return `Password must include ${formatList(missing)}.`;
+}
 
 const passwordField = z
-	.string("Password is required")
-	.min(8, "Password must be at least 8 characters long")
-	.max(128, "Password must be at most 128 characters long")
-	.regex(/[a-z]/, "Password must contain at least 1 lowercase letter")
-	.regex(/[A-Z]/, "Password must contain at least 1 uppercase letter")
-	.regex(/[0-9]/, "Password must contain at least 1 number")
-	.regex(/[^A-Za-z0-9]/, "Password must contain at least 1 special character");
+	.string("Password is required.")
+	.superRefine((value, ctx) => {
+		const message = getMissingPasswordMessage(value);
+		if (message) {
+			ctx.addIssue({
+				code: "custom",
+				message,
+			});
+		}
+	});
 
 const otpField = z
-	.string("OTP is required")
+	.string("Verification code is required.")
 	.trim()
-	.regex(/^\d{6}$/, "OTP must be a 6-digit numeric code");
+	.regex(/^\d{6}$/, "Verification code must be a 6-digit number.");
 
-const phoneField = z
+const phoneField = z.preprocess(
+	(value) => {
+		if (typeof value === "string" && value.trim().length === 0) {
+			return undefined;
+		}
+		return value;
+	},
+	z
+		.string()
+		.trim()
+		.min(7, "Phone number must be at least 7 characters.")
+		.max(32, "Phone number is too long.")
+		.regex(
+			/^\+?[0-9\s\-()]{7,32}$/,
+			"Phone number can only include digits, spaces, +, -, and parentheses.",
+		)
+		.transform((value) => value.replace(/[\s\-()]/g, ""))
+		.refine(
+			(value) => value.replace(/^\+/, "").length >= 7,
+			"Phone number must contain at least 7 digits.",
+		)
+		.optional(),
+);
+
+const optionalCurrentPasswordField = z.preprocess((value) => {
+	if (typeof value === "string" && value.length === 0) {
+		return undefined;
+	}
+	return value;
+}, z
 	.string()
-	.trim()
-	.min(7, "Phone number must be at least 7 characters")
-	.max(32, "Phone number is too long")
-	.regex(/^\+?[0-9\s\-()]{7,32}$/, "Phone number contains invalid characters")
-	.transform((value) => value.replace(/[\s\-()]/g, ""))
-	.optional();
+	.min(1, "Current password cannot be empty.")
+	.max(128, "Current password is too long.")
+	.optional());
 
 export const registerSchema = z
 	.object({
 		fullName: z
-			.string("Full name is required")
+			.string("Full name is required.")
 			.trim()
-			.min(2, "Full name must be at least 2 characters long")
-			.max(160, "Full name must be at most 160 characters long"),
+			.min(2, "Full name must be at least 2 characters long.")
+			.max(160, "Full name must be at most 160 characters long."),
 		email: emailField,
 		password: passwordField,
 		phone: phoneField,
@@ -59,9 +134,9 @@ export const loginSchema = z
 	.object({
 		email: emailField,
 		password: z
-			.string("Password is required")
-			.min(1, "Password is required")
-			.max(128, "Password is too long"),
+			.string("Password is required.")
+			.min(1, "Password is required.")
+			.max(128, "Password is too long."),
 	})
 	.strict();
 
@@ -81,11 +156,7 @@ export const resetPasswordSchema = z
 
 export const changePasswordSchema = z
 	.object({
-		currentPassword: z
-			.string()
-			.min(1, "Current password cannot be empty")
-			.max(128, "Current password is too long")
-			.optional(),
+		currentPassword: optionalCurrentPasswordField,
 		newPassword: passwordField,
 	})
 	.strict();
@@ -94,10 +165,10 @@ export const acceptInviteSchema = z
 	.object({
 		email: emailField,
 		inviteToken: z
-			.string("Invite token is required")
+			.string("Invite token is required.")
 			.trim()
-			.min(16, "Invalid invite token")
-			.max(256, "Invalid invite token"),
+			.min(16, "Invalid invitation link.")
+			.max(256, "Invalid invitation link."),
 		password: passwordField,
 	})
 	.strict();

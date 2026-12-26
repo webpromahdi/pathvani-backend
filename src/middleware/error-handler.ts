@@ -46,11 +46,14 @@ export function errorHandler(
 	} else if (err instanceof ZodError) {
 		statusCode = 422;
 		code = "VALIDATION_ERROR";
-		message = "Validation failed";
 		details = err.issues.map((issue) => ({
 			path: issue.path.map(String).join(".") || "request",
 			message: issue.message,
 		}));
+		message =
+			details.length === 1 && details[0]?.message
+				? details[0].message
+				: "Please check the highlighted fields and try again.";
 	} else if (
 		err instanceof SyntaxError &&
 		(err as HttpSyntaxError).status === 400
