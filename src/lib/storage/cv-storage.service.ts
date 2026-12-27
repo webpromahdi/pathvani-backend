@@ -345,7 +345,7 @@ export async function cleanupExpiredCvAssets(
 		.where(
 			and(
 				isNotNull(enrollments.cvAsset),
-				sql`(${enrollments.cvAsset}->>'expiresAt')::timestamptz <= ${now.toISOString()}::timestamptz`,
+				sql`(${enrollments.cvAsset}->>'expiresAt') <= ${now.toISOString()}`,
 				...(options?.enrollmentId
 					? [eq(enrollments.id, options.enrollmentId)]
 					: []),

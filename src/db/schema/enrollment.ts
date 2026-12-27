@@ -265,7 +265,7 @@ export const enrollments = pgTable(
 			table.passExpiresAt,
 		),
 		index("enrollments_cv_expires_at_idx")
-			.on(sql`((${table.cvAsset}->>'expiresAt')::timestamptz)`)
+			.on(sql`(${table.cvAsset}->>'expiresAt')`)
 			.where(sql`${table.cvAsset} IS NOT NULL`),
 	],
 );

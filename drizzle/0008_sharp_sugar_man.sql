@@ -71,7 +71,7 @@ ALTER TABLE "scorecards" ADD CONSTRAINT "scorecards_candidate_enrollment_id_enro
 CREATE INDEX "career_tracks_active_pack_idx" ON "career_tracks" USING btree ("active_pack_id");--> statement-breakpoint
 CREATE INDEX "role_knowledge_chunks_track_idx" ON "role_knowledge_chunks" USING btree ("career_track_id");--> statement-breakpoint
 CREATE INDEX "role_knowledge_chunks_skill_node_idx" ON "role_knowledge_chunks" USING btree ("skill_node_id") WHERE "role_knowledge_chunks"."skill_node_id" IS NOT NULL;--> statement-breakpoint
-CREATE INDEX "enrollments_cv_expires_at_idx" ON "enrollments" USING btree ((("cv_asset"->>'expiresAt')::timestamptz)) WHERE "enrollments"."cv_asset" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "enrollments_cv_expires_at_idx" ON "enrollments" USING btree ((("cv_asset"->>'expiresAt'))) WHERE "enrollments"."cv_asset" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "mock_interviews_candidate_enrollment_idx" ON "mock_interviews" USING btree ("candidate_enrollment_id","interview_type","status");--> statement-breakpoint
 CREATE INDEX "scorecards_candidate_enrollment_idx" ON "scorecards" USING btree ("candidate_enrollment_id") WHERE "scorecards"."candidate_enrollment_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "mission_attempts_mission_idx" ON "mission_attempts" USING btree ("mission_id");--> statement-breakpoint
