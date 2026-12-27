@@ -1964,7 +1964,7 @@
           "name": "enrollments_cv_expires_at_idx",
           "columns": [
             {
-              "expression": "((\"cv_asset\"->>'expiresAt')::timestamptz)",
+              "expression": "(\"cv_asset\"->>'expiresAt')",
               "asc": true,
               "isExpression": true,
               "nulls": "last"
