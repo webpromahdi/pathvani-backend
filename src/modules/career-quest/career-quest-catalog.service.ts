@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import { type SkillNode, skillNodes } from "../../db/schema/career-track.js";
+import { diagnosticReports } from "../../db/schema/diagnose.js";
 import type { Enrollment } from "../../db/schema/enrollment.js";
 import {
 	type MissionAttempt,
@@ -25,15 +26,6 @@ import { getActiveTrackWithPack } from "../career-track/career-track.service.js"
 import { getEnrollmentProgress } from "../scoring/scoring.service.js";
 import { parseNumeric } from "../scoring/scoring.types.js";
 import { loadCareerQuestConfigBundle } from "./career-quest.config.js";
-import {
-	buildCareerQuestAccessState,
-	evaluateMissionLockState,
-} from "./career-quest-attempt.service.js";
-import {
-	getDailyQuestForEnrollment,
-	shouldAllowDailyQuestGenerationForCaller,
-} from "./career-quest-daily.service.js";
-import { getTargetedReviewQueue } from "./career-quest-review.service.js";
 import type {
 	CareerRoadSummaryView,
 	MissionCatalogItem,
@@ -46,10 +38,28 @@ import type {
 	SkillMapQuery,
 } from "./career-quest.validation.js";
 import {
+	buildCareerQuestAccessState,
+	evaluateMissionLockState,
+} from "./career-quest-attempt.service.js";
+import {
+	getDailyQuestForEnrollment,
+	shouldAllowDailyQuestGenerationForCaller,
+} from "./career-quest-daily.service.js";
+import {
+	getTargetedReviewQueue,
+	resolveEffectiveReviewItemStatus,
+} from "./career-quest-review.service.js";
+import {
 	computeCareerRoadSummary,
 	getDailyXpEarned,
 	listRecentXpEvents,
 } from "./career-quest-xp.service.js";
+import {
+	computeSkillProgressSummary,
+	computeTopicProgressMetrics,
+	type SkillFreshnessStatus,
+	selectRecommendedNextAction,
+} from "./skill-progress.helper.js";
 
 const UUID_REGEX =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1205,39 +1215,60 @@ export async function getEnrichedSkillMap(
 	asOfDate: Date = new Date(),
 ) {
 	const db = getDb();
+	const todayDhaka = getDhakaDateString(asOfDate);
 
-	const [progress, trackNodes, approvedMissions, attempts, reviewItems] =
-		await Promise.all([
-			getEnrollmentProgress(enrollment, asOfDate),
-			db
-				.select()
-				.from(skillNodes)
-				.where(eq(skillNodes.careerTrackId, enrollment.careerTrackId))
-				.orderBy(asc(skillNodes.sortOrder), asc(skillNodes.name)),
-			db
-				.select()
-				.from(questMissions)
-				.where(
-					and(
-						eq(questMissions.careerTrackId, enrollment.careerTrackId),
-						eq(questMissions.reviewStatus, "approved"),
-						inArray(questMissions.missionType, [
-							"standard",
-							"chapter_checkpoint",
-						]),
-					),
-				)
-				.orderBy(asc(questMissions.sortOrder), asc(questMissions.title)),
-			db
-				.select()
-				.from(missionAttempts)
-				.where(eq(missionAttempts.enrollmentId, enrollment.id)),
-			db
-				.select()
-				.from(targetedReviewItems)
-				.where(eq(targetedReviewItems.enrollmentId, enrollment.id)),
-		]);
+	const [
+		progress,
+		configs,
+		trackNodes,
+		approvedMissions,
+		attempts,
+		reviewItems,
+		diagnosticRows,
+		ledgerRows,
+	] = await Promise.all([
+		getEnrollmentProgress(enrollment, asOfDate),
+		loadCareerQuestConfigBundle(enrollment.careerTrackId),
+		db
+			.select()
+			.from(skillNodes)
+			.where(eq(skillNodes.careerTrackId, enrollment.careerTrackId))
+			.orderBy(asc(skillNodes.sortOrder), asc(skillNodes.name)),
+		db
+			.select()
+			.from(questMissions)
+			.where(
+				and(
+					eq(questMissions.careerTrackId, enrollment.careerTrackId),
+					eq(questMissions.reviewStatus, "approved"),
+					inArray(questMissions.missionType, [
+						"standard",
+						"chapter_checkpoint",
+						"review",
+					]),
+				),
+			)
+			.orderBy(asc(questMissions.sortOrder), asc(questMissions.title)),
+		db
+			.select()
+			.from(missionAttempts)
+			.where(eq(missionAttempts.enrollmentId, enrollment.id)),
+		db
+			.select()
+			.from(targetedReviewItems)
+			.where(eq(targetedReviewItems.enrollmentId, enrollment.id)),
+		db
+			.select()
+			.from(diagnosticReports)
+			.where(eq(diagnosticReports.enrollmentId, enrollment.id))
+			.limit(1),
+		db
+			.select()
+			.from(scoreLedger)
+			.where(eq(scoreLedger.enrollmentId, enrollment.id)),
+	]);
 
+	const diagnosticReport = diagnosticRows[0] ?? null;
 	const nodeById = new Map(trackNodes.map((n) => [n.id, n]));
 	const attemptsByMission = buildAttemptsByMissionMap(attempts);
 	const passedChapterIds = computePassedChapterIds(
@@ -1266,10 +1297,58 @@ export async function getEnrichedSkillMap(
 		}
 	}
 
-	const searchLower = query.search?.toLowerCase();
+	const skillFreshnessBySkillId = new Map<string, SkillFreshnessStatus>();
+	for (const skill of progress.skillMap.skills) {
+		const fStatus: SkillFreshnessStatus = skill.decaySuspended
+			? "suspended"
+			: skill.freshnessFactor >= 0.99
+				? "fresh"
+				: skill.freshnessFactor >= 0.9
+					? "cooling"
+					: "decayed";
+		skillFreshnessBySkillId.set(skill.skillNodeId, fStatus);
+	}
 
-	const enrichedSkills: SkillMapNodeEnrichedView[] = progress.skillMap.skills
-		.map((skill) => {
+	const topicMetricsById = computeTopicProgressMetrics({
+		trackNodes,
+		approvedMissions,
+		attempts,
+		reviewItems,
+		diagnosticReport,
+		scoreLedgerEntries: ledgerRows,
+		skillFreshnessBySkillId,
+		masteryBestOfLast: configs.scoringWeights.payload.masteryBestOfLast,
+		todayDhaka,
+	});
+
+	const dueReviewPriorityByTopicId = new Map<string, number>();
+	for (const item of reviewItems) {
+		const effStatus = resolveEffectiveReviewItemStatus(
+			item.status,
+			item.scheduledFor,
+			todayDhaka,
+		);
+		if (effStatus !== "due") continue;
+		const resolvedTopicId =
+			item.chapterNodeId ??
+			(item.conceptNodeId
+				? (nodeById.get(item.conceptNodeId)?.parentId ?? null)
+				: null);
+		if (!resolvedTopicId) continue;
+		const prevPrio = dueReviewPriorityByTopicId.get(resolvedTopicId) ?? 0;
+		if (item.priority > prevPrio) {
+			dueReviewPriorityByTopicId.set(resolvedTopicId, item.priority);
+		}
+	}
+
+	const diagnosticPrioritySkillIds = new Set(
+		(diagnosticReport?.priorities ?? []).map((p) => p.skillNodeId),
+	);
+
+	// Compute all enriched skills BEFORE status/search filtering so summary & recommendedNext
+	// reflect the complete Career Track accurately.
+	const allEnrichedSkills: SkillMapNodeEnrichedView[] =
+		progress.skillMap.skills.map((skill) => {
 			const skillMissions = approvedMissions.filter(
 				(m) => m.skillNodeId === skill.skillNodeId,
 			);
@@ -1280,11 +1359,22 @@ export async function getEnrichedSkillMap(
 				completedMissionIds.has(m.id),
 			).length;
 
-			const skillReviews = reviewItems.filter(
-				(r) => r.skillNodeId === skill.skillNodeId && r.status !== "completed",
-			);
+			const skillReviews = reviewItems
+				.map((r) => ({
+					...r,
+					effectiveStatus: resolveEffectiveReviewItemStatus(
+						r.status,
+						r.scheduledFor,
+						todayDhaka,
+					),
+				}))
+				.filter(
+					(r) =>
+						r.skillNodeId === skill.skillNodeId &&
+						r.effectiveStatus !== "completed",
+				);
 			const dueReviewsCount = skillReviews.filter(
-				(r) => r.status === "due",
+				(r) => r.effectiveStatus === "due",
 			).length;
 
 			const weakConcepts = skillReviews.map((r) => ({
@@ -1335,18 +1425,13 @@ export async function getEnrichedSkillMap(
 				: null;
 
 			const freshnessStatus: SkillMapNodeEnrichedView["freshnessStatus"] =
-				skill.decaySuspended
-					? "suspended"
-					: skill.freshnessFactor >= 0.99
-						? "fresh"
-						: skill.freshnessFactor >= 0.9
-							? "cooling"
-							: "decayed";
+				skillFreshnessBySkillId.get(skill.skillNodeId) ?? "fresh";
 
 			const chapters = skill.topics.map((topic) => {
 				const chMissions = stdMissions.filter(
 					(m) => m.chapterNodeId === topic.topicNodeId,
 				);
+				const metric = topicMetricsById.get(topic.topicNodeId);
 				return {
 					chapterNodeId: topic.topicNodeId,
 					name: topic.name,
@@ -1359,6 +1444,16 @@ export async function getEnrichedSkillMap(
 						completedMissionIds.has(m.id),
 					).length,
 					totalMissions: chMissions.length,
+					status: metric?.status ?? "not_assessed",
+					masteryPercent: metric?.masteryPercent ?? null,
+					lastPracticedAt: metric?.lastPracticedAt ?? null,
+					actionType: metric?.actionType ?? "explore",
+					missionId: metric?.missionId ?? null,
+					reviewItemId: metric?.reviewItemId ?? null,
+					estimatedMinutes: metric?.estimatedMinutes ?? 15,
+					dueReviewsCount: metric?.dueReviewsCount ?? 0,
+					weakConceptNames: metric?.weakConceptNames ?? [],
+					requiresGeneration: metric?.requiresGeneration ?? true,
 				};
 			});
 
@@ -1370,10 +1465,16 @@ export async function getEnrichedSkillMap(
 				isMustHave: skill.isMustHave,
 				status: skill.status,
 				masteryScore: skill.masteryScore,
+				masteryPercent:
+					skill.status === "not_assessed"
+						? null
+						: Math.round(skill.masteryScore),
 				baseMastery: skill.baseMastery,
 				bestScore: skill.bestScore,
 				freshnessFactor: skill.freshnessFactor,
 				freshnessStatus,
+				effectiveFreshnessStatus:
+					skill.status === "not_assessed" ? null : freshnessStatus,
 				decayDays: skill.decayDays,
 				lastPracticedAt: skill.lastPracticedAt,
 				assessmentsCount: skill.assessmentsCount,
@@ -1388,30 +1489,41 @@ export async function getEnrichedSkillMap(
 				dueReviewsCount,
 				chapters,
 			};
-		})
-		.filter((skill) => {
-			if (query.status !== "all" && skill.status !== query.status) {
+		});
+
+	const summary = computeSkillProgressSummary(allEnrichedSkills);
+	const recommendedNext = selectRecommendedNextAction({
+		skills: allEnrichedSkills,
+		diagnosticPrioritySkillIds,
+		dueReviewPriorityByTopicId,
+	});
+
+	const searchLower = query.search?.toLowerCase();
+	const enrichedSkills = allEnrichedSkills.filter((skill) => {
+		if (query.status !== "all" && skill.status !== query.status) {
+			return false;
+		}
+		if (searchLower) {
+			const hay = [
+				skill.name,
+				...skill.chapters.map((c) => c.name),
+				...skill.weakConcepts.map((w) => w.name),
+			]
+				.join(" ")
+				.toLowerCase();
+			if (!hay.includes(searchLower)) {
 				return false;
 			}
-			if (searchLower) {
-				const hay = [
-					skill.name,
-					...skill.chapters.map((c) => c.name),
-					...skill.weakConcepts.map((w) => w.name),
-				]
-					.join(" ")
-					.toLowerCase();
-				if (!hay.includes(searchLower)) {
-					return false;
-				}
-			}
-			return true;
-		});
+		}
+		return true;
+	});
 
 	return {
 		accessState: buildCareerQuestAccessState(enrollment, asOfDate),
 		careerTrack: progress.careerTrack,
 		overview: progress.overview,
+		summary,
+		recommendedNext,
 		skills: enrichedSkills,
 		strengths: progress.skillMap.strengths,
 		weaknesses: progress.skillMap.weaknesses,
