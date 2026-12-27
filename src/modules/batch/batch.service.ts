@@ -38,6 +38,8 @@ import type {
 	UpdateBatchInput,
 } from "./batch.validation.js";
 
+export const SQUAD_ROOM_AVAILABLE = false as const;
+
 const DEFAULT_AUTO_BATCH_CAPACITY = 60;
 const ACTIVE_BATCH_REUSE_STATUSES: ReadonlySet<Batch["status"]> = new Set([
 	"open",
@@ -206,11 +208,13 @@ function assertEnrollmentHasActivePaidPass(
 
 async function resolveDefaultPassDurationMonths(
 	careerTrackId: string,
+	dbOrTx?: DbOrTx,
 ): Promise<number> {
 	try {
 		const config = await getActiveConfiguration(
 			"subscription_plans",
 			careerTrackId,
+			dbOrTx,
 		);
 		return subscriptionPlansPayloadSchema.parse(config.payload).threeMonthPass
 			.durationMonths;
@@ -795,7 +799,7 @@ async function runAutoPlacementInTx(
 
 	if (!selectedBatch) {
 		const startDate = getDhakaDateString(now);
-		const durationMonths = await resolveDefaultPassDurationMonths(track.id);
+		const durationMonths = await resolveDefaultPassDurationMonths(track.id, tx);
 		const endDate = getDhakaDateString(
 			addCalendarMonthsInDhaka(now, durationMonths),
 		);
@@ -1143,7 +1147,7 @@ async function buildLearnerBatchViewForEnrollmentRow(
 			enrollment.passStartedAt ??
 			enrollment.updatedAt,
 		cycleDurationDays,
-		squadRoomAvailable: false,
+		squadRoomAvailable: SQUAD_ROOM_AVAILABLE,
 	};
 }
 

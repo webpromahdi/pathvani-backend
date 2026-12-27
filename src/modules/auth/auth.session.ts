@@ -1,5 +1,8 @@
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getEnvConfig } from "../../config/index.js";
+import { getDb } from "../../db/index.js";
+import { users } from "../../db/schema/auth.js";
 import { getRedisClient } from "../../lib/redis.js";
 import { AppError } from "../../utils/app-error.js";
 import { hashToken, parseDurationToMs } from "../../utils/jwt.js";
@@ -176,13 +179,57 @@ export async function revokeTokenFamily(
 	await multi.exec();
 }
 
+export const INCREMENT_OTP_ATTEMPTS_LUA = `
+local c = redis.call('INCR', KEYS[1])
+if c == 1 or redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return c
+`;
+
+export async function incrementOtpAttemptsAtomically(
+	redis: {
+		eval: (
+			script: string,
+			options: { keys: string[]; arguments: string[] },
+		) => Promise<unknown>;
+	},
+	attemptsKey: string,
+	ttlSeconds: number,
+): Promise<number> {
+	const raw = await redis.eval(INCREMENT_OTP_ATTEMPTS_LUA, {
+		keys: [attemptsKey],
+		arguments: [String(Math.max(1, Math.floor(ttlSeconds)))],
+	});
+	return Number(raw) || 0;
+}
+
+export function sessionRevokedAfterKey(userId: string): string {
+	return `session:revoked_after:${userId}`;
+}
+
 export async function revokeAllUserSessions(userId: string): Promise<void> {
+	const revokedAt = new Date();
+	const db = getDb();
+	await db
+		.update(users)
+		.set({ sessionsRevokedAt: revokedAt })
+		.where(eq(users.id, userId));
+
 	const redis = await getRedisClient();
 	const sessionsKey = userSessionsKey(userId);
 	const hashes = await redis.sMembers(sessionsKey);
 
+	// Cache revocation timestamp in Redis briefly as fast secondary guard (F-07)
+	const revokedCacheTtlSeconds = 60 * 60;
+
 	if (hashes.length === 0) {
-		await redis.del(sessionsKey);
+		const multi = redis.multi();
+		multi.del(sessionsKey);
+		multi.set(sessionRevokedAfterKey(userId), String(revokedAt.getTime()), {
+			EX: revokedCacheTtlSeconds,
+		});
+		await multi.exec();
 		return;
 	}
 
@@ -204,5 +251,8 @@ export async function revokeAllUserSessions(userId: string): Promise<void> {
 		multi.del(familyTokensKey(familyId));
 	}
 	multi.del(sessionsKey);
+	multi.set(sessionRevokedAfterKey(userId), String(revokedAt.getTime()), {
+		EX: revokedCacheTtlSeconds,
+	});
 	await multi.exec();
 }

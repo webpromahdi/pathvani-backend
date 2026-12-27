@@ -264,6 +264,9 @@ export const enrollments = pgTable(
 			table.accessTier,
 			table.passExpiresAt,
 		),
+		index("enrollments_cv_expires_at_idx")
+			.on(sql`((${table.cvAsset}->>'expiresAt')::timestamptz)`)
+			.where(sql`${table.cvAsset} IS NOT NULL`),
 	],
 );
 

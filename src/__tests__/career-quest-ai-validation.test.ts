@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, test } from "node:test";
@@ -40,13 +40,8 @@ before(async () => {
 	process.env.SMTP_PASSWORD ??= "test";
 	process.env.EMAIL_SENDER ??= "test@example.com";
 
-	try {
-		const { getPool } = await import("../db/index.js");
-		await getPool().query("SELECT 1");
-		dbReady = true;
-	} catch {
-		dbReady = false;
-	}
+	const { probeTestDatabase } = await import("./helpers/test-env.js");
+	dbReady = await probeTestDatabase();
 });
 
 after(async () => {
@@ -292,7 +287,9 @@ test("semantic validator normalizes points to 100, filters unverified URLs, and 
 
 	// 2. Invalid correctOptionId is rejected
 	const badChoice = makeValidChallenges();
-	badChoice.challenges[0]!.correctOptionId = "z";
+	const firstBadChallenge = badChoice.challenges[0];
+	assert.ok(firstBadChallenge);
+	firstBadChallenge.correctOptionId = "z";
 	const badChoiceRes = validateAndNormalizeGeneratedMission({
 		discover,
 		challengesOutput: badChoice,
@@ -307,11 +304,13 @@ test("semantic validator normalizes points to 100, filters unverified URLs, and 
 	);
 
 	// 3. Duplicate prompt against existing track prompts is rejected
+	const firstChallenge = challengesOutput.challenges[0];
+	assert.ok(firstChallenge);
 	const dupRes = validateAndNormalizeGeneratedMission({
 		discover,
 		challengesOutput,
 		allowedProvenance: [],
-		existingPrompts: [challengesOutput.challenges[0]!.prompt],
+		existingPrompts: [firstChallenge.prompt],
 		retrievedChunkCodes: new Set(["CONCEPT-001"]),
 		estimatedMinutes: 12,
 	});
@@ -335,12 +334,12 @@ test("semantic validator normalizes points to 100, filters unverified URLs, and 
 
 	// 5. Retry variant repeating original prompt or changing responseMode is rejected
 	const samePromptRetry = validateRetryVariant({
-		originalPrompt: challengesOutput.challenges[0]!.prompt,
+		originalPrompt: firstChallenge.prompt,
 		expectedResponseMode: "single_choice",
 		variant: {
-			prompt: challengesOutput.challenges[0]!.prompt,
+			prompt: firstChallenge.prompt,
 			responseMode: "single_choice",
-			choiceOptions: challengesOutput.challenges[0]!.choiceOptions,
+			choiceOptions: firstChallenge.choiceOptions,
 			correctOptionId: "a",
 			referenceAnswer: "Range predicate preserves index usability.",
 			requiredConcepts: ["sargable predicate"],
@@ -525,7 +524,8 @@ test("career-track-agnostic RKP mission generation works across distinct tracks 
 	}
 
 	// Verify AI timeout / failure recovery: never fabricates a passing mission!
-	const firstTrack = tracks[0]!;
+	const firstTrack = tracks[0];
+	assert.ok(firstTrack);
 	const originalExecute = aiGatewayService.executeWorkflow;
 	try {
 		aiGatewayService.executeWorkflow = (async () => {

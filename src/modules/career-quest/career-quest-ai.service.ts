@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import {
 	roleKnowledgeChunks,
@@ -22,7 +23,10 @@ import { aiGatewayService } from "../ai-gateway/ai-gateway.service.js";
 import { ragService } from "../ai-gateway/rag.service.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 import { loadCareerQuestConfigBundle } from "./career-quest.config.js";
-import { resolveChallengeResponseMode } from "./career-quest-serializer.js";
+import {
+	resolveChallengeResponseMode,
+	serializeMissionForLearner,
+} from "./career-quest-serializer.js";
 import type { CareerQuestResponseMode } from "./career-quest.types.js";
 import type { ChallengeResponsePayload } from "./career-quest.validation.js";
 import {
@@ -735,6 +739,146 @@ async function runGenerationPipeline(
 	}
 }
 
+const NON_TERMINAL_GENERATION_STATUSES = [
+	"queued",
+	"generating",
+	"validating",
+] as const;
+
+const activeMissionGenerations = new Set<Promise<unknown>>();
+
+export function trackMissionGenerationPromise<T>(
+	promise: Promise<T>,
+): Promise<T> {
+	activeMissionGenerations.add(promise);
+	promise.finally(() => {
+		activeMissionGenerations.delete(promise);
+	});
+	return promise;
+}
+
+export function getActiveMissionGenerationCount(): number {
+	return activeMissionGenerations.size;
+}
+
+export async function waitForActiveMissionGenerations(
+	timeoutMs = 15_000,
+): Promise<void> {
+	if (activeMissionGenerations.size === 0) {
+		return;
+	}
+	const drain = Promise.allSettled([...activeMissionGenerations]);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<void>((resolve) => {
+		timer = setTimeout(resolve, timeoutMs);
+		timer.unref?.();
+	});
+	await Promise.race([drain, timeout]);
+	if (timer) {
+		clearTimeout(timer);
+	}
+}
+
+export function getMissionGenerationStaleThresholdMs(): number {
+	try {
+		const aiTimeoutMs = getEnvConfig().AI_TIMEOUT_MS;
+		return Math.max(180_000, aiTimeoutMs * 3 + 30_000);
+	} catch {
+		return 180_000;
+	}
+}
+
+export function isMissionGenerationStale(
+	generation: Pick<MissionGeneration, "status" | "updatedAt">,
+	now: Date = new Date(),
+	staleThresholdMs: number = getMissionGenerationStaleThresholdMs(),
+): boolean {
+	if (
+		generation.status !== "queued" &&
+		generation.status !== "generating" &&
+		generation.status !== "validating"
+	) {
+		return false;
+	}
+	return now.getTime() - generation.updatedAt.getTime() >= staleThresholdMs;
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+	if (typeof err !== "object" || err === null) {
+		return false;
+	}
+	const pgErr = err as { code?: string; cause?: { code?: string } };
+	return (pgErr.code ?? pgErr.cause?.code) === "23505";
+}
+
+async function findExistingGenerationByIdempotencyKey(
+	userId: string,
+	idempotencyKey: string,
+): Promise<GenerateCareerQuestMissionResult | null> {
+	const db = getDb();
+	const existingGenRows = await db
+		.select()
+		.from(missionGenerations)
+		.where(
+			and(
+				eq(missionGenerations.userId, userId),
+				eq(missionGenerations.idempotencyKey, idempotencyKey),
+			),
+		)
+		.limit(1);
+	const existingGen = existingGenRows[0];
+	if (!existingGen) {
+		return null;
+	}
+	const mission = existingGen.targetMissionId
+		? ((
+				await db
+					.select()
+					.from(questMissions)
+					.where(eq(questMissions.id, existingGen.targetMissionId))
+					.limit(1)
+			)[0] ?? null)
+		: null;
+	return {
+		generation: existingGen,
+		mission,
+		reusedExisting: true,
+	};
+}
+
+export async function recoverStaleMissionGenerations(
+	now: Date = new Date(),
+	options?: { staleThresholdMs?: number },
+): Promise<{ recoveredIds: string[] }> {
+	const thresholdMs =
+		options?.staleThresholdMs ?? getMissionGenerationStaleThresholdMs();
+	const cutoff = new Date(now.getTime() - thresholdMs);
+	const db = getDb();
+	const recoveredRows = await db
+		.update(missionGenerations)
+		.set({
+			status: "failed",
+			stage: "stale_timeout",
+			errorCode: "MISSION_GENERATION_STALE_TIMEOUT",
+			errorMessage:
+				"Mission generation exceeded the maximum processing window and was marked failed.",
+			completedAt: now,
+		})
+		.where(
+			and(
+				inArray(missionGenerations.status, [
+					...NON_TERMINAL_GENERATION_STATUSES,
+				]),
+				lt(missionGenerations.updatedAt, cutoff),
+			),
+		)
+		.returning({ id: missionGenerations.id });
+
+	return {
+		recoveredIds: recoveredRows.map((row) => row.id),
+	};
+}
+
 export async function generateCareerQuestMission(
 	input: GenerateCareerQuestMissionInput,
 ): Promise<GenerateCareerQuestMissionResult> {
@@ -742,32 +886,12 @@ export async function generateCareerQuestMission(
 
 	// 1. Idempotency check if idempotencyKey provided
 	if (input.idempotencyKey) {
-		const existingGenRows = await db
-			.select()
-			.from(missionGenerations)
-			.where(
-				and(
-					eq(missionGenerations.userId, input.actorUserId),
-					eq(missionGenerations.idempotencyKey, input.idempotencyKey),
-				),
-			)
-			.limit(1);
-		const existingGen = existingGenRows[0];
-		if (existingGen) {
-			const mission = existingGen.targetMissionId
-				? ((
-						await db
-							.select()
-							.from(questMissions)
-							.where(eq(questMissions.id, existingGen.targetMissionId))
-							.limit(1)
-					)[0] ?? null)
-				: null;
-			return {
-				generation: existingGen,
-				mission,
-				reusedExisting: true,
-			};
+		const existing = await findExistingGenerationByIdempotencyKey(
+			input.actorUserId,
+			input.idempotencyKey,
+		);
+		if (existing) {
+			return existing;
 		}
 	}
 
@@ -805,30 +929,44 @@ export async function generateCareerQuestMission(
 				.limit(1);
 			const reusable = reusableRows[0];
 			if (reusable) {
-				const genRows = await db
-					.insert(missionGenerations)
-					.values({
-						enrollmentId: input.enrollment?.id ?? null,
-						userId: input.actorUserId,
-						careerTrackId: input.careerTrackId,
-						packId: reusable.packId,
-						packVersion: reusable.packVersion,
-						skillNodeId: reusable.skillNodeId,
-						chapterNodeId: reusable.chapterNodeId,
-						conceptNodeId: reusable.conceptNodeId,
-						missionType: reusable.missionType,
-						difficulty: reusable.difficulty,
-						targetMissionId: reusable.id,
-						status: "completed",
-						stage: "reused_approved_mission",
-						idempotencyKey: input.idempotencyKey ?? null,
-						promptVersion: reusable.promptVersion,
-						aiProvider: reusable.aiProvider,
-						aiModel: reusable.aiModel,
-						completedAt: new Date(),
-					})
-					.returning();
-				const reusedGeneration = genRows[0];
+				let reusedGeneration: MissionGeneration | undefined;
+				try {
+					const genRows = await db
+						.insert(missionGenerations)
+						.values({
+							enrollmentId: input.enrollment?.id ?? null,
+							userId: input.actorUserId,
+							careerTrackId: input.careerTrackId,
+							packId: reusable.packId,
+							packVersion: reusable.packVersion,
+							skillNodeId: reusable.skillNodeId,
+							chapterNodeId: reusable.chapterNodeId,
+							conceptNodeId: reusable.conceptNodeId,
+							missionType: reusable.missionType,
+							difficulty: reusable.difficulty,
+							targetMissionId: reusable.id,
+							status: "completed",
+							stage: "reused_approved_mission",
+							idempotencyKey: input.idempotencyKey ?? null,
+							promptVersion: reusable.promptVersion,
+							aiProvider: reusable.aiProvider,
+							aiModel: reusable.aiModel,
+							completedAt: new Date(),
+						})
+						.returning();
+					reusedGeneration = genRows[0];
+				} catch (error) {
+					if (input.idempotencyKey && isPgUniqueViolation(error)) {
+						const existing = await findExistingGenerationByIdempotencyKey(
+							input.actorUserId,
+							input.idempotencyKey,
+						);
+						if (existing) {
+							return existing;
+						}
+					}
+					throw error;
+				}
 				if (!reusedGeneration) {
 					throw new AppError(
 						500,
@@ -845,25 +983,39 @@ export async function generateCareerQuestMission(
 		}
 	}
 
-	// 3. Create generation lifecycle record
-	const insertedGenRows = await db
-		.insert(missionGenerations)
-		.values({
-			enrollmentId: input.enrollment?.id ?? null,
-			userId: input.actorUserId,
-			careerTrackId: input.careerTrackId,
-			skillNodeId: input.skillNodeId ?? null,
-			chapterNodeId: input.chapterNodeId ?? null,
-			conceptNodeId: input.conceptNodeId ?? null,
-			missionType: input.missionType,
-			difficulty: input.difficulty ?? "beginner",
-			status: "queued",
-			stage: "queued",
-			idempotencyKey: input.idempotencyKey ?? null,
-		})
-		.returning();
+	// 3. Create generation lifecycle record (handle 23505 race cleanly on idempotencyKey)
+	let generation: MissionGeneration | undefined;
+	try {
+		const insertedGenRows = await db
+			.insert(missionGenerations)
+			.values({
+				enrollmentId: input.enrollment?.id ?? null,
+				userId: input.actorUserId,
+				careerTrackId: input.careerTrackId,
+				skillNodeId: input.skillNodeId ?? null,
+				chapterNodeId: input.chapterNodeId ?? null,
+				conceptNodeId: input.conceptNodeId ?? null,
+				missionType: input.missionType,
+				difficulty: input.difficulty ?? "beginner",
+				status: "queued",
+				stage: "queued",
+				idempotencyKey: input.idempotencyKey ?? null,
+			})
+			.returning();
+		generation = insertedGenRows[0];
+	} catch (error) {
+		if (input.idempotencyKey && isPgUniqueViolation(error)) {
+			const existing = await findExistingGenerationByIdempotencyKey(
+				input.actorUserId,
+				input.idempotencyKey,
+			);
+			if (existing) {
+				return existing;
+			}
+		}
+		throw error;
+	}
 
-	const generation = insertedGenRows[0];
 	if (!generation) {
 		throw new AppError(
 			500,
@@ -872,11 +1024,13 @@ export async function generateCareerQuestMission(
 		);
 	}
 
-	// Async background execution mode (202 Accepted)
+	// Async background execution mode (202 Accepted) tracked for graceful shutdown
 	if (input.async) {
-		void runGenerationPipeline(generation.id, input).catch(() => {
-			// Status & error already persisted inside runGenerationPipeline
-		});
+		void trackMissionGenerationPromise(
+			runGenerationPipeline(generation.id, input).catch(() => {
+				// Status & error already persisted inside runGenerationPipeline
+			}),
+		);
 		return {
 			generation,
 			mission: null,
@@ -907,13 +1061,38 @@ export async function getMissionGenerationById(
 			),
 		)
 		.limit(1);
-	const generation = rows[0];
+	let generation = rows[0];
 	if (!generation) {
 		throw new AppError(
 			404,
 			"MISSION_GENERATION_NOT_FOUND",
 			"Mission generation record not found.",
 		);
+	}
+	const now = new Date();
+	if (isMissionGenerationStale(generation, now)) {
+		const updatedRows = await db
+			.update(missionGenerations)
+			.set({
+				status: "failed",
+				stage: "stale_timeout",
+				errorCode: "MISSION_GENERATION_STALE_TIMEOUT",
+				errorMessage:
+					"Mission generation exceeded the maximum processing window and was marked failed.",
+				completedAt: now,
+			})
+			.where(
+				and(
+					eq(missionGenerations.id, generation.id),
+					inArray(missionGenerations.status, [
+						...NON_TERMINAL_GENERATION_STATUSES,
+					]),
+				),
+			)
+			.returning();
+		if (updatedRows[0]) {
+			generation = updatedRows[0];
+		}
 	}
 	const mission = generation.targetMissionId
 		? ((
@@ -1360,9 +1539,30 @@ export async function evaluateSingleChallengeResponse(params: {
 	};
 }
 
+export async function serializeGeneratedMissionForTrack(
+	careerTrackId: string,
+	mission: QuestMission,
+) {
+	const nodes = await getDb()
+		.select()
+		.from(skillNodes)
+		.where(eq(skillNodes.careerTrackId, careerTrackId));
+	return serializeMissionForLearner({
+		mission,
+		nodeById: new Map(nodes.map((n) => [n.id, n])),
+	});
+}
+
 export const careerQuestAiService = {
 	generateCareerQuestMission,
 	getMissionGenerationById,
 	generateEquivalentRetryOverrides,
 	evaluateSingleChallengeResponse,
+	serializeGeneratedMissionForTrack,
+	trackMissionGenerationPromise,
+	getActiveMissionGenerationCount,
+	waitForActiveMissionGenerations,
+	getMissionGenerationStaleThresholdMs,
+	isMissionGenerationStale,
+	recoverStaleMissionGenerations,
 };

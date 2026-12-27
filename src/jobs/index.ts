@@ -3,6 +3,10 @@ import {
 	runCareerQuestDailyMaintenanceJob,
 } from "./career-quest-daily-maintenance.job.js";
 import {
+	expiredCvCleanupJobDefinition,
+	runExpiredCvCleanupJob,
+} from "./expired-cv-cleanup.job.js";
+import {
 	type IdempotentJobResult,
 	type ScheduledJobDefinition,
 	startJobScheduler,
@@ -17,6 +21,10 @@ import {
 	runPendingPaymentReconciliationJob,
 } from "./pending-payment-reconciliation.job.js";
 import {
+	runStaleDiagnosticRecoveryJob,
+	staleDiagnosticRecoveryJobDefinition,
+} from "./stale-diagnostic-recovery.job.js";
+import {
 	runSubscriptionExpiryJob,
 	subscriptionExpiryJobDefinition,
 } from "./subscription-expiry.job.js";
@@ -26,12 +34,14 @@ import {
 	weeklySprintRolloverJobDefinition,
 } from "./weekly-sprint-rollover.job.js";
 
-const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
+export const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
 	subscriptionExpiryJobDefinition,
 	pauseLifecycleJobDefinition,
 	weeklySprintRolloverJobDefinition,
 	pendingPaymentReconciliationJobDefinition,
 	careerQuestDailyMaintenanceJobDefinition,
+	expiredCvCleanupJobDefinition,
+	staleDiagnosticRecoveryJobDefinition,
 ];
 
 /**
@@ -46,6 +56,8 @@ export function startBackgroundJobs(): boolean {
 			await runWeeklySprintRolloverJob({ asOfDate });
 			await runPendingPaymentReconciliationJob({ asOfDate });
 			await runCareerQuestDailyMaintenanceJob({ asOfDate });
+			await runExpiredCvCleanupJob({ asOfDate });
+			await runStaleDiagnosticRecoveryJob({ asOfDate });
 		},
 	});
 }
@@ -102,6 +114,30 @@ export async function triggerCareerQuestDailyMaintenance(options?: {
 	force?: boolean;
 }): Promise<IdempotentJobResult> {
 	return runCareerQuestDailyMaintenanceJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export async function triggerExpiredCvCleanup(options?: {
+	asOfDate?: Date;
+	limit?: number;
+	enrollmentId?: string;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runExpiredCvCleanupJob({
+		...options,
+		force: options?.force ?? true,
+	});
+}
+
+export async function triggerStaleDiagnosticRecovery(options?: {
+	asOfDate?: Date;
+	limit?: number;
+	enrollmentId?: string;
+	force?: boolean;
+}): Promise<IdempotentJobResult> {
+	return runStaleDiagnosticRecoveryJob({
 		...options,
 		force: options?.force ?? true,
 	});

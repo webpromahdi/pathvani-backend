@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, test } from "node:test";
@@ -47,13 +47,8 @@ before(async () => {
 	process.env.SMTP_PASSWORD ??= "test";
 	process.env.EMAIL_SENDER ??= "test@example.com";
 
-	try {
-		const { getPool } = await import("../db/index.js");
-		await getPool().query("SELECT 1");
-		dbReady = true;
-	} catch {
-		dbReady = false;
-	}
+	const { probeTestDatabase } = await import("./helpers/test-env.js");
+	dbReady = await probeTestDatabase();
 });
 
 after(async () => {
@@ -523,8 +518,10 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 		.where(eq(missionAttempts.id, retryStart.attempt.id))
 		.limit(1);
 	assert.ok(retryAttemptRow);
-	const ov1 = retryAttemptRow.retryChallengeOverrides["c1-single"]!;
-	const ov2 = retryAttemptRow.retryChallengeOverrides["c2-multi"]!;
+	const ov1 = retryAttemptRow.retryChallengeOverrides["c1-single"];
+	const ov2 = retryAttemptRow.retryChallengeOverrides["c2-multi"];
+	assert.ok(ov1?.correctOptionId);
+	assert.ok(ov2?.correctOptionIds);
 
 	const indepSummary = await careerQuestAttemptService.submitMissionAttempt(
 		freshEnrollmentA1,
@@ -534,11 +531,11 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 			responses: {
 				"c1-single": {
 					mode: "single_choice",
-					selectedOptionId: ov1.correctOptionId!,
+					selectedOptionId: ov1.correctOptionId,
 				},
 				"c2-multi": {
 					mode: "multiple_choice",
-					selectedOptionIds: ov2.correctOptionIds!,
+					selectedOptionIds: ov2.correctOptionIds,
 				},
 				"c3-text": {
 					mode: "text",
@@ -746,7 +743,8 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 		.from(enrollments)
 		.where(eq(enrollments.id, enrollmentA.id))
 		.limit(1);
-	const progressAfterCp = await getEnrollmentProgress(freshEnrollmentA2!);
+	assert.ok(freshEnrollmentA2);
+	const progressAfterCp = await getEnrollmentProgress(freshEnrollmentA2);
 	const scoredSkill = progressAfterCp.skillMap.skills.find(
 		(s) => s.skillNodeId === rootSkill.id,
 	);
@@ -757,13 +755,13 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 
 	// 3rd attempt succeeds, 4th attempt hits weekly checkpoint limit (default 3/week) -> 429!
 	const cp3 = await careerQuestAttemptService.startOrResumeAttempt(
-		freshEnrollmentA2!,
+		freshEnrollmentA2,
 		learnerA.id,
 		checkpointMission.id,
 		{ mode: "equivalent_retry" },
 	);
 	await careerQuestAttemptService.submitMissionAttempt(
-		freshEnrollmentA2!,
+		freshEnrollmentA2,
 		learnerA.id,
 		cp3.attempt.id,
 		{
@@ -775,7 +773,7 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 	await assert.rejects(
 		() =>
 			careerQuestAttemptService.startOrResumeAttempt(
-				freshEnrollmentA2!,
+				freshEnrollmentA2,
 				learnerA.id,
 				checkpointMission.id,
 				{ mode: "equivalent_retry" },
@@ -788,7 +786,7 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 
 	// 5. Batch-scoped Daily Quest shared identically by Learner A & Learner B + answer-free share card
 	const dqA = await careerQuestDailyService.getDailyQuestForEnrollment(
-		freshEnrollmentA2!,
+		freshEnrollmentA2,
 		learnerA.id,
 		now,
 	);
@@ -902,7 +900,7 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 
 	// 6. Targeted Review Queue: assisted pass retains schedule; independent pass advances it!
 	const reviewQueueA = await careerQuestReviewService.getTargetedReviewQueue(
-		freshEnrollmentA2!,
+		freshEnrollmentA2,
 		{ page: 1, limit: 20, status: "all" },
 		now,
 	);
@@ -910,7 +908,7 @@ test("unified Quest Mission Engine: all 4 challenge formats, drafts, concurrency
 
 	const assistedReviewUpdates =
 		await careerQuestReviewService.applyAttemptToTargetedReview({
-			enrollment: freshEnrollmentA2!,
+			enrollment: freshEnrollmentA2,
 			missionId: checkpointMission.id,
 			missionType: "review",
 			skillNodeId: rootSkill.id,

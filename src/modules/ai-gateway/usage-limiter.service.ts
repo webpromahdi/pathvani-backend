@@ -137,21 +137,6 @@ async function getCounter(key: string): Promise<number> {
 	return raw ? Number.parseInt(raw, 10) || 0 : 0;
 }
 
-async function incrementCounter(
-	key: string,
-	ttlSeconds: number,
-): Promise<number> {
-	const redis = await tryGetRedis();
-	if (!redis) {
-		return incrementMemoryCounter(key, ttlSeconds);
-	}
-	const next = await redis.incr(key);
-	if (next === 1) {
-		await redis.expire(key, ttlSeconds);
-	}
-	return next;
-}
-
 function buildQuotaKeys(userId: string, now: Date = new Date()) {
 	const { hourKey, dayKey } = getDhakaWindowKeys(now);
 	return {
@@ -164,9 +149,92 @@ function buildQuotaKeys(userId: string, now: Date = new Date()) {
 	};
 }
 
+export const CHECK_AND_CONSUME_QUOTA_LUA = `
+local n = #KEYS
+for i = 1, n do
+  local current = tonumber(redis.call('GET', KEYS[i]) or '0')
+  local limit = tonumber(ARGV[(i - 1) * 2 + 1])
+  if current >= limit then
+    return {0, i, current}
+  end
+end
+for i = 1, n do
+  local nextVal = redis.call('INCR', KEYS[i])
+  local ttl = tonumber(ARGV[(i - 1) * 2 + 2])
+  if nextVal == 1 or redis.call('TTL', KEYS[i]) < 0 then
+    redis.call('EXPIRE', KEYS[i], ttl)
+  end
+end
+return {1, 0, 0}
+`;
+
+export function clearMemoryQuotaCounters(): void {
+	memoryCounters.clear();
+}
+
+function buildQuotaExceededError(
+	offendingIndex: number,
+	currentUsed: number,
+	bucket: AiQuotaBucket,
+	limits: Awaited<ReturnType<typeof resolveAiLimits>>,
+): AppError {
+	if (offendingIndex === 1) {
+		return new AppError(
+			429,
+			"AI_USAGE_LIMIT_EXCEEDED",
+			`Hourly AI request limit (${limits.hourlyRequestsPerLearner}/hour) reached. Please try again next hour.`,
+			[
+				{
+					path: "quota.hourly",
+					message: `Used ${currentUsed} of ${limits.hourlyRequestsPerLearner}`,
+				},
+			],
+		);
+	}
+	if (offendingIndex === 2) {
+		return new AppError(
+			429,
+			"AI_USAGE_LIMIT_EXCEEDED",
+			`Daily AI request limit (${limits.dailyRequestsPerLearner}/day) reached. Please try again tomorrow.`,
+			[
+				{
+					path: "quota.daily",
+					message: `Used ${currentUsed} of ${limits.dailyRequestsPerLearner}`,
+				},
+			],
+		);
+	}
+	if (bucket === "coach") {
+		return new AppError(
+			429,
+			"AI_USAGE_LIMIT_EXCEEDED",
+			`Daily AI Coach message limit (${limits.coachDailyMessagesPerLearner}/day) reached.`,
+			[
+				{
+					path: "quota.coachDaily",
+					message: `Used ${currentUsed} of ${limits.coachDailyMessagesPerLearner}`,
+				},
+			],
+		);
+	}
+	return new AppError(
+		429,
+		"AI_USAGE_LIMIT_EXCEEDED",
+		`Daily CV analysis limit (${limits.cvAnalysisDailyLimit}/day) reached.`,
+		[
+			{
+				path: "quota.cvAnalysisDaily",
+				message: `Used ${currentUsed} of ${limits.cvAnalysisDailyLimit}`,
+			},
+		],
+	);
+}
+
 /**
  * Server-side AI quota enforcement reading dynamically from active `ai_limits` config.
- * Checks hourly global, daily global, and feature-specific daily buckets before allowing execution.
+ * Checks and increments hourly, daily, and feature-specific buckets atomically via
+ * Redis Lua `EVAL` (or synchronous check+increment in non-production memory fallback)
+ * to prevent TOCTOU burst bypasses (F-31).
  */
 export async function checkAndConsumeLearnerQuota(params: {
 	userId: string;
@@ -176,93 +244,72 @@ export async function checkAndConsumeLearnerQuota(params: {
 	const limits = await resolveAiLimits(params.careerTrackId);
 	const keys = buildQuotaKeys(params.userId);
 
-	const [hourlyUsed, dailyUsed, featureUsed] = await Promise.all([
-		getCounter(keys.hourlyKey),
-		getCounter(keys.dailyKey),
-		params.bucket === "coach"
-			? getCounter(keys.coachDailyKey)
-			: params.bucket === "cv_analysis"
-				? getCounter(keys.cvDailyKey)
-				: Promise.resolve(0),
-	]);
-
-	if (hourlyUsed >= limits.hourlyRequestsPerLearner) {
-		throw new AppError(
-			429,
-			"AI_USAGE_LIMIT_EXCEEDED",
-			`Hourly AI request limit (${limits.hourlyRequestsPerLearner}/hour) reached. Please try again next hour.`,
-			[
-				{
-					path: "quota.hourly",
-					message: `Used ${hourlyUsed} of ${limits.hourlyRequestsPerLearner}`,
-				},
-			],
-		);
-	}
-
-	if (dailyUsed >= limits.dailyRequestsPerLearner) {
-		throw new AppError(
-			429,
-			"AI_USAGE_LIMIT_EXCEEDED",
-			`Daily AI request limit (${limits.dailyRequestsPerLearner}/day) reached. Please try again tomorrow.`,
-			[
-				{
-					path: "quota.daily",
-					message: `Used ${dailyUsed} of ${limits.dailyRequestsPerLearner}`,
-				},
-			],
-		);
-	}
-
-	if (
-		params.bucket === "coach" &&
-		featureUsed >= limits.coachDailyMessagesPerLearner
-	) {
-		throw new AppError(
-			429,
-			"AI_USAGE_LIMIT_EXCEEDED",
-			`Daily AI Coach message limit (${limits.coachDailyMessagesPerLearner}/day) reached.`,
-			[
-				{
-					path: "quota.coachDaily",
-					message: `Used ${featureUsed} of ${limits.coachDailyMessagesPerLearner}`,
-				},
-			],
-		);
-	}
-
-	if (
-		params.bucket === "cv_analysis" &&
-		featureUsed >= limits.cvAnalysisDailyLimit
-	) {
-		throw new AppError(
-			429,
-			"AI_USAGE_LIMIT_EXCEEDED",
-			`Daily CV analysis limit (${limits.cvAnalysisDailyLimit}/day) reached.`,
-			[
-				{
-					path: "quota.cvAnalysisDaily",
-					message: `Used ${featureUsed} of ${limits.cvAnalysisDailyLimit}`,
-				},
-			],
-		);
-	}
-
 	const hourlyTtlSeconds = 60 * 60 + 300;
 	const dailyTtlSeconds = 24 * 60 * 60 + 3600;
 
-	const ops: Promise<number>[] = [
-		incrementCounter(keys.hourlyKey, hourlyTtlSeconds),
-		incrementCounter(keys.dailyKey, dailyTtlSeconds),
+	const checks: Array<{ key: string; limit: number; ttlSeconds: number }> = [
+		{
+			key: keys.hourlyKey,
+			limit: limits.hourlyRequestsPerLearner,
+			ttlSeconds: hourlyTtlSeconds,
+		},
+		{
+			key: keys.dailyKey,
+			limit: limits.dailyRequestsPerLearner,
+			ttlSeconds: dailyTtlSeconds,
+		},
 	];
 
 	if (params.bucket === "coach") {
-		ops.push(incrementCounter(keys.coachDailyKey, dailyTtlSeconds));
+		checks.push({
+			key: keys.coachDailyKey,
+			limit: limits.coachDailyMessagesPerLearner,
+			ttlSeconds: dailyTtlSeconds,
+		});
 	} else if (params.bucket === "cv_analysis") {
-		ops.push(incrementCounter(keys.cvDailyKey, dailyTtlSeconds));
+		checks.push({
+			key: keys.cvDailyKey,
+			limit: limits.cvAnalysisDailyLimit,
+			ttlSeconds: dailyTtlSeconds,
+		});
 	}
 
-	await Promise.all(ops);
+	const redis = await tryGetRedis();
+	if (!redis) {
+		// Synchronous single-tick check + increment (TOCTOU-free in Node event loop)
+		for (let i = 0; i < checks.length; i += 1) {
+			const item = checks[i];
+			if (!item) continue;
+			const used = getMemoryCounter(item.key);
+			if (used >= item.limit) {
+				throw buildQuotaExceededError(i + 1, used, params.bucket, limits);
+			}
+		}
+		for (const item of checks) {
+			incrementMemoryCounter(item.key, item.ttlSeconds);
+		}
+		return;
+	}
+
+	const luaKeys = checks.map((c) => c.key);
+	const luaArgs = checks.flatMap((c) => [
+		String(c.limit),
+		String(c.ttlSeconds),
+	]);
+	const rawResult = await redis.eval(CHECK_AND_CONSUME_QUOTA_LUA, {
+		keys: luaKeys,
+		arguments: luaArgs,
+	});
+	if (Array.isArray(rawResult) && Number(rawResult[0]) === 0) {
+		const offendingIndex = Number(rawResult[1] ?? 1);
+		const currentUsed = Number(rawResult[2] ?? 0);
+		throw buildQuotaExceededError(
+			offendingIndex,
+			currentUsed,
+			params.bucket,
+			limits,
+		);
+	}
 }
 
 export async function getLearnerUsageSnapshot(

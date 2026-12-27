@@ -141,6 +141,10 @@ export const jobPosts = pgTable(
 			table.applicationDeadline,
 		),
 		index("job_posts_company_idx").on(table.recruiterCompanyId),
+		index("job_posts_compatible_tracks_gin_idx").using(
+			"gin",
+			table.compatibleTrackIds,
+		),
 	],
 );
 
@@ -179,6 +183,8 @@ export const jobApplications = pgTable(
 		),
 		index("job_applications_job_status_idx").on(table.jobPostId, table.status),
 		index("job_applications_user_idx").on(table.userId),
+		index("job_applications_enrollment_idx").on(table.enrollmentId),
+		index("job_applications_passport_idx").on(table.passportId),
 	],
 );
 

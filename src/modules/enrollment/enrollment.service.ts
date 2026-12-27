@@ -214,6 +214,94 @@ export function isEnrollmentProfileCompleted(enrollment: Enrollment): boolean {
 	return Boolean(normalizeOnboardingState(enrollment).profileCompletedAt);
 }
 
+/**
+ * Merges enrollment intake fields into global `users.profile`.
+ * For multi-track learners, only fills empty global fields so Enrollment B
+ * never silently overwrites Enrollment A's global profile (F-03).
+ */
+export function buildUserProfileSyncPatch(params: {
+	existingUserProfile: Record<string, unknown>;
+	incomingProfile: IntakeProfileJson;
+	clearedFields: ReadonlySet<string>;
+	hasMultipleEnrollments: boolean;
+}): Record<string, unknown> {
+	const merged: Record<string, unknown> = { ...params.existingUserProfile };
+	const canWrite = (key: string): boolean => {
+		if (!params.hasMultipleEnrollments) {
+			return true;
+		}
+		const current = merged[key];
+		if (current === undefined || current === null || current === "") {
+			return true;
+		}
+		if (Array.isArray(current) && current.length === 0) {
+			return true;
+		}
+		return false;
+	};
+
+	const setOrClear = (
+		globalKey: string,
+		incomingValue: unknown,
+		clearedKey: string,
+		isNonEmpty: boolean = incomingValue !== undefined,
+	) => {
+		if (isNonEmpty) {
+			if (canWrite(globalKey)) {
+				merged[globalKey] = incomingValue;
+			}
+		} else if (
+			!params.hasMultipleEnrollments &&
+			params.clearedFields.has(clearedKey)
+		) {
+			delete merged[globalKey];
+		}
+	};
+
+	setOrClear(
+		"education",
+		params.incomingProfile.educationalBackground,
+		"educationalBackground",
+	);
+	setOrClear(
+		"existingSkills",
+		params.incomingProfile.technicalSkills,
+		"technicalSkills",
+		Boolean(
+			params.incomingProfile.technicalSkills &&
+				params.incomingProfile.technicalSkills.length > 0,
+		),
+	);
+	setOrClear(
+		"previousTraining",
+		params.incomingProfile.previousTraining,
+		"previousTraining",
+	);
+	setOrClear(
+		"experienceSummary",
+		params.incomingProfile.experience,
+		"experience",
+	);
+	setOrClear(
+		"educationLevel",
+		params.incomingProfile.educationLevel,
+		"educationLevel",
+	);
+	setOrClear("institution", params.incomingProfile.institution, "institution");
+	setOrClear(
+		"fieldOfStudy",
+		params.incomingProfile.fieldOfStudy,
+		"fieldOfStudy",
+	);
+	setOrClear(
+		"currentStatus",
+		params.incomingProfile.currentStatus,
+		"currentStatus",
+	);
+
+	return merged;
+}
+
 async function syncCandidateProfileToUser(
 	dbOrTx: DbOrTx,
 	userId: string,
@@ -231,57 +319,19 @@ async function syncCandidateProfileToUser(
 		return;
 	}
 
-	const mergedUserProfile: Record<string, unknown> = {
-		...(user.profile ?? {}),
-	};
+	const enrollmentRows = await dbOrTx
+		.select({ id: enrollments.id })
+		.from(enrollments)
+		.where(eq(enrollments.userId, userId))
+		.limit(2);
+	const hasMultipleEnrollments = enrollmentRows.length > 1;
 
-	if (profile.educationalBackground !== undefined) {
-		mergedUserProfile.education = profile.educationalBackground;
-	} else if (clearedFields.has("educationalBackground")) {
-		delete mergedUserProfile.education;
-	}
-
-	if (profile.technicalSkills && profile.technicalSkills.length > 0) {
-		mergedUserProfile.existingSkills = profile.technicalSkills;
-	} else if (clearedFields.has("technicalSkills")) {
-		delete mergedUserProfile.existingSkills;
-	}
-
-	if (profile.previousTraining !== undefined) {
-		mergedUserProfile.previousTraining = profile.previousTraining;
-	} else if (clearedFields.has("previousTraining")) {
-		delete mergedUserProfile.previousTraining;
-	}
-
-	if (profile.experience !== undefined) {
-		mergedUserProfile.experienceSummary = profile.experience;
-	} else if (clearedFields.has("experience")) {
-		delete mergedUserProfile.experienceSummary;
-	}
-
-	if (profile.educationLevel !== undefined) {
-		mergedUserProfile.educationLevel = profile.educationLevel;
-	} else if (clearedFields.has("educationLevel")) {
-		delete mergedUserProfile.educationLevel;
-	}
-
-	if (profile.institution !== undefined) {
-		mergedUserProfile.institution = profile.institution;
-	} else if (clearedFields.has("institution")) {
-		delete mergedUserProfile.institution;
-	}
-
-	if (profile.fieldOfStudy !== undefined) {
-		mergedUserProfile.fieldOfStudy = profile.fieldOfStudy;
-	} else if (clearedFields.has("fieldOfStudy")) {
-		delete mergedUserProfile.fieldOfStudy;
-	}
-
-	if (profile.currentStatus !== undefined) {
-		mergedUserProfile.currentStatus = profile.currentStatus;
-	} else if (clearedFields.has("currentStatus")) {
-		delete mergedUserProfile.currentStatus;
-	}
+	const mergedUserProfile = buildUserProfileSyncPatch({
+		existingUserProfile: (user.profile ?? {}) as Record<string, unknown>,
+		incomingProfile: profile,
+		clearedFields,
+		hasMultipleEnrollments,
+	});
 
 	const validatedUserProfile = userProfileJsonSchema.parse(mergedUserProfile);
 

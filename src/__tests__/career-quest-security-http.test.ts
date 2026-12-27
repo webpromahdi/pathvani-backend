@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -46,13 +46,8 @@ before(async () => {
 	const address = server.address() as AddressInfo;
 	baseUrl = `http://127.0.0.1:${address.port}`;
 
-	try {
-		const { getPool } = await import("../db/index.js");
-		await getPool().query("SELECT 1");
-		dbReady = true;
-	} catch {
-		dbReady = false;
-	}
+	const { probeTestDatabase } = await import("./helpers/test-env.js");
+	dbReady = await probeTestDatabase();
 });
 
 after(async () => {

@@ -35,6 +35,7 @@ export const reviewRequestStatusEnum = pgEnum("review_request_status", [
 
 export const auditLogCategoryEnum = pgEnum("audit_log_category", [
 	"admin_action",
+	"learner_activity",
 	"security",
 	"score_correction",
 	"credential_revocation",

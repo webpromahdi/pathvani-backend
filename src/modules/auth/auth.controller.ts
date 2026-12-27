@@ -150,7 +150,27 @@ async function getMe(req: Request, res: Response): Promise<void> {
 		throw new AppError(401, "UNAUTHENTICATED", "Authentication required.");
 	}
 
-	const user = await authService.getCurrentUser(req.user.id);
+	// Reuse user already loaded by JwtStrategy to avoid duplicate primary-key SELECT (F-07)
+	const user =
+		req.user.profile !== undefined
+			? {
+					id: req.user.id,
+					fullName: req.user.fullName,
+					email: req.user.email,
+					phone: req.user.phone,
+					authProvider: req.user.authProvider,
+					role: req.user.role,
+					status: req.user.status,
+					emailVerifiedAt: req.user.emailVerifiedAt,
+					phoneVerifiedAt: req.user.phoneVerifiedAt,
+					mustChangePassword: req.user.mustChangePassword,
+					recruiterCompanyId: req.user.recruiterCompanyId,
+					profile: req.user.profile,
+					mentorProfile: req.user.mentorProfile ?? null,
+					createdAt: req.user.createdAt,
+					updatedAt: req.user.updatedAt,
+				}
+			: await authService.getCurrentUser(req.user.id);
 
 	sendResponse(res, {
 		statusCode: 200,
@@ -277,6 +297,16 @@ function startGoogleAuth(
 	authenticate(req, res, next);
 }
 
+const GENERIC_GOOGLE_AUTH_ERROR =
+	"Google authentication failed. Please try again.";
+
+export function resolveSafeGoogleCallbackErrorMessage(err: unknown): string {
+	if (err instanceof AppError) {
+		return err.message;
+	}
+	return GENERIC_GOOGLE_AUTH_ERROR;
+}
+
 function googleCallback(req: Request, res: Response, next: NextFunction): void {
 	if (!ensureGoogleStrategyRegistered()) {
 		next(
@@ -327,13 +357,13 @@ function googleCallback(req: Request, res: Response, next: NextFunction): void {
 		) => {
 			try {
 				if (err) {
-					redirectToGoogleError(
-						err instanceof AppError
-							? err.message
-							: err instanceof Error
-								? err.message
-								: "Google authentication failed. Please try again.",
-					);
+					if (!(err instanceof AppError)) {
+						console.error(
+							"[Google OAuth] Internal callback error:",
+							err instanceof Error ? err.message : "Unknown error",
+						);
+					}
+					redirectToGoogleError(resolveSafeGoogleCallbackErrorMessage(err));
 					return;
 				}
 

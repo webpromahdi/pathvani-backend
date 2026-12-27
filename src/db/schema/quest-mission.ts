@@ -575,6 +575,9 @@ export const missionAttempts = pgTable(
 			table.missionId,
 			table.attemptNumber,
 		),
+		uniqueIndex("mission_attempts_one_active_per_mission")
+			.on(table.enrollmentId, table.missionId)
+			.where(sql`${table.status} = 'in_progress'`),
 		uniqueIndex("mission_attempts_enrollment_idem_unique")
 			.on(table.enrollmentId, table.submissionIdempotencyKey)
 			.where(sql`${table.submissionIdempotencyKey} IS NOT NULL`),
@@ -588,6 +591,7 @@ export const missionAttempts = pgTable(
 			table.status,
 		),
 		index("mission_attempts_user_idx").on(table.userId),
+		index("mission_attempts_mission_idx").on(table.missionId),
 	],
 );
 
@@ -725,6 +729,8 @@ export const targetedReviewItems = pgTable(
 			table.enrollmentId,
 			table.skillNodeId,
 		),
+		index("targeted_review_items_user_idx").on(table.userId),
+		index("targeted_review_items_mission_idx").on(table.missionId),
 	],
 );
 
@@ -777,6 +783,9 @@ export const xpEvents = pgTable(
 			table.missionId,
 			table.calendarDate,
 		),
+		index("xp_events_user_idx").on(table.userId),
+		index("xp_events_mission_idx").on(table.missionId),
+		index("xp_events_attempt_idx").on(table.attemptId),
 	],
 );
 

@@ -731,6 +731,16 @@ export async function getDiagnosticStatus(
  * updates `onboardingState.cvUploadedAt`, extracts/caches redacted compact text in Redis,
  * and records a sanitized audit log entry (Doc §5.1, Feature 2 Step 2, §12.1–§12.2, §12.7).
  */
+export function resolveSupersededCvPublicId(
+	lockedPreviousPublicId: string | null | undefined,
+	newPublicId: string,
+): string | null {
+	if (!lockedPreviousPublicId || lockedPreviousPublicId === newPublicId) {
+		return null;
+	}
+	return lockedPreviousPublicId;
+}
+
 export async function uploadDiagnosticCv(
 	enrollment: Enrollment,
 	file: Express.Multer.File | undefined,
@@ -801,14 +811,10 @@ export async function uploadDiagnosticCv(
 		}
 	}
 
-	const previousPublicId = enrollment.cvAsset?.cloudinaryPublicId ?? null;
-	const replacedPreviousCv = Boolean(
-		previousPublicId && previousPublicId !== finalCvAsset.cloudinaryPublicId,
-	);
-
-	const currentOnboarding = normalizeOnboardingState(enrollment);
-	const nextOnboardingState: OnboardingStateJson = {
-		...currentOnboarding,
+	let replacedPreviousCv = false;
+	let supersededPublicId: string | null = null;
+	let nextOnboardingState: OnboardingStateJson = {
+		...normalizeOnboardingState(enrollment),
 		cvUploadedAt: finalCvAsset.uploadedAt,
 	};
 
@@ -861,54 +867,88 @@ export async function uploadDiagnosticCv(
 		});
 	}
 
-	await db.transaction(async (tx) => {
-		await tx
-			.update(enrollments)
-			.set({
-				cvAsset: finalCvAsset,
-				onboardingState: nextOnboardingState,
-			})
-			.where(eq(enrollments.id, enrollment.id));
+	// Lock enrollment row FOR UPDATE so concurrent CV uploads cannot lose superseded publicIds (F-17)
+	try {
+		await db.transaction(async (tx) => {
+			const lockedRows = await tx
+				.select()
+				.from(enrollments)
+				.where(eq(enrollments.id, enrollment.id))
+				.for("update")
+				.limit(1);
+			const lockedEnrollment = lockedRows[0];
+			if (!lockedEnrollment) {
+				throw new AppError(
+					404,
+					"ENROLLMENT_NOT_FOUND",
+					"Enrollment not found.",
+				);
+			}
 
-		if (existingReport && refreshedCvComparison) {
+			supersededPublicId = resolveSupersededCvPublicId(
+				lockedEnrollment.cvAsset?.cloudinaryPublicId,
+				finalCvAsset.cloudinaryPublicId,
+			);
+			replacedPreviousCv = Boolean(supersededPublicId);
+			nextOnboardingState = {
+				...normalizeOnboardingState(lockedEnrollment),
+				cvUploadedAt: finalCvAsset.uploadedAt,
+			};
+
 			await tx
-				.update(diagnosticReports)
+				.update(enrollments)
 				.set({
-					cvComparison: refreshedCvComparison,
+					cvAsset: finalCvAsset,
+					onboardingState: nextOnboardingState,
 				})
-				.where(eq(diagnosticReports.id, existingReport.id));
-		}
+				.where(eq(enrollments.id, enrollment.id));
 
-		await recordAuditLog(
-			{
-				category: "security",
-				actorUserId: enrollment.userId,
-				targetType: "enrollment",
-				targetId: enrollment.id,
-				action: replacedPreviousCv ? "cv.replaced" : "cv.uploaded",
-				metadata: {
-					fileName: finalCvAsset.fileName,
-					fileSize: finalCvAsset.fileSize ?? file.buffer.byteLength,
-					fileSha256: finalCvAsset.fileSha256 ?? null,
-					mimeType: finalCvAsset.mimeType ?? null,
-					accessMode: finalCvAsset.accessMode ?? null,
-					expiresAt: finalCvAsset.expiresAt,
-					replacedPreviousCv,
-					extractedPlainTextCached,
-					reportCvRefreshed: Boolean(refreshedCvComparison),
+			if (existingReport && refreshedCvComparison) {
+				await tx
+					.update(diagnosticReports)
+					.set({
+						cvComparison: refreshedCvComparison,
+					})
+					.where(eq(diagnosticReports.id, existingReport.id));
+			}
+
+			await recordAuditLog(
+				{
+					category: "security",
+					actorUserId: enrollment.userId,
+					targetType: "enrollment",
+					targetId: enrollment.id,
+					action: replacedPreviousCv ? "cv.replaced" : "cv.uploaded",
+					metadata: {
+						fileName: finalCvAsset.fileName,
+						fileSize: finalCvAsset.fileSize ?? file.buffer.byteLength,
+						fileSha256: finalCvAsset.fileSha256 ?? null,
+						mimeType: finalCvAsset.mimeType ?? null,
+						accessMode: finalCvAsset.accessMode ?? null,
+						expiresAt: finalCvAsset.expiresAt,
+						replacedPreviousCv,
+						extractedPlainTextCached,
+						reportCvRefreshed: Boolean(refreshedCvComparison),
+					},
 				},
-			},
-			tx,
-		);
-	});
+				tx,
+			);
+		});
+	} catch (txError) {
+		// Prevent orphaned PII upload in object storage if the DB transaction fails (F-17)
+		await cvStorageService
+			.deleteTemporaryCv(finalCvAsset.cloudinaryPublicId)
+			.catch(() => {});
+		throw txError;
+	}
 
 	// Best-effort cleanup of replaced temporary CV asset from object storage
-	if (replacedPreviousCv && previousPublicId) {
+	if (supersededPublicId) {
 		try {
-			await cvStorageService.deleteTemporaryCv(previousPublicId);
+			await cvStorageService.deleteTemporaryCv(supersededPublicId);
 		} catch (error) {
 			console.warn(
-				`[Diagnose] Could not delete previous CV asset "${previousPublicId}":`,
+				`[Diagnose] Could not delete previous CV asset "${supersededPublicId}":`,
 				error instanceof Error ? error.message : "Unknown error",
 			);
 		}
@@ -1174,6 +1214,12 @@ export async function startOrResumeDiagnostic(
 	const rootSkills = await loadTrackRootSkills(enrollment.careerTrackId);
 	const db = getDb();
 
+	// Resolve diagnostic mission/pack outside the advisory-locked transaction to avoid pool self-deadlocks (F-28)
+	const preloadedConfig = await resolveDiagnosticMissionConfig(
+		enrollment,
+		null,
+	);
+
 	const txResult = await db.transaction(async (tx) => {
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtext(${enrollment.userId}))`,
@@ -1246,12 +1292,8 @@ export async function startOrResumeDiagnostic(
 			}
 		}
 
-		const validatedConfig = await resolveDiagnosticMissionConfig(
-			enrollment,
-			null,
-		);
-		const activePack = validatedConfig.pack;
-		const mission = validatedConfig.mission;
+		const activePack = preloadedConfig.pack;
+		const mission = preloadedConfig.mission;
 		const now = new Date();
 
 		try {
@@ -1306,10 +1348,9 @@ export async function startOrResumeDiagnostic(
 		}
 	});
 
-	const resolvedConfig = await resolveDiagnosticMissionConfig(
-		enrollment,
-		txResult.attempt,
-	);
+	const resolvedConfig = txResult.resumed
+		? await resolveDiagnosticMissionConfig(enrollment, txResult.attempt)
+		: preloadedConfig;
 	const assessment = buildLearnerDiagnosticAssessment(resolvedConfig);
 
 	return {

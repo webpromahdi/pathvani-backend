@@ -200,6 +200,18 @@ export function calculatePeerScore(
 		interviews.map((interview) => [interview.id, interview]),
 	);
 
+	// Only credit interviewer participation when the evaluator actually submitted a Peer Scorecard (F-36)
+	const evaluatedPeerInterviewIds = new Set<string>(
+		scorecardsList
+			.filter(
+				(sc) =>
+					sc.scorecardType === "peer" &&
+					sc.evaluatorUserId === userId &&
+					sc.interviewId !== null,
+			)
+			.map((sc) => sc.interviewId as string),
+	);
+
 	// 1. Participation (4 rolling weeks, recent weeks weighted higher via half-life)
 	const weeklyParticipation: PeerScoreCalculationResult["weeklyParticipation"] =
 		[];
@@ -222,15 +234,18 @@ export function calculatePeerScore(
 			if (interviewDate < startDate || interviewDate > endDate) {
 				continue;
 			}
-			// Completed role-swap satisfies both candidate and interviewer targets (Doc §5.8)
+			const submittedScorecard = evaluatedPeerInterviewIds.has(interview.id);
+			// Completed role-swap satisfies candidate target, and interviewer target once scorecard is submitted (Doc §5.8, F-36)
 			if (interview.peerFormat === "role_swap") {
 				candidateCount += 1;
-				interviewerCount += 1;
+				if (submittedScorecard) {
+					interviewerCount += 1;
+				}
 			} else {
 				if (interview.candidateUserId === userId) {
 					candidateCount += 1;
 				}
-				if (interview.interviewerUserId === userId) {
+				if (interview.interviewerUserId === userId && submittedScorecard) {
 					interviewerCount += 1;
 				}
 			}

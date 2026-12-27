@@ -82,10 +82,26 @@ async function withDistributedJobLock<T>(
 			if (!ok) {
 				return { acquired: false };
 			}
+			const renewIntervalMs = Math.max(
+				10_000,
+				Math.floor((ttlSeconds * 1000) / 3),
+			);
+			const renewTimer = setInterval(() => {
+				void redis
+					.eval(
+						`if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end`,
+						{ keys: [lockKey], arguments: [lockToken, String(ttlSeconds)] },
+					)
+					.catch(() => {
+						// Best-effort heartbeat renewal
+					});
+			}, renewIntervalMs);
+			renewTimer.unref?.();
 			try {
 				const value = await fn();
 				return { acquired: true, value };
 			} finally {
+				clearInterval(renewTimer);
 				// Release only if our token still owns the lock
 				await redis
 					.eval(

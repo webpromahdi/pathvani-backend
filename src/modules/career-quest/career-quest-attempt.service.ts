@@ -24,6 +24,7 @@ import {
 	getMondayOfDhakaWeek,
 	startOfDhakaDateUtc,
 } from "../../utils/dhaka-date.js";
+import type { DbOrTx } from "../audit-log/audit-log.service.js";
 import { appendLedgerEntry } from "../scoring/score-ledger.service.js";
 import {
 	getEnrollmentProgress,
@@ -66,7 +67,100 @@ import type {
 	StartAttemptBody,
 	SubmitAttemptBody,
 } from "./career-quest.validation.js";
-import { awardXpForAttempt } from "./career-quest-xp.service.js";
+import {
+	awardXpForAttempt,
+	computeCareerRoadSummary,
+	getDailyXpEarned,
+} from "./career-quest-xp.service.js";
+
+export interface MissionRewardEligibility {
+	isApprovedAndValidated: boolean;
+	isScoringEligible: boolean;
+	canAwardXp: boolean;
+	canRecordSprintActivity: boolean;
+}
+
+/**
+ * Enforces Doc §7.4 & §11.8: unapproved or failed-validation missions never
+ * contribute to Mastery, XP, Streak, or active_day Consistency points (F-25).
+ */
+export function resolveMissionRewardEligibility(
+	mission: Pick<QuestMission, "reviewStatus" | "validationStatus">,
+	isIndependent: boolean,
+): MissionRewardEligibility {
+	const isApprovedAndValidated =
+		mission.reviewStatus === "approved" &&
+		mission.validationStatus === "passed";
+	return {
+		isApprovedAndValidated,
+		isScoringEligible: isIndependent && isApprovedAndValidated,
+		canAwardXp: isApprovedAndValidated,
+		canRecordSprintActivity: isApprovedAndValidated,
+	};
+}
+
+export type AttemptStartDecision<
+	TAttempt extends { id: string; attemptNumber: number; status: string },
+> =
+	| { action: "resume"; existingAttempt: TAttempt }
+	| {
+			action: "create";
+			nextAttemptNumber: number;
+			isEquivalentRetry: boolean;
+	  };
+
+/**
+ * Pure transactional decision gate for `startOrResumeAttempt` (F-24):
+ * resumes active attempts on `start_or_resume`, rejects `equivalent_retry`
+ * while an `in_progress` draft exists (`409 ACTIVE_ATTEMPT_IN_PROGRESS`),
+ * and enforces weekly Chapter Checkpoint quota inside row locks.
+ */
+export function resolveAttemptStartDecision<
+	TAttempt extends { id: string; attemptNumber: number; status: string },
+>(params: {
+	mode: StartAttemptBody["mode"];
+	missionType: QuestMission["missionType"];
+	existingAttempts: readonly TAttempt[];
+	checkpointQuota: CheckpointAttemptQuotaInfo | null;
+}): AttemptStartDecision<TAttempt> {
+	const existingInProgress =
+		params.existingAttempts.find((a) => a.status === "in_progress") ?? null;
+
+	if (existingInProgress) {
+		if (params.mode === "start_or_resume") {
+			return { action: "resume", existingAttempt: existingInProgress };
+		}
+		throw new AppError(
+			409,
+			"ACTIVE_ATTEMPT_IN_PROGRESS",
+			"Finish or submit your active in-progress attempt before starting an equivalent retry.",
+		);
+	}
+
+	if (params.checkpointQuota && !params.checkpointQuota.canAttemptNow) {
+		throw new AppError(
+			429,
+			"CHECKPOINT_WEEKLY_LIMIT_REACHED",
+			params.checkpointQuota.blockedReason ??
+				"Weekly Chapter Checkpoint attempt limit reached.",
+		);
+	}
+
+	const maxAttemptNumber = params.existingAttempts.reduce(
+		(maxNum, attempt) => Math.max(maxNum, attempt.attemptNumber),
+		0,
+	);
+	const nextAttemptNumber = maxAttemptNumber + 1;
+	const isEquivalentRetry =
+		params.mode === "equivalent_retry" ||
+		(params.missionType === "chapter_checkpoint" && nextAttemptNumber > 1);
+
+	return {
+		action: "create",
+		nextAttemptNumber,
+		isEquivalentRetry,
+	};
+}
 
 export function buildCareerQuestAccessState(
 	enrollment: Enrollment,
@@ -341,6 +435,7 @@ async function computeCheckpointQuota(params: {
 	configs: CareerQuestConfigBundle;
 	hasActiveAttempt: boolean;
 	now?: Date;
+	dbOrTx?: DbOrTx;
 }): Promise<CheckpointAttemptQuotaInfo | null> {
 	if (params.mission.missionType !== "chapter_checkpoint") {
 		return null;
@@ -351,7 +446,7 @@ async function computeCheckpointQuota(params: {
 	const maxPerWeek =
 		params.configs.aiLimits.payload.checkpointMaxAttemptsPerWeek;
 
-	const db = getDb();
+	const db = params.dbOrTx ?? getDb();
 	const weeklyAttempts = await db
 		.select({ id: missionAttempts.id, status: missionAttempts.status })
 		.from(missionAttempts)
@@ -630,7 +725,8 @@ export async function startOrResumeAttempt(
 		);
 	}
 
-	const existingAttempts = await db
+	// Pre-flight read outside lock so AI retry variant generation never runs while holding FOR UPDATE
+	const preflightAttempts = await db
 		.select()
 		.from(missionAttempts)
 		.where(
@@ -641,45 +737,37 @@ export async function startOrResumeAttempt(
 		)
 		.orderBy(desc(missionAttempts.attemptNumber));
 
-	const existingInProgress =
-		existingAttempts.find((a) => a.status === "in_progress") ?? null;
+	const preflightQuota = await computeCheckpointQuota({
+		enrollmentId: enrollment.id,
+		mission,
+		configs,
+		hasActiveAttempt: preflightAttempts.some((a) => a.status === "in_progress"),
+	});
 
-	if (body.mode === "start_or_resume" && existingInProgress) {
+	const preflightDecision = resolveAttemptStartDecision({
+		mode: body.mode,
+		missionType: mission.missionType,
+		existingAttempts: preflightAttempts,
+		checkpointQuota: preflightQuota,
+	});
+
+	if (preflightDecision.action === "resume") {
 		return {
-			attempt: serializeAttemptForLearner(existingInProgress),
+			attempt: serializeAttemptForLearner(preflightDecision.existingAttempt),
 			mission: serializeMissionForLearner({
 				mission,
-				activeOrViewedAttempt: existingInProgress,
+				activeOrViewedAttempt: preflightDecision.existingAttempt,
 				nodeById,
 			}),
 			resumed: true,
 		};
 	}
 
-	// Enforce weekly Chapter Checkpoint attempt limit before creating a new attempt
-	const checkpointQuota = await computeCheckpointQuota({
-		enrollmentId: enrollment.id,
-		mission,
-		configs,
-		hasActiveAttempt: false,
-	});
-	if (checkpointQuota && !checkpointQuota.canAttemptNow) {
-		throw new AppError(
-			429,
-			"CHECKPOINT_WEEKLY_LIMIT_REACHED",
-			checkpointQuota.blockedReason ??
-				"Weekly Chapter Checkpoint attempt limit reached.",
+	let preflightParentId: string | null = body.parentAttemptId ?? null;
+	if (preflightParentId) {
+		const validParent = preflightAttempts.find(
+			(a) => a.id === preflightParentId,
 		);
-	}
-
-	const nextAttemptNumber = (existingAttempts[0]?.attemptNumber ?? 0) + 1;
-	const isEquivalentRetry =
-		body.mode === "equivalent_retry" ||
-		(mission.missionType === "chapter_checkpoint" && nextAttemptNumber > 1);
-
-	let parentAttemptId: string | null = body.parentAttemptId ?? null;
-	if (parentAttemptId) {
-		const validParent = existingAttempts.find((a) => a.id === parentAttemptId);
 		if (!validParent) {
 			throw new AppError(
 				404,
@@ -687,76 +775,133 @@ export async function startOrResumeAttempt(
 				"Specified parent attempt does not belong to this mission.",
 			);
 		}
-	} else if (isEquivalentRetry && existingAttempts[0]) {
-		parentAttemptId = existingAttempts[0].id;
+	} else if (preflightDecision.isEquivalentRetry && preflightAttempts[0]) {
+		preflightParentId = preflightAttempts[0].id;
 	}
 
 	let retryChallengeOverrides: Record<string, QuestChallengeRetryVariantJson> =
 		{};
-	if (isEquivalentRetry) {
+	if (preflightDecision.isEquivalentRetry) {
 		retryChallengeOverrides = await generateEquivalentRetryOverrides({
 			actorUserId,
 			enrollment,
 			mission,
-			attemptNumber: nextAttemptNumber,
-			priorAttemptId: parentAttemptId,
+			attemptNumber: preflightDecision.nextAttemptNumber,
+			priorAttemptId: preflightParentId,
 		});
 	}
 
-	// If starting an equivalent retry while an older in-progress attempt existed, finalize/abandon the stale draft cleanly or fail?
-	// Better: require starting fresh while preserving previous attempts cleanly
-	const inserted = await db
-		.insert(missionAttempts)
-		.values({
-			enrollmentId: enrollment.id,
-			userId: enrollment.userId,
-			missionId: mission.id,
-			packId: mission.packId,
-			packVersion: mission.packVersion,
-			contentVersion: mission.contentVersion,
-			scoringConfigId: configs.scoringWeights.id,
-			parentAttemptId,
-			attemptNumber: nextAttemptNumber,
-			status: "in_progress",
-			currentStage: isEquivalentRetry ? "challenge" : "brief",
-			savedState: {
-				evaluatedChallenges: {},
-				elapsedSeconds: 0,
-			},
-			responses: {},
-			retryChallengeOverrides,
-			flaggedQuestionIds: [],
-			currentQuestionIndex: 0,
-			lastSavedAt: new Date(),
-			version: 1,
-			usedHint: false,
-			usedWorkedExample: false,
-			usedReview: false,
-			usedSimplerPractice: false,
-			isEquivalentRetry,
-			assistanceEvents: [],
-			isIndependent: true,
-			isScoringEligible: false,
-		})
-		.returning();
+	// Atomically lock enrollment FOR UPDATE, re-verify active attempt + weekly checkpoint quota, and insert (F-24)
+	const txOutcome = await db.transaction(async (tx) => {
+		await tx
+			.select({ id: enrollments.id })
+			.from(enrollments)
+			.where(eq(enrollments.id, enrollment.id))
+			.for("update")
+			.limit(1);
 
-	const created = inserted[0];
-	if (!created) {
-		throw new AppError(
-			500,
-			"ATTEMPT_CREATE_FAILED",
-			"Failed to start mission attempt.",
-		);
-	}
+		const existingAttempts = await tx
+			.select()
+			.from(missionAttempts)
+			.where(
+				and(
+					eq(missionAttempts.enrollmentId, enrollment.id),
+					eq(missionAttempts.missionId, mission.id),
+				),
+			)
+			.orderBy(desc(missionAttempts.attemptNumber));
+
+		const checkpointQuota = await computeCheckpointQuota({
+			enrollmentId: enrollment.id,
+			mission,
+			configs,
+			hasActiveAttempt: existingAttempts.some(
+				(a) => a.status === "in_progress",
+			),
+			dbOrTx: tx,
+		});
+
+		const decision = resolveAttemptStartDecision({
+			mode: body.mode,
+			missionType: mission.missionType,
+			existingAttempts,
+			checkpointQuota,
+		});
+
+		if (decision.action === "resume") {
+			return { attempt: decision.existingAttempt, resumed: true as const };
+		}
+
+		let parentAttemptId: string | null = body.parentAttemptId ?? null;
+		if (parentAttemptId) {
+			const validParent = existingAttempts.find(
+				(a) => a.id === parentAttemptId,
+			);
+			if (!validParent) {
+				throw new AppError(
+					404,
+					"PARENT_ATTEMPT_NOT_FOUND",
+					"Specified parent attempt does not belong to this mission.",
+				);
+			}
+		} else if (decision.isEquivalentRetry && existingAttempts[0]) {
+			parentAttemptId = existingAttempts[0].id;
+		}
+
+		const inserted = await tx
+			.insert(missionAttempts)
+			.values({
+				enrollmentId: enrollment.id,
+				userId: enrollment.userId,
+				missionId: mission.id,
+				packId: mission.packId,
+				packVersion: mission.packVersion,
+				contentVersion: mission.contentVersion,
+				scoringConfigId: configs.scoringWeights.id,
+				parentAttemptId,
+				attemptNumber: decision.nextAttemptNumber,
+				status: "in_progress",
+				currentStage: decision.isEquivalentRetry ? "challenge" : "brief",
+				savedState: {
+					evaluatedChallenges: {},
+					elapsedSeconds: 0,
+				},
+				responses: {},
+				retryChallengeOverrides,
+				flaggedQuestionIds: [],
+				currentQuestionIndex: 0,
+				lastSavedAt: new Date(),
+				version: 1,
+				usedHint: false,
+				usedWorkedExample: false,
+				usedReview: false,
+				usedSimplerPractice: false,
+				isEquivalentRetry: decision.isEquivalentRetry,
+				assistanceEvents: [],
+				isIndependent: true,
+				isScoringEligible: false,
+			})
+			.returning();
+
+		const created = inserted[0];
+		if (!created) {
+			throw new AppError(
+				500,
+				"ATTEMPT_CREATE_FAILED",
+				"Failed to start mission attempt.",
+			);
+		}
+		return { attempt: created, resumed: false as const };
+	});
 
 	return {
-		attempt: serializeAttemptForLearner(created),
+		attempt: serializeAttemptForLearner(txOutcome.attempt),
 		mission: serializeMissionForLearner({
 			mission,
-			activeOrViewedAttempt: created,
+			activeOrViewedAttempt: txOutcome.attempt,
 			nodeById,
 		}),
-		resumed: false,
+		resumed: txOutcome.resumed,
 	};
 }
 
@@ -1501,12 +1646,12 @@ export async function submitMissionAttempt(
 				: 0;
 		const passed = normalizedScore >= mission.passThreshold;
 
-		// Strict server-side Mastery eligibility gate (Doc §7.4, Prompt §5 & §12)
-		const isApprovedAndValidated =
-			mission.reviewStatus === "approved" &&
-			mission.validationStatus === "passed";
-		const isScoringEligible =
-			lockedAttempt.isIndependent && isApprovedAndValidated;
+		// Strict server-side Mastery, XP, and Sprint Consistency eligibility gate (Doc §7.4, §11.8, F-25)
+		const rewardEligibility = resolveMissionRewardEligibility(
+			mission,
+			lockedAttempt.isIndependent,
+		);
+		const isScoringEligible = rewardEligibility.isScoringEligible;
 
 		const allCorrect = Array.from(
 			new Set(evaluatedDetails.flatMap((d) => d.correctlyExplained)),
@@ -1551,20 +1696,46 @@ export async function submitMissionAttempt(
 			perChallenge: evaluatedDetails,
 		};
 
-		// 1. Award XP via append-only xp_events ledger (strictly separate from score_ledger)
-		const xpResult = await awardXpForAttempt(
-			{
-				enrollment: lockedEnrollment,
-				mission,
-				attemptId: lockedAttempt.id,
-				score: normalizedScore,
-				passed,
-				isIndependent: lockedAttempt.isIndependent,
-				occurredAt: now,
-				configs,
-			},
-			tx,
-		);
+		// 1. Award XP via append-only xp_events ledger ONLY for approved+validated missions (F-25)
+		const xpResult = rewardEligibility.canAwardXp
+			? await awardXpForAttempt(
+					{
+						enrollment: lockedEnrollment,
+						mission,
+						attemptId: lockedAttempt.id,
+						score: normalizedScore,
+						passed,
+						isIndependent: lockedAttempt.isIndependent,
+						occurredAt: now,
+						configs,
+					},
+					tx,
+				)
+			: await (async () => {
+					const dailyXpBefore = await getDailyXpEarned(
+						lockedEnrollment.id,
+						todayDhaka,
+						tx,
+					);
+					const roadSummary = computeCareerRoadSummary({
+						xpTotal: lockedEnrollment.xpTotal,
+						dailyXpEarned: dailyXpBefore,
+						configs,
+					});
+					return {
+						xpEvent: null,
+						awardedXp: 0,
+						baseXp: 0,
+						capApplied: true,
+						capReason:
+							"Unapproved or unvalidated mission — practice preview does not award XP.",
+						xpTotalAfter: lockedEnrollment.xpTotal,
+						dailyXpEarnedAfter: dailyXpBefore,
+						dailyXpCap: configs.xpCaps.payload.dailyXpCap,
+						levelBefore: roadSummary.currentLevel,
+						levelAfter: roadSummary.currentLevel,
+					};
+				})();
 
 		const evaluatedMapObj: Record<string, ChallengeEvaluationDetailJson> = {};
 		for (const d of evaluatedDetails) {
@@ -1711,34 +1882,33 @@ export async function submitMissionAttempt(
 			tx,
 		);
 
-		// 5. Synchronize Sprint daily activity, focused minutes, active_day ledger & Streak
+		// 5. Synchronize Sprint daily activity, focused minutes, active_day ledger & Streak ONLY for approved+validated missions (F-25)
 		const elapsedMins =
 			typeof body.elapsedSeconds === "number" && body.elapsedSeconds > 0
 				? Math.max(1, Math.round(body.elapsedSeconds / 60))
 				: Math.max(5, mission.estimatedMinutes);
 
-		const sprintSyncResult =
-			await sprintActivityService.recordCompletedActivityInternal(tx, {
-				enrollmentId: lockedEnrollment.id,
-				taskType: mapMissionTypeToSprintTaskType(
-					mission.missionType,
-					finalizedAttempt.isIndependent,
-				),
-				sourceEntityId: mission.id,
-				taskTitle: mission.title,
-				minutesSpent: elapsedMins,
-				completedAt: now,
-				calendarDateDhaka: todayDhaka,
-				summary: `Completed Career Quest ${mission.missionType} "${mission.title}" (${normalizedScore}%).`,
-				skipScoreRecalculation: true,
-			});
+		const sprintSyncResult = rewardEligibility.canRecordSprintActivity
+			? await sprintActivityService.recordCompletedActivityInternal(tx, {
+					enrollmentId: lockedEnrollment.id,
+					taskType: mapMissionTypeToSprintTaskType(
+						mission.missionType,
+						finalizedAttempt.isIndependent,
+					),
+					sourceEntityId: mission.id,
+					taskTitle: mission.title,
+					minutesSpent: elapsedMins,
+					completedAt: now,
+					calendarDateDhaka: todayDhaka,
+					summary: `Completed Career Quest ${mission.missionType} "${mission.title}" (${normalizedScore}%).`,
+					skipScoreRecalculation: true,
+				})
+			: null;
 
 		// 6. Recalculate Mastery, Consistency, Readiness Score, Eligibility Gates & Achievements
 		const recalc = await recalculateEnrollmentScoring(lockedEnrollment.id, {
 			asOfDate: now,
 			saveDailySnapshot: true,
-			triggeredByUserId: actorUserId,
-			triggerReason: "career_quest_attempt_submitted",
 			dbOrTx: tx,
 		});
 
@@ -1859,14 +2029,23 @@ export async function submitMissionAttempt(
 				totalEarned: recalc.snapshot.achievements.earned.length,
 			},
 			chapterProgress,
-			sprintSync: {
-				synced: true,
-				calendarDate: sprintSyncResult.calendarDate,
-				isActiveDay: sprintSyncResult.isActiveDay,
-				newlyQualifiedActiveDay: sprintSyncResult.newlyQualifiedActiveDay,
-				currentStreak: sprintSyncResult.streak.currentStreak,
-				longestStreak: sprintSyncResult.streak.longestStreak,
-			},
+			sprintSync: sprintSyncResult
+				? {
+						synced: true,
+						calendarDate: sprintSyncResult.calendarDate,
+						isActiveDay: sprintSyncResult.isActiveDay,
+						newlyQualifiedActiveDay: sprintSyncResult.newlyQualifiedActiveDay,
+						currentStreak: sprintSyncResult.streak.currentStreak,
+						longestStreak: sprintSyncResult.streak.longestStreak,
+					}
+				: {
+						synced: false,
+						calendarDate: todayDhaka,
+						isActiveDay: false,
+						newlyQualifiedActiveDay: false,
+						currentStreak: lockedEnrollment.currentStreak,
+						longestStreak: lockedEnrollment.longestStreak,
+					},
 			reviewUpdates,
 			nextRecommendedMission: null,
 		};

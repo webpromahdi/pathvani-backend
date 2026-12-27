@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
@@ -12,6 +12,7 @@ import {
 
 let server: import("node:http").Server | undefined;
 let baseUrl = "";
+let dbReady = false;
 
 before(async () => {
 	process.env.NODE_ENV = "test";
@@ -31,6 +32,8 @@ before(async () => {
 	await new Promise<void>((resolve) => server?.once("listening", resolve));
 	const address = server.address() as AddressInfo;
 	baseUrl = `http://127.0.0.1:${address.port}`;
+	const { probeTestDatabase } = await import("./helpers/test-env.js");
+	dbReady = await probeTestDatabase();
 });
 
 after(async () => {
@@ -103,7 +106,11 @@ test("initiatePassCheckoutSchema defaults provider to sslcommerz, requires terms
 	assert.equal(tamperedPrice.success, false);
 });
 
-test("GET /api/v1/payments/plans returns config-backed offer by slug and rejects conflicting params", async () => {
+test("GET /api/v1/payments/plans returns config-backed offer by slug and rejects conflicting params", async (t) => {
+	if (!dbReady) {
+		t.skip("Local PostgreSQL not available");
+		return;
+	}
 	const res = await fetch(
 		`${baseUrl}/api/v1/payments/plans?careerTrackSlug=backend-developer`,
 	);

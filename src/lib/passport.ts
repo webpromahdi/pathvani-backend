@@ -15,7 +15,9 @@ import {
 import { Strategy as LocalStrategy } from "passport-local";
 import { getEnvConfig } from "../config/index.js";
 import { getDb } from "../db/index.js";
+import type { MentorProfileJson, UserProfileJson } from "../db/schema/auth.js";
 import { type User, users } from "../db/schema/auth.js";
+import { getRedisClient } from "./redis.js";
 import { AppError } from "../utils/app-error.js";
 import {
 	hashPassword,
@@ -37,6 +39,9 @@ declare global {
 			phoneVerifiedAt: Date | null;
 			mustChangePassword: boolean;
 			recruiterCompanyId: string | null;
+			profile?: UserProfileJson;
+			mentorProfile?: MentorProfileJson | null;
+			sessionsRevokedAt?: Date | null;
 			createdAt: Date;
 			updatedAt: Date;
 		}
@@ -69,9 +74,30 @@ export function toAuthenticatedUser(user: User): AuthenticatedUser {
 		phoneVerifiedAt: user.phoneVerifiedAt,
 		mustChangePassword: user.mustChangePassword,
 		recruiterCompanyId: user.recruiterCompanyId,
+		profile: user.profile,
+		mentorProfile: user.mentorProfile,
+		sessionsRevokedAt: user.sessionsRevokedAt,
 		createdAt: user.createdAt,
 		updatedAt: user.updatedAt,
 	};
+}
+
+/**
+ * Checks whether a JWT access token issued at `iatSeconds` predates the user's
+ * `sessions_revoked_at` timestamp (F-07). Uses whole-second comparison matching JWT `iat`.
+ */
+export function isAccessTokenRevoked(
+	iatSeconds: unknown,
+	sessionsRevokedAt: Date | null | undefined,
+): boolean {
+	if (!sessionsRevokedAt) {
+		return false;
+	}
+	if (typeof iatSeconds !== "number" || !Number.isFinite(iatSeconds)) {
+		return true;
+	}
+	const revokedAtSec = Math.floor(sessionsRevokedAt.getTime() / 1000);
+	return iatSeconds < revokedAtSec;
 }
 
 export function assertAccountCanAuthenticate(user: User): void {
@@ -108,6 +134,62 @@ function extractAccessToken(req: Request): string | null {
 	return ExtractJwt.fromAuthHeaderAsBearerToken()(req);
 }
 
+export function resolveVerifiedGoogleEmail(
+	emails?: ReadonlyArray<{ value?: string; verified?: boolean }>,
+): string {
+	if (!emails || emails.length === 0) {
+		throw new AppError(
+			400,
+			"GOOGLE_EMAIL_MISSING",
+			"No email address was returned by Google.",
+		);
+	}
+
+	const verifiedEntry = emails.find(
+		(entry) => entry.verified === true && Boolean(entry.value?.trim()),
+	);
+	if (!verifiedEntry?.value) {
+		throw new AppError(
+			403,
+			"GOOGLE_EMAIL_NOT_VERIFIED",
+			"Your Google account email address must be verified to sign in.",
+		);
+	}
+
+	return verifiedEntry.value.trim().toLowerCase();
+}
+
+export function validateGoogleOAuthAccountLink(
+	user: User,
+	googleProfileId: string,
+): void {
+	assertAccountCanAuthenticate(user);
+
+	if (user.mustChangePassword) {
+		throw new AppError(
+			403,
+			"PASSWORD_CHANGE_REQUIRED",
+			"Complete your account password setup before signing in with Google.",
+		);
+	}
+
+	if (!user.googleId && user.role !== "learner") {
+		throw new AppError(
+			403,
+			"GOOGLE_OAUTH_LEARNER_ONLY",
+			"Automatic Google Sign-In linking is only available for Learner accounts. Please sign in with your email and password.",
+		);
+	}
+
+	if (user.googleId && user.googleId !== googleProfileId) {
+		throw new AppError(
+			409,
+			"GOOGLE_ACCOUNT_CONFLICT",
+			"This email is already linked to a different Google account.",
+		);
+	}
+}
+
 export function ensureGoogleStrategyRegistered(): boolean {
 	if (googleStrategyRegistered) {
 		return true;
@@ -142,22 +224,7 @@ export function ensureGoogleStrategyRegistered(): boolean {
 				done: VerifyCallback,
 			) => {
 				try {
-					const primaryEmail =
-						profile.emails?.find((entry) => entry.verified)?.value ??
-						profile.emails?.[0]?.value;
-
-					if (!primaryEmail) {
-						done(
-							new AppError(
-								400,
-								"GOOGLE_EMAIL_MISSING",
-								"No email address was returned by Google.",
-							),
-						);
-						return;
-					}
-
-					const email = primaryEmail.trim().toLowerCase();
+					const email = resolveVerifiedGoogleEmail(profile.emails);
 					const db = getDb();
 
 					const existingRows = await db
@@ -169,7 +236,7 @@ export function ensureGoogleStrategyRegistered(): boolean {
 					let user = existingRows[0];
 
 					if (user) {
-						assertAccountCanAuthenticate(user);
+						validateGoogleOAuthAccountLink(user, profile.id);
 
 						if (!user.googleId || !user.emailVerifiedAt) {
 							const updatedRows = await db
@@ -356,6 +423,36 @@ export function configurePassport(): void {
 				}
 
 				assertAccountCanAuthenticate(user);
+
+				// Immediately reject Bearer access tokens issued before logout-all / password reset (F-07)
+				const iat =
+					"iat" in payload ? (payload as { iat?: unknown }).iat : undefined;
+				let effectiveRevokedAt = user.sessionsRevokedAt;
+				if (!effectiveRevokedAt) {
+					try {
+						const redis = await getRedisClient();
+						if (redis.isReady) {
+							const rawRevoked = await redis.get(
+								`session:revoked_after:${user.id}`,
+							);
+							if (rawRevoked) {
+								const parsedMs = Number(rawRevoked);
+								if (Number.isFinite(parsedMs) && parsedMs > 0) {
+									effectiveRevokedAt = new Date(parsedMs);
+								}
+							}
+						}
+					} catch {
+						// DB timestamp remains authoritative when Redis is unreachable
+					}
+				}
+				if (isAccessTokenRevoked(iat, effectiveRevokedAt)) {
+					done(null, false, {
+						message: "Session has been revoked. Please sign in again.",
+					});
+					return;
+				}
+
 				done(null, toAuthenticatedUser(user));
 			} catch (error) {
 				done(error, false);

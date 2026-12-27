@@ -5,6 +5,7 @@ import {
 	count,
 	desc,
 	eq,
+	exists,
 	gt,
 	gte,
 	ilike,
@@ -12,6 +13,7 @@ import {
 	lte,
 	or,
 	type SQL,
+	sql,
 } from "drizzle-orm";
 import { z } from "zod";
 import { getEnvConfig } from "../../config/index.js";
@@ -38,13 +40,17 @@ import {
 import type { UserRole } from "../../utils/jwt.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
 import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
-import { placeEnrollmentInOpenBatch } from "../batch/batch.service.js";
+import {
+	placeEnrollmentInOpenBatch,
+	SQUAD_ROOM_AVAILABLE,
+} from "../batch/batch.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
 import {
 	DEFAULT_THREE_MONTH_PASS_BENEFITS,
 	subscriptionPlansPayloadSchema,
 } from "../configuration/configuration.validation.js";
 import { recalculateEnrollmentScoring } from "../scoring/scoring.service.js";
+import { executeTwoPhasePassRefund } from "./payment-refund.helper.js";
 import type {
 	CheckoutInitiationResult,
 	EnrollmentBatchSummary,
@@ -1998,6 +2004,87 @@ export interface SslCommerzCallbackResult {
 	tranId: string;
 }
 
+export interface CallbackFailureSettlementDecision {
+	shouldSettle: boolean;
+	redirectStatus: SslCommerzCallbackResult["redirectStatus"];
+	verification?: VerifyGatewayPaymentResult;
+}
+
+/**
+ * Prevents unauthenticated unsigned browser redirect callbacks (`status=fail|cancel`)
+ * from cancelling live SSLCommerz pending checkouts without server-to-server confirmation.
+ */
+export async function resolveCallbackFailureSettlement(params: {
+	status: "fail" | "cancel";
+	gatewayDriver: PaymentGatewayDriver;
+	ipnSignatureVerified: boolean | null;
+	provider: Payment["provider"];
+	providerRef: string;
+	paymentId: string;
+	expectedAmountPoisha: number;
+	body: Record<string, unknown>;
+	verifyWithGateway: () => Promise<VerifyGatewayPaymentResult>;
+}): Promise<CallbackFailureSettlementDecision> {
+	const outcome = params.status === "cancel" ? "cancelled" : "failed";
+
+	// Signed SSLCommerz callbacks and local sandbox flows can settle directly
+	if (
+		params.ipnSignatureVerified === true ||
+		params.gatewayDriver === "sandbox"
+	) {
+		return {
+			shouldSettle: true,
+			redirectStatus: outcome,
+			verification: {
+				verified: false,
+				outcome,
+				resolvedProvider: params.provider,
+				cancelledByUser: outcome === "cancelled",
+				failureReason:
+					outcome === "cancelled"
+						? "Payment was cancelled by learner on SSLCommerz."
+						: typeof params.body.error === "string" && params.body.error.trim()
+							? params.body.error.trim()
+							: "Payment failed on SSLCommerz.",
+			},
+		};
+	}
+
+	// Unsigned live SSLCommerz fail/cancel redirect: confirm server-to-server before mutating DB
+	let gatewayVerification: VerifyGatewayPaymentResult;
+	try {
+		gatewayVerification = await params.verifyWithGateway();
+	} catch {
+		return {
+			shouldSettle: false,
+			redirectStatus: "pending",
+		};
+	}
+
+	if (gatewayVerification.outcome === "pending") {
+		return {
+			shouldSettle: false,
+			redirectStatus: "pending",
+		};
+	}
+
+	return {
+		shouldSettle: true,
+		redirectStatus:
+			gatewayVerification.outcome === "completed"
+				? "paid"
+				: gatewayVerification.outcome === "risk_hold"
+					? "under_review"
+					: gatewayVerification.outcome,
+		verification: {
+			...gatewayVerification,
+			cancelledByUser:
+				gatewayVerification.cancelledByUser ??
+				gatewayVerification.outcome === "cancelled",
+		},
+	};
+}
+
 export async function handleSslCommerzCallback(params: {
 	paymentId?: string;
 	tranId?: string;
@@ -2129,27 +2216,65 @@ export async function handleSslCommerzCallback(params: {
 	}
 
 	if (status === "fail" || status === "cancel") {
-		const outcome = status === "cancel" ? "cancelled" : "failed";
-		await settlePassPurchaseAtomically({
+		const paymentMeta = readPaymentMetadata(payment);
+		const gatewayDriver: PaymentGatewayDriver =
+			paymentMeta.gatewayDriver ??
+			(payment.provider === "manual_sandbox" ? "sandbox" : "sslcommerz");
+
+		const decision = await resolveCallbackFailureSettlement({
+			status,
+			gatewayDriver,
+			ipnSignatureVerified,
+			provider: payment.provider,
+			providerRef: payment.providerRef,
 			paymentId: payment.id,
-			verification: {
-				verified: false,
-				outcome,
-				resolvedProvider: payment.provider,
-				cancelledByUser: outcome === "cancelled",
-				failureReason:
-					outcome === "cancelled"
-						? "Payment was cancelled by learner on SSLCommerz."
-						: typeof params.body.error === "string" && params.body.error.trim()
-							? params.body.error.trim()
-							: "Payment failed on SSLCommerz.",
+			expectedAmountPoisha: payment.amountPoisha,
+			body: params.body,
+			verifyWithGateway: async () => {
+				const adapter = resolvePaymentProvider(payment.provider, {
+					forceGatewayDriver: "sslcommerz",
+				});
+				return adapter.verifyPayment({
+					paymentId: payment.id,
+					provider: payment.provider,
+					providerRef: payment.providerRef,
+					expectedAmountPoisha: payment.amountPoisha,
+					expectedCurrency: "BDT",
+					source: "sslcommerz_callback",
+				});
 			},
+		});
+
+		if (!decision.shouldSettle || !decision.verification) {
+			await recordAuditLog({
+				category: "security",
+				actorUserId: null,
+				targetType: "payment",
+				targetId: payment.id,
+				action: "payment.callback_unsigned_failure_unconfirmed",
+				metadata: {
+					providerRef: payment.providerRef,
+					reportedStatus: status,
+				},
+			});
+			return {
+				redirectStatus: decision.redirectStatus,
+				paymentId: payment.id,
+				enrollmentId: payment.enrollmentId ?? "",
+				tranId: payment.providerRef,
+			};
+		}
+
+		const settlement = await settlePassPurchaseAtomically({
+			paymentId: payment.id,
+			verification: decision.verification,
 			actorUserId: payment.userId,
 			ipnSignatureVerified,
 		});
 
 		return {
-			redirectStatus: outcome,
+			redirectStatus:
+				settlement.outcome === "completed" ? "paid" : settlement.outcome,
 			paymentId: payment.id,
 			enrollmentId: payment.enrollmentId ?? "",
 			tranId: payment.providerRef,
@@ -2183,6 +2308,39 @@ export async function handleSslCommerzIpn(
 	const ipnSignatureVerified = verifySslCommerzIpnSignature(body);
 	const db = getDb();
 
+	if (ipnSignatureVerified === false) {
+		try {
+			let matchedPaymentId: string | null = null;
+			if (tranId) {
+				const rows = await db
+					.select({ id: payments.id })
+					.from(payments)
+					.where(eq(payments.providerRef, tranId))
+					.limit(1);
+				matchedPaymentId = rows[0]?.id ?? null;
+			}
+			await recordAuditLog({
+				category: "security",
+				actorUserId: null,
+				targetType: "payment",
+				targetId: matchedPaymentId,
+				action: "payment.ipn_invalid_signature",
+				metadata: {
+					tranId: tranId || null,
+					ipnStatus: ipnStatus || null,
+					signatureVerified: false,
+				},
+			});
+		} catch {
+			// Still reject forged signatures with 400 even if audit logging is temporarily unavailable
+		}
+		throw new AppError(
+			400,
+			"INVALID_IPN_SIGNATURE",
+			"SSLCommerz IPN signature verification failed.",
+		);
+	}
+
 	let payment: Payment | undefined;
 	if (tranId) {
 		const rows = await db
@@ -2191,26 +2349,6 @@ export async function handleSslCommerzIpn(
 			.where(eq(payments.providerRef, tranId))
 			.limit(1);
 		payment = rows[0];
-	}
-
-	if (ipnSignatureVerified === false) {
-		await recordAuditLog({
-			category: "security",
-			actorUserId: null,
-			targetType: "payment",
-			targetId: payment?.id ?? null,
-			action: "payment.ipn_invalid_signature",
-			metadata: {
-				tranId: tranId || null,
-				ipnStatus: ipnStatus || null,
-				signatureVerified: false,
-			},
-		});
-		throw new AppError(
-			400,
-			"INVALID_IPN_SIGNATURE",
-			"SSLCommerz IPN signature verification failed.",
-		);
 	}
 
 	if (!tranId) {
@@ -2516,7 +2654,7 @@ export async function getEnrollmentSubscriptionStatus(
 							diffCalendarDaysInDhaka(rawBatch.startDate, rawBatch.endDate),
 						)
 					: activePlan.durationDays,
-				squadRoomAvailable: false,
+				squadRoomAvailable: SQUAD_ROOM_AVAILABLE,
 			}
 		: null;
 
@@ -2649,6 +2787,27 @@ export async function listMyPayments(
 	};
 }
 
+export function buildAdminPaymentSearchClause(
+	db: ReturnType<typeof getDb>,
+	search: string,
+): SQL | undefined {
+	const pattern = `%${escapeIlikePattern(search)}%`;
+	return or(
+		ilike(payments.providerRef, pattern),
+		exists(
+			db
+				.select({ one: sql`1` })
+				.from(users)
+				.where(
+					and(
+						eq(users.id, payments.userId),
+						or(ilike(users.email, pattern), ilike(users.fullName, pattern)),
+					),
+				),
+		),
+	);
+}
+
 export async function listPaymentsAdmin(
 	query: ListAdminPaymentsQuery,
 ): Promise<{ items: SanitizedPaymentRecord[]; meta: PaginationMeta }> {
@@ -2672,20 +2831,7 @@ export async function listPaymentsAdmin(
 	}
 
 	if (query.search) {
-		const pattern = `%${escapeIlikePattern(query.search)}%`;
-		const matchingUsers = await db
-			.select({ id: users.id })
-			.from(users)
-			.where(or(ilike(users.email, pattern), ilike(users.fullName, pattern)));
-		const matchingUserIds = matchingUsers.map((u) => u.id);
-
-		const searchClause =
-			matchingUserIds.length > 0
-				? or(
-						ilike(payments.providerRef, pattern),
-						inArray(payments.userId, matchingUserIds),
-					)
-				: ilike(payments.providerRef, pattern);
+		const searchClause = buildAdminPaymentSearchClause(db, query.search);
 		if (searchClause) {
 			conditions.push(searchClause);
 		}
@@ -2950,42 +3096,6 @@ export async function processPassRefund(
 	const db = getDb();
 	const now = new Date();
 
-	// Pre-flight load before any external gateway refund call
-	const preflightRows = await db
-		.select()
-		.from(payments)
-		.where(eq(payments.id, paymentId))
-		.limit(1);
-
-	const preflightPayment = preflightRows[0];
-	if (!preflightPayment) {
-		throw new AppError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
-	}
-
-	if (preflightPayment.paymentType !== "pass_purchase") {
-		throw new AppError(
-			409,
-			"PAYMENT_NOT_REFUNDABLE",
-			"Only 3-Month Pass purchase payments can be refunded.",
-		);
-	}
-
-	if (preflightPayment.status === "refunded") {
-		throw new AppError(
-			409,
-			"PAYMENT_ALREADY_REFUNDED",
-			"This payment has already been refunded.",
-		);
-	}
-
-	if (preflightPayment.status !== "completed") {
-		throw new AppError(
-			409,
-			"PAYMENT_NOT_REFUNDABLE",
-			"Only completed payments can be refunded or have refund requests processed.",
-		);
-	}
-
 	if (input.decision === "reject") {
 		return db.transaction(async (tx) => {
 			const lockedRows = await tx
@@ -2999,6 +3109,13 @@ export async function processPassRefund(
 			if (!payment) {
 				throw new AppError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
 			}
+			if (payment.paymentType !== "pass_purchase") {
+				throw new AppError(
+					409,
+					"PAYMENT_NOT_REFUNDABLE",
+					"Only 3-Month Pass purchase payments can be refunded.",
+				);
+			}
 			if (payment.status === "refunded") {
 				throw new AppError(
 					409,
@@ -3006,8 +3123,23 @@ export async function processPassRefund(
 					"This payment has already been refunded.",
 				);
 			}
+			if (payment.status !== "completed") {
+				throw new AppError(
+					409,
+					"PAYMENT_NOT_REFUNDABLE",
+					"Only completed payments can be refunded or have refund requests processed.",
+				);
+			}
 
 			const metadata = readPaymentMetadata(payment);
+			if (metadata.refundInProgressAt || metadata.pendingRefundPaymentId) {
+				throw new AppError(
+					409,
+					"REFUND_ALREADY_IN_PROGRESS",
+					"A refund is already in progress for this payment and cannot be rejected.",
+				);
+			}
+
 			const existingReq = metadata.refundRequest;
 			if (existingReq?.status !== "pending") {
 				throw new AppError(
@@ -3064,250 +3196,468 @@ export async function processPassRefund(
 		});
 	}
 
-	// Approval flow: validate cutoff & amount, invoke gateway refund, then commit atomically
-	const preflightMeta = readPaymentMetadata(preflightPayment);
-	let preflightEnrollment: Enrollment | null = null;
-	if (preflightPayment.enrollmentId) {
-		const enrollmentRows = await db
-			.select()
+	// Load fallback plan cutoff outside the FOR UPDATE transaction to avoid pool contention
+	const preflightPaymentRows = await db
+		.select({ enrollmentId: payments.enrollmentId })
+		.from(payments)
+		.where(eq(payments.id, paymentId))
+		.limit(1);
+	let preflightTrackId: string | null = null;
+	if (preflightPaymentRows[0]?.enrollmentId) {
+		const trackRows = await db
+			.select({ careerTrackId: enrollments.careerTrackId })
 			.from(enrollments)
-			.where(eq(enrollments.id, preflightPayment.enrollmentId))
+			.where(eq(enrollments.id, preflightPaymentRows[0].enrollmentId))
 			.limit(1);
-		preflightEnrollment = enrollmentRows[0] ?? null;
+		preflightTrackId = trackRows[0]?.careerTrackId ?? null;
+	}
+	const fallbackCutoff = (await resolveSubscriptionPlan(preflightTrackId)).plan
+		.refundCutoffCompletedProInterviews;
+
+	interface RefundClaim {
+		originalPaymentId: string;
+		originalProvider: Payment["provider"];
+		originalProviderRef: string;
+		bankTranId?: string;
+		gatewayDriver: PaymentGatewayDriver;
+		refundPaymentId: string;
+		refundProviderRef: string;
+		refundAmountPoisha: number;
+		completedCount: number;
+		cutoff: number;
 	}
 
-	const fallbackCutoff = (
-		await resolveSubscriptionPlan(preflightEnrollment?.careerTrackId)
-	).plan.refundCutoffCompletedProInterviews;
+	return executeTwoPhasePassRefund<RefundClaim, ProcessRefundResult>({
+		claimRefundInTx: async () =>
+			db.transaction(async (tx) => {
+				const lockedRows = await tx
+					.select()
+					.from(payments)
+					.where(eq(payments.id, paymentId))
+					.for("update")
+					.limit(1);
 
-	const cutoff =
-		preflightMeta.planSnapshot?.refundCutoffCompletedProInterviews ??
-		fallbackCutoff;
-	const completedCount = preflightEnrollment
-		? await countCompletedProInterviewsInWindow(
-				db,
-				preflightEnrollment.id,
-				preflightPayment.settledAt ??
-					preflightEnrollment.passStartedAt ??
-					preflightPayment.createdAt,
-			)
-		: 0;
-
-	if (completedCount >= cutoff && !input.overrideCutoffForServiceFailure) {
-		throw new AppError(
-			409,
-			"REFUND_CUTOFF_EXCEEDED",
-			`Learner has completed ${completedCount}/${cutoff} professional Mock Interviews. Approve only with overrideCutoffForServiceFailure: true for verified service failures.`,
-		);
-	}
-
-	const refundAmountPoisha =
-		input.refundAmountPoisha ?? preflightPayment.amountPoisha;
-	if (refundAmountPoisha > preflightPayment.amountPoisha) {
-		throw new AppError(
-			422,
-			"INVALID_REFUND_AMOUNT",
-			`Refund amount (${refundAmountPoisha} poisha) cannot exceed the original payment amount (${preflightPayment.amountPoisha} poisha).`,
-		);
-	}
-
-	const gatewayDriver: PaymentGatewayDriver =
-		preflightMeta.gatewayDriver ??
-		(preflightPayment.provider === "manual_sandbox" ? "sandbox" : "sslcommerz");
-
-	const adapter = resolvePaymentProvider(preflightPayment.provider, {
-		forceGatewayDriver: gatewayDriver,
-	});
-
-	const refundProviderRef = generateProviderRef("REF");
-	const gatewayRefund = await adapter.initiateRefund({
-		paymentId: preflightPayment.id,
-		originalProviderRef: preflightPayment.providerRef,
-		refundProviderRef,
-		bankTranId: preflightMeta.gatewayProof?.bankTranId,
-		refundAmountPoisha,
-		currency: "BDT",
-		refundRemarks: input.resolutionNote,
-	});
-
-	return db.transaction(async (tx) => {
-		const lockedRows = await tx
-			.select()
-			.from(payments)
-			.where(eq(payments.id, paymentId))
-			.for("update")
-			.limit(1);
-
-		const original = lockedRows[0];
-		if (!original) {
-			throw new AppError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
-		}
-		if (original.status !== "completed") {
-			throw new AppError(
-				409,
-				"PAYMENT_ALREADY_REFUNDED",
-				"Payment status changed concurrently and can no longer be refunded.",
-			);
-		}
-
-		const originalMeta = readPaymentMetadata(original);
-
-		const insertedRefundRows = await tx
-			.insert(payments)
-			.values({
-				userId: original.userId,
-				enrollmentId: original.enrollmentId,
-				paymentType: "pass_refund",
-				provider: original.provider,
-				providerRef: refundProviderRef,
-				amountPoisha: refundAmountPoisha,
-				currency: original.currency,
-				status: "completed",
-				settledAt: now,
-				metadata: {
-					gatewayDriver,
-					originalPaymentId: original.id,
-					originalProviderRef: original.providerRef,
-					refundRefId: gatewayRefund.refundRefId,
-					gatewayRefundStatus: gatewayRefund.status,
-					processedByAdminId: adminUserId,
-					resolutionNote: input.resolutionNote,
-					overrideCutoffForServiceFailure:
-						input.overrideCutoffForServiceFailure,
-				} satisfies PassPaymentMetadata,
-			})
-			.returning();
-
-		const refundPayment = insertedRefundRows[0];
-		if (!refundPayment) {
-			throw new AppError(
-				500,
-				"REFUND_RECORD_CREATE_FAILED",
-				"Failed to persist pass_refund payment record.",
-			);
-		}
-
-		const existingReq = originalMeta.refundRequest;
-		const nextRefundRequest: RefundRequestMetadata = {
-			status: "approved",
-			requestedAt: existingReq?.requestedAt ?? now.toISOString(),
-			requestedByUserId: existingReq?.requestedByUserId ?? adminUserId,
-			reason: existingReq?.reason ?? input.resolutionNote,
-			serviceFailureClaim:
-				existingReq?.serviceFailureClaim ??
-				input.overrideCutoffForServiceFailure,
-			completedProInterviewsAtRequest:
-				existingReq?.completedProInterviewsAtRequest ?? completedCount,
-			refundCutoff: existingReq?.refundCutoff ?? cutoff,
-			eligibleUnderStandardPolicy:
-				existingReq?.eligibleUnderStandardPolicy ?? completedCount < cutoff,
-			reviewedByAdminId: adminUserId,
-			reviewedAt: now.toISOString(),
-			resolutionNote: input.resolutionNote,
-			overrideCutoffForServiceFailure: input.overrideCutoffForServiceFailure,
-			refundPaymentId: refundPayment.id,
-			refundRefId: gatewayRefund.refundRefId,
-			refundedAmountPoisha: refundAmountPoisha,
-		};
-
-		const updatedOriginalRows = await tx
-			.update(payments)
-			.set({
-				status: "refunded",
-				metadata: {
-					...originalMeta,
-					refundRequest: nextRefundRequest,
-					refundPaymentId: refundPayment.id,
-					refundedAt: now.toISOString(),
-				},
-			})
-			.where(eq(payments.id, original.id))
-			.returning();
-
-		const updatedOriginal = updatedOriginalRows[0] ?? original;
-
-		let passRevoked = false;
-		let enrollmentSummary: ProcessRefundResult["enrollment"] = null;
-
-		if (original.enrollmentId) {
-			const enrollmentRows = await tx
-				.select()
-				.from(enrollments)
-				.where(eq(enrollments.id, original.enrollmentId))
-				.for("update")
-				.limit(1);
-
-			const enrollment = enrollmentRows[0];
-			if (enrollment) {
-				if (input.revokePassAccess && hasActivePaidPass(enrollment, now)) {
-					await tx
-						.update(enrollments)
-						.set({
-							status: "expired",
-							passExpiresAt: now,
-						})
-						.where(eq(enrollments.id, enrollment.id));
-
-					// Preserve scores, achievements, passports & eligible Verified Jobs per Doc §7.17 while relocking paid gates
-					const recalc = await recalculateEnrollmentScoring(enrollment.id, {
-						asOfDate: now,
-						dbOrTx: tx,
-					});
-
-					passRevoked = true;
-					enrollmentSummary = {
-						id: enrollment.id,
-						accessTier: enrollment.accessTier,
-						status: "expired",
-						passExpiresAt: now,
-						mockInterviewUnlocked: recalc.snapshot.gates.mockInterviewUnlocked,
-						verifiedJobsUnlocked: recalc.snapshot.gates.verifiedJobsUnlocked,
-					};
-				} else {
-					enrollmentSummary = {
-						id: enrollment.id,
-						accessTier: enrollment.accessTier,
-						status: enrollment.status,
-						passExpiresAt: enrollment.passExpiresAt,
-						mockInterviewUnlocked: enrollment.mockInterviewUnlocked,
-						verifiedJobsUnlocked: enrollment.verifiedJobsUnlocked,
-					};
+				const original = lockedRows[0];
+				if (!original) {
+					throw new AppError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
 				}
-			}
-		}
+				if (original.paymentType !== "pass_purchase") {
+					throw new AppError(
+						409,
+						"PAYMENT_NOT_REFUNDABLE",
+						"Only 3-Month Pass purchase payments can be refunded.",
+					);
+				}
+				if (original.status === "refunded") {
+					throw new AppError(
+						409,
+						"PAYMENT_ALREADY_REFUNDED",
+						"This payment has already been refunded.",
+					);
+				}
+				if (original.status !== "completed") {
+					throw new AppError(
+						409,
+						"PAYMENT_NOT_REFUNDABLE",
+						"Only completed payments can be refunded or have refund requests processed.",
+					);
+				}
 
-		await recordAuditLog(
-			{
-				category: "admin_action",
-				actorUserId: adminUserId,
-				targetType: "payment",
-				targetId: original.id,
-				action: "payment.refund_processed",
-				metadata: {
-					refundPaymentId: refundPayment.id,
-					refundProviderRef: refundPayment.providerRef,
-					refundRefId: gatewayRefund.refundRefId,
+				const originalMeta = readPaymentMetadata(original);
+				if (
+					originalMeta.refundInProgressAt ||
+					originalMeta.pendingRefundPaymentId
+				) {
+					throw new AppError(
+						409,
+						"REFUND_ALREADY_IN_PROGRESS",
+						"A refund is already in progress for this payment.",
+					);
+				}
+
+				let lockedEnrollment: Enrollment | null = null;
+				if (original.enrollmentId) {
+					const enrollmentRows = await tx
+						.select()
+						.from(enrollments)
+						.where(eq(enrollments.id, original.enrollmentId))
+						.for("update")
+						.limit(1);
+					lockedEnrollment = enrollmentRows[0] ?? null;
+				}
+
+				const cutoff =
+					originalMeta.planSnapshot?.refundCutoffCompletedProInterviews ??
+					fallbackCutoff;
+				const completedCount = lockedEnrollment
+					? await countCompletedProInterviewsInWindow(
+							tx,
+							lockedEnrollment.id,
+							original.settledAt ??
+								lockedEnrollment.passStartedAt ??
+								original.createdAt,
+						)
+					: 0;
+
+				if (
+					completedCount >= cutoff &&
+					!input.overrideCutoffForServiceFailure
+				) {
+					throw new AppError(
+						409,
+						"REFUND_CUTOFF_EXCEEDED",
+						`Learner has completed ${completedCount}/${cutoff} professional Mock Interviews. Approve only with overrideCutoffForServiceFailure: true for verified service failures.`,
+					);
+				}
+
+				const refundAmountPoisha =
+					input.refundAmountPoisha ?? original.amountPoisha;
+				if (refundAmountPoisha > original.amountPoisha) {
+					throw new AppError(
+						422,
+						"INVALID_REFUND_AMOUNT",
+						`Refund amount (${refundAmountPoisha} poisha) cannot exceed the original payment amount (${original.amountPoisha} poisha).`,
+					);
+				}
+
+				const gatewayDriver: PaymentGatewayDriver =
+					originalMeta.gatewayDriver ??
+					(original.provider === "manual_sandbox" ? "sandbox" : "sslcommerz");
+
+				const refundProviderRef = generateProviderRef("REF");
+				const insertedRefundRows = await tx
+					.insert(payments)
+					.values({
+						userId: original.userId,
+						enrollmentId: original.enrollmentId,
+						paymentType: "pass_refund",
+						provider: original.provider,
+						providerRef: refundProviderRef,
+						amountPoisha: refundAmountPoisha,
+						currency: original.currency,
+						status: "pending",
+						settledAt: null,
+						metadata: {
+							gatewayDriver,
+							originalPaymentId: original.id,
+							originalProviderRef: original.providerRef,
+							processedByAdminId: adminUserId,
+							resolutionNote: input.resolutionNote,
+							overrideCutoffForServiceFailure:
+								input.overrideCutoffForServiceFailure,
+							initiatedAt: now.toISOString(),
+						} satisfies PassPaymentMetadata,
+					})
+					.returning();
+
+				const pendingRefund = insertedRefundRows[0];
+				if (!pendingRefund) {
+					throw new AppError(
+						500,
+						"REFUND_RECORD_CREATE_FAILED",
+						"Failed to persist pending pass_refund payment record.",
+					);
+				}
+
+				await tx
+					.update(payments)
+					.set({
+						metadata: {
+							...originalMeta,
+							refundInProgressAt: now.toISOString(),
+							pendingRefundPaymentId: pendingRefund.id,
+							pendingRefundProviderRef: refundProviderRef,
+						},
+					})
+					.where(eq(payments.id, original.id));
+
+				return {
+					originalPaymentId: original.id,
+					originalProvider: original.provider,
+					originalProviderRef: original.providerRef,
+					bankTranId: originalMeta.gatewayProof?.bankTranId,
 					gatewayDriver,
+					refundPaymentId: pendingRefund.id,
+					refundProviderRef,
 					refundAmountPoisha,
-					originalAmountPoisha: original.amountPoisha,
-					completedProInterviews: completedCount,
-					refundCutoff: cutoff,
+					completedCount,
+					cutoff,
+				};
+			}),
+
+		callGatewayRefund: async (claim) => {
+			const adapter = resolvePaymentProvider(claim.originalProvider, {
+				forceGatewayDriver: claim.gatewayDriver,
+			});
+			return adapter.initiateRefund({
+				paymentId: claim.originalPaymentId,
+				originalProviderRef: claim.originalProviderRef,
+				refundProviderRef: claim.refundProviderRef,
+				bankTranId: claim.bankTranId,
+				refundAmountPoisha: claim.refundAmountPoisha,
+				currency: "BDT",
+				refundRemarks: input.resolutionNote,
+			});
+		},
+
+		releaseClaimOnGatewayFailureInTx: async (claim, failureReason) => {
+			const failedAt = new Date().toISOString();
+			await db.transaction(async (tx) => {
+				const origRows = await tx
+					.select()
+					.from(payments)
+					.where(eq(payments.id, claim.originalPaymentId))
+					.for("update")
+					.limit(1);
+				const orig = origRows[0];
+				if (orig) {
+					const {
+						refundInProgressAt: _inProgress,
+						pendingRefundPaymentId: _pendingId,
+						pendingRefundProviderRef: _pendingRef,
+						...cleanMeta
+					} = readPaymentMetadata(orig);
+					await tx
+						.update(payments)
+						.set({
+							metadata: {
+								...cleanMeta,
+								refundFailedAt: failedAt,
+							},
+						})
+						.where(eq(payments.id, orig.id));
+				}
+
+				const refRows = await tx
+					.select()
+					.from(payments)
+					.where(eq(payments.id, claim.refundPaymentId))
+					.for("update")
+					.limit(1);
+				const pendingRefund = refRows[0];
+				if (pendingRefund && pendingRefund.status === "pending") {
+					await tx
+						.update(payments)
+						.set({
+							status: "failed",
+							metadata: {
+								...readPaymentMetadata(pendingRefund),
+								failureReason,
+								refundFailedAt: failedAt,
+							},
+						})
+						.where(eq(payments.id, pendingRefund.id));
+				}
+
+				await recordAuditLog(
+					{
+						category: "admin_action",
+						actorUserId: adminUserId,
+						targetType: "payment",
+						targetId: claim.originalPaymentId,
+						action: "payment.refund_failed",
+						metadata: {
+							refundPaymentId: claim.refundPaymentId,
+							refundProviderRef: claim.refundProviderRef,
+							gatewayDriver: claim.gatewayDriver,
+							failureReason,
+						},
+					},
+					tx,
+				);
+			});
+		},
+
+		settleRefundInTx: async (claim, gatewayRefund) =>
+			db.transaction(async (tx) => {
+				const lockedRows = await tx
+					.select()
+					.from(payments)
+					.where(eq(payments.id, claim.originalPaymentId))
+					.for("update")
+					.limit(1);
+
+				const original = lockedRows[0];
+				if (!original) {
+					throw new AppError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
+				}
+				if (original.status !== "completed") {
+					throw new AppError(
+						409,
+						"PAYMENT_ALREADY_REFUNDED",
+						"Payment status changed concurrently and can no longer be refunded.",
+					);
+				}
+
+				const pendingRefundRows = await tx
+					.select()
+					.from(payments)
+					.where(eq(payments.id, claim.refundPaymentId))
+					.for("update")
+					.limit(1);
+				const pendingRefund = pendingRefundRows[0];
+				if (!pendingRefund) {
+					throw new AppError(
+						500,
+						"REFUND_RECORD_MISSING",
+						"Claimed pass_refund record could not be found during settlement.",
+					);
+				}
+
+				const settledAt = new Date();
+				const updatedRefundRows = await tx
+					.update(payments)
+					.set({
+						status: "completed",
+						settledAt,
+						metadata: {
+							...readPaymentMetadata(pendingRefund),
+							refundRefId: gatewayRefund.refundRefId,
+							gatewayRefundStatus: gatewayRefund.status,
+						},
+					})
+					.where(eq(payments.id, pendingRefund.id))
+					.returning();
+
+				const refundPayment = updatedRefundRows[0] ?? pendingRefund;
+
+				const {
+					refundInProgressAt: _inProgress,
+					pendingRefundPaymentId: _pendingId,
+					pendingRefundProviderRef: _pendingRef,
+					...originalMeta
+				} = readPaymentMetadata(original);
+
+				const existingReq = originalMeta.refundRequest;
+				const nextRefundRequest: RefundRequestMetadata = {
+					status: "approved",
+					requestedAt: existingReq?.requestedAt ?? settledAt.toISOString(),
+					requestedByUserId: existingReq?.requestedByUserId ?? adminUserId,
+					reason: existingReq?.reason ?? input.resolutionNote,
+					serviceFailureClaim:
+						existingReq?.serviceFailureClaim ??
+						input.overrideCutoffForServiceFailure,
+					completedProInterviewsAtRequest:
+						existingReq?.completedProInterviewsAtRequest ??
+						claim.completedCount,
+					refundCutoff: existingReq?.refundCutoff ?? claim.cutoff,
+					eligibleUnderStandardPolicy:
+						existingReq?.eligibleUnderStandardPolicy ??
+						claim.completedCount < claim.cutoff,
+					reviewedByAdminId: adminUserId,
+					reviewedAt: settledAt.toISOString(),
+					resolutionNote: input.resolutionNote,
 					overrideCutoffForServiceFailure:
 						input.overrideCutoffForServiceFailure,
-					passRevoked,
-					resolutionNote: input.resolutionNote,
-				},
-			},
-			tx,
-		);
+					refundPaymentId: refundPayment.id,
+					refundRefId: gatewayRefund.refundRefId,
+					refundedAmountPoisha: claim.refundAmountPoisha,
+				};
 
-		return {
-			decision: "approved",
-			originalPayment: sanitizePayment(updatedOriginal),
-			refundPayment: sanitizePayment(refundPayment),
-			passRevoked,
-			enrollment: enrollmentSummary,
-		};
+				const updatedOriginalRows = await tx
+					.update(payments)
+					.set({
+						status: "refunded",
+						metadata: {
+							...originalMeta,
+							refundRequest: nextRefundRequest,
+							refundPaymentId: refundPayment.id,
+							refundedAt: settledAt.toISOString(),
+						},
+					})
+					.where(eq(payments.id, original.id))
+					.returning();
+
+				const updatedOriginal = updatedOriginalRows[0] ?? original;
+
+				let passRevoked = false;
+				let enrollmentSummary: ProcessRefundResult["enrollment"] = null;
+
+				if (original.enrollmentId) {
+					const enrollmentRows = await tx
+						.select()
+						.from(enrollments)
+						.where(eq(enrollments.id, original.enrollmentId))
+						.for("update")
+						.limit(1);
+
+					const enrollment = enrollmentRows[0];
+					if (enrollment) {
+						if (
+							input.revokePassAccess &&
+							hasActivePaidPass(enrollment, settledAt)
+						) {
+							await tx
+								.update(enrollments)
+								.set({
+									status: "expired",
+									passExpiresAt: settledAt,
+								})
+								.where(eq(enrollments.id, enrollment.id));
+
+							// Preserve scores, achievements, passports & eligible Verified Jobs per Doc §7.17 while relocking paid gates
+							const recalc = await recalculateEnrollmentScoring(enrollment.id, {
+								asOfDate: settledAt,
+								dbOrTx: tx,
+							});
+
+							passRevoked = true;
+							enrollmentSummary = {
+								id: enrollment.id,
+								accessTier: enrollment.accessTier,
+								status: "expired",
+								passExpiresAt: settledAt,
+								mockInterviewUnlocked:
+									recalc.snapshot.gates.mockInterviewUnlocked,
+								verifiedJobsUnlocked:
+									recalc.snapshot.gates.verifiedJobsUnlocked,
+							};
+						} else {
+							enrollmentSummary = {
+								id: enrollment.id,
+								accessTier: enrollment.accessTier,
+								status: enrollment.status,
+								passExpiresAt: enrollment.passExpiresAt,
+								mockInterviewUnlocked: enrollment.mockInterviewUnlocked,
+								verifiedJobsUnlocked: enrollment.verifiedJobsUnlocked,
+							};
+						}
+					}
+				}
+
+				await recordAuditLog(
+					{
+						category: "admin_action",
+						actorUserId: adminUserId,
+						targetType: "payment",
+						targetId: original.id,
+						action: "payment.refund_processed",
+						metadata: {
+							refundPaymentId: refundPayment.id,
+							refundProviderRef: refundPayment.providerRef,
+							refundRefId: gatewayRefund.refundRefId,
+							gatewayDriver: claim.gatewayDriver,
+							refundAmountPoisha: claim.refundAmountPoisha,
+							originalAmountPoisha: original.amountPoisha,
+							completedProInterviews: claim.completedCount,
+							refundCutoff: claim.cutoff,
+							overrideCutoffForServiceFailure:
+								input.overrideCutoffForServiceFailure,
+							passRevoked,
+							resolutionNote: input.resolutionNote,
+						},
+					},
+					tx,
+				);
+
+				return {
+					decision: "approved",
+					originalPayment: sanitizePayment(updatedOriginal),
+					refundPayment: sanitizePayment(refundPayment),
+					passRevoked,
+					enrollment: enrollmentSummary,
+				};
+			}),
 	});
 }
 
@@ -3638,7 +3988,7 @@ export interface ReconcilePendingPaymentsResult {
  */
 export async function reconcilePendingPayments(
 	asOfDate: Date = new Date(),
-	options?: { limit?: number },
+	options?: { limit?: number; enrollmentId?: string },
 ): Promise<ReconcilePendingPaymentsResult> {
 	const db = getDb();
 	const limit = Math.min(200, Math.max(1, options?.limit ?? 50));
@@ -3653,6 +4003,9 @@ export async function reconcilePendingPayments(
 				eq(payments.status, "pending"),
 				eq(payments.paymentType, "pass_purchase"),
 				lte(payments.createdAt, fifteenMinAgo),
+				...(options?.enrollmentId
+					? [eq(payments.enrollmentId, options.enrollmentId)]
+					: []),
 			),
 		)
 		.orderBy(asc(payments.createdAt))

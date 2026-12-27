@@ -4,6 +4,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { type CvAssetJson, enrollments } from "../../db/schema/enrollment.js";
+import { recordAuditLog } from "../../modules/audit-log/audit-log.service.js";
 import { getActiveConfiguration } from "../../modules/configuration/configuration.service.js";
 import { DEFAULT_CONFIGURATION_PAYLOADS } from "../../modules/configuration/configuration.validation.js";
 import { AppError } from "../../utils/app-error.js";
@@ -270,15 +271,71 @@ export async function deleteTemporaryCv(
 	return adapter.deleteFile(publicId);
 }
 
+function isStorageNotFoundError(err: unknown): boolean {
+	if (err instanceof AppError && err.statusCode === 404) {
+		return true;
+	}
+	if (err instanceof Error && /not[\s_-]?found/i.test(err.message)) {
+		return true;
+	}
+	return false;
+}
+
+export interface PurgeExpiredCvDeps {
+	adapter: Pick<FileStorageAdapter, "deleteFile">;
+	clearEnrollmentCvAsset: (enrollmentId: string) => Promise<void>;
+	recordPurgeAudit: (entry: {
+		category: "security";
+		actorUserId: null;
+		targetType: "enrollment";
+		targetId: string;
+		action: "cv.expired_purged";
+		metadata: Record<string, unknown>;
+	}) => Promise<void>;
+}
+
 /**
- * Finds all enrollment CV assets whose mandatory `expiresAt` timestamp has elapsed,
- * deletes them from object storage, clears cached extracted text, and clears `enrollments.cvAsset`.
- * Designed to be called directly by Stage 16's scheduled background job.
+ * Deletes a single expired CV asset idempotently across object storage, extracted-text cache,
+ * PostgreSQL `enrollments.cv_asset`, and non-PII security audit logging.
+ */
+export async function purgeSingleExpiredCvRow(
+	row: { id: string; cvAsset: CvAssetJson },
+	deps: PurgeExpiredCvDeps,
+): Promise<void> {
+	try {
+		await deps.adapter.deleteFile(row.cvAsset.cloudinaryPublicId);
+	} catch (error) {
+		if (!isStorageNotFoundError(error)) {
+			throw error;
+		}
+	}
+
+	await deleteCachedCvText(row.id, row.cvAsset.extractedTextCacheKey);
+	await deps.clearEnrollmentCvAsset(row.id);
+	await deps.recordPurgeAudit({
+		category: "security",
+		actorUserId: null,
+		targetType: "enrollment",
+		targetId: row.id,
+		action: "cv.expired_purged",
+		metadata: {
+			expiresAt: row.cvAsset.expiresAt,
+			accessMode: row.cvAsset.accessMode,
+		},
+	});
+}
+
+/**
+ * Finds enrollment CV assets whose mandatory `expiresAt` timestamp has elapsed,
+ * deletes them from object storage, clears cached extracted text, clears `enrollments.cvAsset`,
+ * and records a non-PII security audit log entry.
  */
 export async function cleanupExpiredCvAssets(
 	now: Date = new Date(),
+	options?: { limit?: number; enrollmentId?: string },
 ): Promise<ExpiredCvCleanupResult> {
 	const db = getDb();
+	const limit = Math.min(500, Math.max(1, options?.limit ?? 100));
 	const expiredRows = await db
 		.select({
 			id: enrollments.id,
@@ -289,8 +346,12 @@ export async function cleanupExpiredCvAssets(
 			and(
 				isNotNull(enrollments.cvAsset),
 				sql`(${enrollments.cvAsset}->>'expiresAt')::timestamptz <= ${now.toISOString()}::timestamptz`,
+				...(options?.enrollmentId
+					? [eq(enrollments.id, options.enrollmentId)]
+					: []),
 			),
-		);
+		)
+		.limit(limit);
 
 	const adapter = getFileStorageAdapter();
 	let deleted = 0;
@@ -301,12 +362,21 @@ export async function cleanupExpiredCvAssets(
 			continue;
 		}
 		try {
-			await adapter.deleteFile(row.cvAsset.cloudinaryPublicId);
-			await deleteCachedCvText(row.id, row.cvAsset.extractedTextCacheKey);
-			await db
-				.update(enrollments)
-				.set({ cvAsset: null })
-				.where(eq(enrollments.id, row.id));
+			await purgeSingleExpiredCvRow(
+				{ id: row.id, cvAsset: row.cvAsset },
+				{
+					adapter,
+					clearEnrollmentCvAsset: async (enrollmentId) => {
+						await db
+							.update(enrollments)
+							.set({ cvAsset: null })
+							.where(eq(enrollments.id, enrollmentId));
+					},
+					recordPurgeAudit: async (entry) => {
+						await recordAuditLog(entry);
+					},
+				},
+			);
 			deleted += 1;
 		} catch (error) {
 			console.error(

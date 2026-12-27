@@ -3,6 +3,10 @@ import { and, eq } from "drizzle-orm";
 import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { users } from "../../db/schema/auth.js";
+import type {
+	RoleKnowledgePack,
+	SkillNode,
+} from "../../db/schema/career-track.js";
 import {
 	type DiagnosticQuestionFeedbackJson,
 	type DiagnosticReport,
@@ -28,6 +32,7 @@ import { AppError } from "../../utils/app-error.js";
 import { aiGatewayService } from "../ai-gateway/ai-gateway.service.js";
 import type { DiagnosticSkillGapInput } from "../ai-gateway/prompts/registry.js";
 import { recordAuditLog } from "../audit-log/audit-log.service.js";
+import { careerQuestReviewService } from "../career-quest/career-quest-review.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
 import {
 	recalculateEnrollmentScoring,
@@ -335,6 +340,30 @@ function formatQuestionNumbersList(numbers: readonly number[]): string {
 	return `questions ${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
 }
 
+/**
+ * Resolves skill weight and must-have flag authoritatively from the pinned Role Knowledge
+ * Pack rather than mutable `skill_nodes` columns (F-03).
+ */
+export function resolvePinnedSkillWeightAndMustHave(
+	skill: Pick<SkillNode, "id" | "weight" | "isMustHave">,
+	pinnedPack: Pick<RoleKnowledgePack, "skillWeights" | "mustHaveSkillIds">,
+): { weight: number; isMustHave: boolean } {
+	const packWeight = pinnedPack.skillWeights?.[skill.id];
+	const weight =
+		typeof packWeight === "number" && Number.isFinite(packWeight)
+			? packWeight
+			: skill.weight
+				? Number(skill.weight)
+				: 0;
+	const hasPackMustHaveList =
+		Array.isArray(pinnedPack.mustHaveSkillIds) &&
+		pinnedPack.mustHaveSkillIds.length > 0;
+	const isMustHave = hasPackMustHaveList
+		? pinnedPack.mustHaveSkillIds.includes(skill.id)
+		: skill.isMustHave;
+	return { weight, isMustHave };
+}
+
 export async function runDiagnosticAnalysis(params: {
 	enrollment: Enrollment;
 	attemptId: string;
@@ -502,6 +531,9 @@ export async function runDiagnosticAnalysis(params: {
 			model: string | null;
 			promptVersion: string;
 		};
+		let prefetchedCvOverviewResult: Awaited<
+			ReturnType<typeof analyzeDiagnosticCvOverview>
+		> | null = null;
 
 		// Always resolve redacted CV text if available (used for grounded CV extraction even on 0-answer path; never affects grading)
 		const effectiveCvText = await resolveEffectiveCvTextForAnalysis(
@@ -579,21 +611,36 @@ export async function runDiagnosticAnalysis(params: {
 				unansweredQuestions,
 			};
 
-			const aiResult = await aiGatewayService.executeWorkflow({
-				workflow: "diagnostic_skill_gap",
-				actorUserId: params.enrollment.userId,
-				careerTrackId: params.enrollment.careerTrackId,
-				enrollmentId: params.enrollment.id,
-				input: aiInput,
-				ragOptions: {
-					skillNodeIds: Array.from(rootSkillIds),
-					maxSkillNodes: 20,
-					maxMissions: 0,
-					maxChunks: 4,
-					maxContextTokens: 900,
-				},
-				bypassCache: true,
-			});
+			// Run diagnostic skill-gap LLM and CV overview analysis concurrently to cut latency in half (F-16)
+			const [aiResult, parallelCvOverview] = await Promise.all([
+				aiGatewayService.executeWorkflow({
+					workflow: "diagnostic_skill_gap",
+					actorUserId: params.enrollment.userId,
+					careerTrackId: params.enrollment.careerTrackId,
+					enrollmentId: params.enrollment.id,
+					input: aiInput,
+					ragOptions: {
+						skillNodeIds: Array.from(rootSkillIds),
+						maxSkillNodes: 20,
+						maxMissions: 0,
+						maxChunks: 4,
+						maxContextTokens: 900,
+					},
+					bypassCache: true,
+				}),
+				analyzeDiagnosticCvOverview({
+					actorUserId: params.enrollment.userId,
+					enrollmentId: params.enrollment.id,
+					cvAsset: params.enrollment.cvAsset ?? null,
+					cvText: effectiveCvText ?? null,
+					trackContext: {
+						careerTrack,
+						activePack: pinnedPack,
+						rootSkills,
+					},
+				}),
+			]);
+			prefetchedCvOverviewResult = parallelCvOverview;
 			aiData = aiResult.data;
 			aiMetadata = {
 				generatorMode: aiResult.metadata.generatorMode,
@@ -712,6 +759,10 @@ export async function runDiagnosticAnalysis(params: {
 					: mapMasteryScoreToStatus(score, answeredQuestionCount, {
 							hasNonDiagnosticEvidence: false,
 						});
+			const { weight, isMustHave } = resolvePinnedSkillWeightAndMustHave(
+				skill,
+				pinnedPack,
+			);
 			return {
 				skillNodeId: skill.id,
 				slug: skill.slug,
@@ -720,8 +771,8 @@ export async function runDiagnosticAnalysis(params: {
 					skill.assessmentAreaKey ??
 					skillMapNodes.find((node) => node.skillNodeId === skill.id)?.areaId ??
 					"general",
-				weight: skill.weight ? Number(skill.weight) : 0,
-				isMustHave: skill.isMustHave,
+				weight,
+				isMustHave,
 				status,
 				seededScore: score ?? null,
 				answeredQuestions: answeredQuestionCount,
@@ -842,18 +893,20 @@ export async function runDiagnosticAnalysis(params: {
 			(priority) => `${priority.title}: ${priority.practiceNext}`,
 		);
 
-		const cvOverviewResult = await analyzeDiagnosticCvOverview({
-			actorUserId: params.enrollment.userId,
-			enrollmentId: params.enrollment.id,
-			cvAsset: params.enrollment.cvAsset ?? null,
-			cvText: effectiveCvText ?? null,
-			trackContext: {
-				careerTrack,
-				activePack: pinnedPack,
-				rootSkills,
-				skillMapNodes,
-			},
-		});
+		const cvOverviewResult =
+			prefetchedCvOverviewResult ??
+			(await analyzeDiagnosticCvOverview({
+				actorUserId: params.enrollment.userId,
+				enrollmentId: params.enrollment.id,
+				cvAsset: params.enrollment.cvAsset ?? null,
+				cvText: effectiveCvText ?? null,
+				trackContext: {
+					careerTrack,
+					activePack: pinnedPack,
+					rootSkills,
+					skillMapNodes,
+				},
+			}));
 
 		const cvComparison = buildDiagnosticCvComparison({
 			cvAsset: params.enrollment.cvAsset ?? null,
@@ -982,37 +1035,38 @@ export async function runDiagnosticAnalysis(params: {
 					.filter((id): id is string => id !== null),
 			);
 
-			for (const [skillNodeId, seedScore] of Object.entries(sanitizedScores)) {
-				if (alreadySeededSkillIds.has(skillNodeId)) {
-					continue;
-				}
-				await scoreLedgerService.appendLedgerEntry(
-					{
-						enrollmentId: params.enrollment.id,
-						userId: params.enrollment.userId,
-						careerTrackId: params.enrollment.careerTrackId,
-						configId: scoringConfig.id,
-						packId: report.packId,
-						skillNodeId,
-						eventType: "diagnostic",
-						missionAttemptId: params.attemptId,
-						normalizedScore: seedScore,
-						pointsDelta: 0,
-						evidence: {
-							summary: params.isIncompleteRepair
-								? "Assessed initial diagnostic baseline estimate (incomplete report repair)."
-								: "Assessed initial diagnostic baseline estimate.",
-							packVersion: report.packVersion,
-							calculationInputs: {
-								source: "diagnose",
-								isInitialEstimate: true,
-								generatorMode: aiMetadata.generatorMode,
-								...(params.isIncompleteRepair
-									? { repairedMissingEvaluations: true }
-									: {}),
-							},
+			const ledgerBatchInputs = Object.entries(sanitizedScores)
+				.filter(([skillNodeId]) => !alreadySeededSkillIds.has(skillNodeId))
+				.map(([skillNodeId, seedScore]) => ({
+					enrollmentId: params.enrollment.id,
+					userId: params.enrollment.userId,
+					careerTrackId: params.enrollment.careerTrackId,
+					configId: scoringConfig.id,
+					packId: report.packId,
+					skillNodeId,
+					eventType: "diagnostic" as const,
+					missionAttemptId: params.attemptId,
+					normalizedScore: seedScore,
+					pointsDelta: 0,
+					evidence: {
+						summary: params.isIncompleteRepair
+							? "Assessed initial diagnostic baseline estimate (incomplete report repair)."
+							: "Assessed initial diagnostic baseline estimate.",
+						packVersion: report.packVersion,
+						calculationInputs: {
+							source: "diagnose",
+							isInitialEstimate: true,
+							generatorMode: aiMetadata.generatorMode,
+							...(params.isIncompleteRepair
+								? { repairedMissingEvaluations: true }
+								: {}),
 						},
 					},
+				}));
+
+			if (ledgerBatchInputs.length > 0) {
+				await scoreLedgerService.appendLedgerEntriesBatch(
+					ledgerBatchInputs,
 					tx,
 				);
 			}
@@ -1020,6 +1074,13 @@ export async function runDiagnosticAnalysis(params: {
 				asOfDate: now,
 				dbOrTx: tx,
 			});
+
+			// Seed diagnostic-derived Targeted Review items on write rather than mutating on GET (F-23)
+			await careerQuestReviewService.syncTargetedReviewItems(
+				params.enrollment,
+				now,
+				tx,
+			);
 
 			if (params.isIncompleteRepair) {
 				await recordAuditLog(

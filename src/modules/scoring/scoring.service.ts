@@ -18,6 +18,7 @@ import { mockInterviews, scorecards } from "../../db/schema/interview.js";
 import {
 	missionAttempts,
 	questMissions,
+	targetedReviewItems,
 } from "../../db/schema/quest-mission.js";
 import {
 	type DailyScoreSnapshotJson,
@@ -57,6 +58,7 @@ import {
 	type ScoringCalculationSnapshot,
 	type ScoringConfigBundle,
 	type ScoringWeightsPayload,
+	type SkillMapStatus,
 	toDhakaDateString,
 } from "./scoring.types.js";
 import type {
@@ -455,7 +457,7 @@ async function computeEnrollmentScoringContext(
 		sprintDaysList = await loadSprintDays();
 		interviews = await loadInterviews();
 		scorecardsList = await loadScorecards();
-		configs = await loadScoringConfigBundle(enrollment.careerTrackId);
+		configs = await loadScoringConfigBundle(enrollment.careerTrackId, dbOrTx);
 	}
 
 	const user = userRows[0];
@@ -748,6 +750,35 @@ export async function getEnrollmentReadiness(
  * Read-only Progress, hierarchical Skill Map (with freshness & checkpoints),
  * strengths/weaknesses, and permanent Achievements view (Doc §4.10, §7.14, §7.16).
  */
+export function deriveSkillMapWeaknesses(
+	skills: ReadonlyArray<{
+		skillNodeId: string;
+		name: string;
+		status: SkillMapStatus;
+		isMustHave: boolean;
+		effectiveMastery: number;
+		freshnessFactor: number;
+	}>,
+): EnrollmentProgressResponse["skillMap"]["weaknesses"] {
+	return skills
+		.filter(
+			(s) => s.status === "needs_improvement" || s.status === "developing",
+		)
+		.sort(
+			(a, b) =>
+				Number(b.isMustHave) - Number(a.isMustHave) ||
+				a.effectiveMastery - b.effectiveMastery,
+		)
+		.map((s) => ({
+			skillNodeId: s.skillNodeId,
+			name: s.name,
+			status: s.status,
+			isMustHave: s.isMustHave,
+			masteryScore: roundTo2(s.effectiveMastery),
+			freshnessFactor: s.freshnessFactor,
+		}));
+}
+
 export async function getEnrollmentProgress(
 	enrollment: Enrollment,
 	asOfDate: Date = new Date(),
@@ -842,44 +873,60 @@ export async function getEnrollmentProgress(
 			freshnessFactor: s.freshnessFactor,
 		}));
 
-	const weaknesses = snapshot.mastery.skills
-		.filter(
-			(s) =>
-				s.status === "needs_improvement" ||
-				s.status === "developing" ||
-				s.status === "not_assessed",
-		)
-		.sort(
-			(a, b) =>
-				Number(b.isMustHave) - Number(a.isMustHave) ||
-				a.effectiveMastery - b.effectiveMastery,
-		)
-		.map((s) => ({
-			skillNodeId: s.skillNodeId,
-			name: s.name,
-			status: s.status,
-			isMustHave: s.isMustHave,
-			masteryScore: roundTo2(s.effectiveMastery),
-			freshnessFactor: s.freshnessFactor,
-		}));
+	const weaknesses = deriveSkillMapWeaknesses(snapshot.mastery.skills);
+
+	// Read authoritative `targeted_review_items` instead of relying on duplicated skill_map.reviewQueue (F-03)
+	const activeReviewRows = await getDb()
+		.select()
+		.from(targetedReviewItems)
+		.where(
+			and(
+				eq(targetedReviewItems.enrollmentId, enrollment.id),
+				or(
+					eq(targetedReviewItems.status, "due"),
+					eq(targetedReviewItems.status, "upcoming"),
+				),
+			),
+		);
 
 	const reviewQueueItems: EnrollmentProgressResponse["skillMap"]["reviewQueueItems"] =
-		[];
-	for (const [nodeId, entry] of Object.entries(skillMapRecord)) {
-		if (!entry.reviewQueue) {
-			continue;
-		}
-		const node = nodeById.get(nodeId);
-		reviewQueueItems.push({
-			skillNodeId: nodeId,
-			nodeName: node?.name ?? null,
-			nodeType: node?.nodeType ?? null,
-			dueAt: entry.reviewQueue.dueAt,
-			intervalDays: entry.reviewQueue.intervalDays,
-			consecutivePasses: entry.reviewQueue.consecutivePasses,
-			source: entry.reviewQueue.source,
-		});
-	}
+		activeReviewRows.length > 0
+			? activeReviewRows.map((item) => {
+					const nodeId = item.conceptNodeId ?? item.skillNodeId;
+					const node = nodeById.get(nodeId);
+					const source: "diagnostic" | "mission" | "checkpoint" | "interview" =
+						item.source === "diagnostic"
+							? "diagnostic"
+							: item.source === "chapter_checkpoint"
+								? "checkpoint"
+								: item.source === "peer_interview" ||
+										item.source === "mentor_interview"
+									? "interview"
+									: "mission";
+					return {
+						skillNodeId: nodeId,
+						nodeName: node?.name ?? null,
+						nodeType: node?.nodeType ?? null,
+						dueAt: `${item.scheduledFor}T00:00:00+06:00`,
+						intervalDays: item.intervalDays,
+						consecutivePasses: item.consecutivePasses,
+						source,
+					};
+				})
+			: Object.entries(skillMapRecord)
+					.filter(([, entry]) => Boolean(entry.reviewQueue))
+					.map(([nodeId, entry]) => {
+						const node = nodeById.get(nodeId);
+						return {
+							skillNodeId: nodeId,
+							nodeName: node?.name ?? null,
+							nodeType: node?.nodeType ?? null,
+							dueAt: entry.reviewQueue?.dueAt ?? "",
+							intervalDays: entry.reviewQueue?.intervalDays ?? 1,
+							consecutivePasses: entry.reviewQueue?.consecutivePasses ?? 0,
+							source: entry.reviewQueue?.source ?? "mission",
+						};
+					});
 	reviewQueueItems.sort((a, b) => a.dueAt.localeCompare(b.dueAt));
 
 	return {
@@ -951,6 +998,7 @@ export async function recalculateEnrollmentScoring(
 			.select()
 			.from(enrollments)
 			.where(eq(enrollments.id, enrollmentId))
+			.for("update")
 			.limit(1);
 
 		const enrollment = enrollmentRows[0];

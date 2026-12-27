@@ -185,6 +185,7 @@ export const careerTracks = pgTable(
 			table.isActive,
 		),
 		index("career_tracks_active_name_idx").on(table.isActive, table.name),
+		index("career_tracks_active_pack_idx").on(table.activePackId),
 	],
 );
 
@@ -316,6 +317,10 @@ export const roleKnowledgeChunks = pgTable(
 			table.packId,
 			table.conceptCode,
 		),
+		index("role_knowledge_chunks_track_idx").on(table.careerTrackId),
+		index("role_knowledge_chunks_skill_node_idx")
+			.on(table.skillNodeId)
+			.where(sql`${table.skillNodeId} IS NOT NULL`),
 		index("role_knowledge_chunks_search_gin_idx").using(
 			"gin",
 			sql`to_tsvector('english', ${table.title} || ' ' || ${table.content})`,
