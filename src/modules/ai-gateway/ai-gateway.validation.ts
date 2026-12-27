@@ -159,6 +159,16 @@ export const missionEvaluationOutputSchema = z.object({
 	recommendedAction: z.string().min(1).max(400).optional(),
 });
 
+export const peerInterviewQuestionBankItemSchema = z.object({
+	id: z.string().min(1).max(80),
+	difficulty: z.enum(["Core", "Applied", "Scenario"]),
+	prompt: z.string().min(5).max(800),
+	referenceAnswer: z.string().min(5).max(2000),
+	requiredConcepts: z.array(z.string().min(1)).min(1).max(8),
+	commonMisconceptions: z.array(z.string().min(1)).max(6).default([]),
+	followUpQuestions: z.array(z.string().min(1)).min(1).max(6),
+});
+
 export const peerInterviewGuideOutputSchema = z.object({
 	openingPrompt: z.string().min(1).max(400),
 	coreQuestions: z
@@ -175,13 +185,22 @@ export const peerInterviewGuideOutputSchema = z.object({
 		.min(2)
 		.max(6),
 	scoringChecklist: z.array(z.string().min(1)).min(2).max(8),
+	questionBank: z
+		.array(peerInterviewQuestionBankItemSchema)
+		.min(6)
+		.max(10)
+		.optional(),
 });
 
 export const peerFeedbackQualityOutputSchema = z.object({
+	isSpecific: z.boolean().default(true),
 	isConstructive: z.boolean(),
+	isRelevant: z.boolean().default(true),
 	specificityScore: z.number().min(0).max(100),
+	contributionScore: z.number().min(0).max(100).default(70),
 	flags: z.array(z.string().min(1)).max(8),
 	improvementHint: z.string().min(1).max(400),
+	flaggedReason: z.string().max(400).optional(),
 });
 
 export const aiCoachReplyOutputSchema = z.object({
