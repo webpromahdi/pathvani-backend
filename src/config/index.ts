@@ -120,8 +120,77 @@ const envSchema = z
 			.max(60000)
 			.default(20000),
 
+		// Live Video Provider (LiveKit Cloud / Self-Hosted SFU or Sandbox for tests/local dev)
+		VIDEO_PROVIDER: z.enum(["sandbox", "livekit"]).default("sandbox"),
+		LIVEKIT_URL: optionalNonEmptyString,
+		LIVEKIT_API_KEY: optionalNonEmptyString,
+		LIVEKIT_API_SECRET: optionalNonEmptyString,
+		LIVEKIT_TOKEN_TTL_SECONDS: z.coerce
+			.number()
+			.int()
+			.min(60)
+			.max(86400)
+			.default(3600),
+
+		// Real-Time WebSockets & Interview Timers
+		ENABLE_REALTIME_SOCKET: z.enum(["true", "false"]).optional(),
+		INTERVIEW_RECONNECT_WINDOW_SECONDS: z.coerce
+			.number()
+			.int()
+			.min(10)
+			.max(300)
+			.default(60),
+		PEER_SHARED_TURN_DURATION_SECONDS: z.coerce
+			.number()
+			.int()
+			.min(60)
+			.max(1800)
+			.default(300),
+		PEER_PRIVATE_TURN_DURATION_SECONDS: z.coerce
+			.number()
+			.int()
+			.min(60)
+			.max(1800)
+			.default(600),
+		PRO_MENTOR_TURN_DURATION_SECONDS: z.coerce
+			.number()
+			.int()
+			.min(60)
+			.max(1800)
+			.default(600),
+
 		// Background jobs scheduler toggle (defaults true in dev/prod, false in test)
 		ENABLE_BACKGROUND_JOBS: z.enum(["true", "false"]).optional(),
+	})
+	.superRefine((data, ctx) => {
+		if (data.VIDEO_PROVIDER === "livekit") {
+			if (
+				!data.LIVEKIT_URL ||
+				(!data.LIVEKIT_URL.startsWith("wss://") &&
+					!data.LIVEKIT_URL.startsWith("https://"))
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["LIVEKIT_URL"],
+					message:
+						"LIVEKIT_URL (wss:// or https://) is required when VIDEO_PROVIDER=livekit",
+				});
+			}
+			if (!data.LIVEKIT_API_KEY) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["LIVEKIT_API_KEY"],
+					message: "LIVEKIT_API_KEY is required when VIDEO_PROVIDER=livekit",
+				});
+			}
+			if (!data.LIVEKIT_API_SECRET) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["LIVEKIT_API_SECRET"],
+					message: "LIVEKIT_API_SECRET is required when VIDEO_PROVIDER=livekit",
+				});
+			}
+		}
 	})
 	.transform((data) => ({
 		...data,
@@ -129,11 +198,24 @@ const envSchema = z
 			data.ENABLE_BACKGROUND_JOBS !== undefined
 				? data.ENABLE_BACKGROUND_JOBS === "true"
 				: data.NODE_ENV !== "test",
+		ENABLE_REALTIME_SOCKET:
+			data.ENABLE_REALTIME_SOCKET !== undefined
+				? data.ENABLE_REALTIME_SOCKET === "true"
+				: data.NODE_ENV !== "test",
 	}));
 
 export type EnvConfig = z.infer<typeof envSchema>;
 
 let cachedConfig: EnvConfig | null = null;
+
+export function resetEnvConfigCacheForTest(): void {
+	if (process.env.NODE_ENV !== "test") {
+		throw new Error(
+			"resetEnvConfigCacheForTest may only be called in NODE_ENV=test",
+		);
+	}
+	cachedConfig = null;
+}
 
 export function getEnvConfig(): EnvConfig {
 	if (cachedConfig) {

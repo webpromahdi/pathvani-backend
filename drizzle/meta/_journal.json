@@ -71,6 +71,27 @@
       "when": 1798379009336,
       "tag": "0009_append_only_triggers_and_pause_exclusion",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798389645786,
+      "tag": "0010_interview_system",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798389649192,
+      "tag": "0011_interview_triggers_and_slot_exclusion",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798390015498,
+      "tag": "0012_peer_room_difficulty_enum",
+      "breakpoints": true
     }
   ]
 }
