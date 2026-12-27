@@ -188,7 +188,13 @@ export async function appendLedgerEntry(
 
 	const configId =
 		input.configId ??
-		(await getActiveConfiguration("scoring_weights", input.careerTrackId)).id;
+		(
+			await getActiveConfiguration(
+				"scoring_weights",
+				input.careerTrackId,
+				dbOrTx,
+			)
+		).id;
 
 	const inserted = await dbOrTx
 		.insert(scoreLedger)
@@ -220,6 +226,84 @@ export async function appendLedgerEntry(
 	}
 
 	return created;
+}
+
+/**
+ * Append-only batch Score Ledger insert (single multi-row SQL INSERT).
+ * Validates every entry identically to `appendLedgerEntry` (Doc §7.15).
+ */
+export async function appendLedgerEntriesBatch(
+	inputs: readonly AppendScoreLedgerInput[],
+	dbOrTx: DbOrTx = getDb(),
+): Promise<ScoreLedgerEntry[]> {
+	if (inputs.length === 0) {
+		return [];
+	}
+
+	const resolvedConfigByTrack = new Map<string, string>();
+	const valuesToInsert: Array<typeof scoreLedger.$inferInsert> = [];
+
+	for (const input of inputs) {
+		assertSingleLedgerSource(input);
+		assertNormalizedScoreRange(input.normalizedScore);
+
+		const pointsDelta = input.pointsDelta ?? 0;
+		assertPointsDeltaRange(pointsDelta);
+
+		if (input.eventType === "scorecard_correction" && !input.correctsEntryId) {
+			throw new AppError(
+				422,
+				"CORRECTION_TARGET_REQUIRED",
+				"A scorecard_correction ledger entry must reference correctsEntryId.",
+			);
+		}
+
+		const evidenceResult = ledgerEvidenceJsonSchema.safeParse(
+			input.evidence ?? {},
+		);
+		if (!evidenceResult.success) {
+			throw new AppError(
+				422,
+				"INVALID_LEDGER_EVIDENCE",
+				"Invalid Score Ledger evidence payload.",
+			);
+		}
+
+		let configId = input.configId;
+		if (!configId) {
+			const cached = resolvedConfigByTrack.get(input.careerTrackId);
+			if (cached) {
+				configId = cached;
+			} else {
+				const cfg = await getActiveConfiguration(
+					"scoring_weights",
+					input.careerTrackId,
+					dbOrTx,
+				);
+				configId = cfg.id;
+				resolvedConfigByTrack.set(input.careerTrackId, configId);
+			}
+		}
+
+		valuesToInsert.push({
+			enrollmentId: input.enrollmentId,
+			userId: input.userId,
+			careerTrackId: input.careerTrackId,
+			configId,
+			packId: input.packId ?? null,
+			skillNodeId: input.skillNodeId ?? null,
+			eventType: input.eventType,
+			missionAttemptId: input.missionAttemptId ?? null,
+			scorecardId: input.scorecardId ?? null,
+			sprintDayId: input.sprintDayId ?? null,
+			correctsEntryId: input.correctsEntryId ?? null,
+			normalizedScore: input.normalizedScore.toFixed(3),
+			pointsDelta: pointsDelta.toFixed(3),
+			evidence: evidenceResult.data,
+		});
+	}
+
+	return dbOrTx.insert(scoreLedger).values(valuesToInsert).returning();
 }
 
 /**
@@ -616,6 +700,7 @@ export async function listLedgerEntries(
 
 export const scoreLedgerService = {
 	appendLedgerEntry,
+	appendLedgerEntriesBatch,
 	recordScorecardCorrection,
 	getEnrollmentLedgerEntries,
 	resolveEffectiveLedgerEntries,

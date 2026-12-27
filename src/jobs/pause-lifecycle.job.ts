@@ -35,9 +35,13 @@ export interface PauseLifecyclePassResult {
  */
 export async function runPauseLifecyclePass(
 	asOfDate: Date = new Date(),
+	options?: { enrollmentId?: string },
 ): Promise<PauseLifecyclePassResult> {
 	const db = getDb();
 	const todayDhaka = getDhakaDateString(asOfDate);
+	const enrollmentFilter = options?.enrollmentId
+		? eq(sprintPauses.enrollmentId, options.enrollmentId)
+		: undefined;
 
 	const [toActivate, toComplete] = await Promise.all([
 		db
@@ -48,6 +52,7 @@ export async function runPauseLifecyclePass(
 					inArray(sprintPauses.lifecycleState, ["scheduled", "approved"]),
 					lte(sprintPauses.startDate, todayDhaka),
 					gte(sprintPauses.endDate, todayDhaka),
+					...(enrollmentFilter ? [enrollmentFilter] : []),
 				),
 			),
 		db
@@ -61,6 +66,7 @@ export async function runPauseLifecyclePass(
 						"approved",
 					]),
 					lt(sprintPauses.endDate, todayDhaka),
+					...(enrollmentFilter ? [enrollmentFilter] : []),
 				),
 			),
 	]);
@@ -133,6 +139,7 @@ export async function runPauseLifecycleJob(options?: {
 	asOfDate?: Date;
 	runKey?: string;
 	force?: boolean;
+	enrollmentId?: string;
 }): Promise<IdempotentJobResult> {
 	const asOfDate = options?.asOfDate ?? new Date();
 	const runKey = options?.runKey ?? buildPauseLifecycleRunKey(asOfDate);
@@ -141,9 +148,14 @@ export async function runPauseLifecycleJob(options?: {
 		jobName: PAUSE_LIFECYCLE_JOB_NAME,
 		runKey,
 		force: options?.force,
-		metadata: { todayDhaka: getDhakaDateString(asOfDate) },
+		metadata: {
+			todayDhaka: getDhakaDateString(asOfDate),
+			...(options?.enrollmentId ? { enrollmentId: options.enrollmentId } : {}),
+		},
 		execute: async () => {
-			const result = await runPauseLifecyclePass(asOfDate);
+			const result = await runPauseLifecyclePass(asOfDate, {
+				enrollmentId: options?.enrollmentId,
+			});
 			const totalItems = result.activatedCount + result.completedCount;
 			return {
 				itemsProcessed: totalItems,

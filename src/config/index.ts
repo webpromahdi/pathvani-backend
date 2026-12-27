@@ -2,7 +2,9 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config({ path: path.join(process.cwd(), ".env") });
+if (process.env.NODE_ENV !== "test") {
+	dotenv.config({ path: path.join(process.cwd(), ".env") });
+}
 
 const optionalNonEmptyString = z
 	.string()

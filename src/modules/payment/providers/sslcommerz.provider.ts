@@ -192,6 +192,12 @@ function toPoishaFromDecimalString(
 	return Math.round(parsed * 100);
 }
 
+export function redactSslCommerzSecrets(value: string): string {
+	return value
+		.replace(/store_passwd=[^&\s"']+/gi, "store_passwd=[REDACTED]")
+		.replace(/store_passwd%3D[^&\s"']+/gi, "store_passwd%3D[REDACTED]");
+}
+
 /**
  * Verifies SSLCommerz IPN/callback `verify_sign` using SSLCommerz's official
  * sorted key=value MD5 hash construction (with `store_passwd = md5(store_passwd)`).
@@ -463,7 +469,9 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 			throw new AppError(
 				502,
 				"PAYMENT_VALIDATION_FAILED",
-				data.error ?? "SSLCommerz Order Validation API returned an error.",
+				data.error
+					? redactSslCommerzSecrets(data.error)
+					: "SSLCommerz Order Validation API returned an error.",
 			);
 		}
 
@@ -686,7 +694,7 @@ export class SslCommerzPaymentProvider implements PaymentProviderAdapter {
 				502,
 				"PAYMENT_REFUND_FAILED",
 				data.errorReason
-					? `SSLCommerz refund failed: ${data.errorReason}`
+					? `SSLCommerz refund failed: ${redactSslCommerzSecrets(data.errorReason)}`
 					: "SSLCommerz declined or failed to initiate the refund.",
 			);
 		}

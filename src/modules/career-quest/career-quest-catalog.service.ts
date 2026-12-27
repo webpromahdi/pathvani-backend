@@ -11,6 +11,7 @@ import {
 } from "../../db/schema/quest-mission.js";
 import { scoreLedger } from "../../db/schema/scoring.js";
 import { sprintDays } from "../../db/schema/sprint.js";
+import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import {
 	addDaysToDateKey,
@@ -18,6 +19,7 @@ import {
 	getMondayOfDhakaWeek,
 	startOfDhakaDateUtc,
 } from "../../utils/dhaka-date.js";
+import type { UserRole } from "../../utils/jwt.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 import { getEnrollmentProgress } from "../scoring/scoring.service.js";
@@ -27,11 +29,11 @@ import {
 	buildCareerQuestAccessState,
 	evaluateMissionLockState,
 } from "./career-quest-attempt.service.js";
-import { getDailyQuestForEnrollment } from "./career-quest-daily.service.js";
 import {
-	getTargetedReviewQueue,
-	syncTargetedReviewItems,
-} from "./career-quest-review.service.js";
+	getDailyQuestForEnrollment,
+	shouldAllowDailyQuestGenerationForCaller,
+} from "./career-quest-daily.service.js";
+import { getTargetedReviewQueue } from "./career-quest-review.service.js";
 import type {
 	CareerRoadSummaryView,
 	MissionCatalogItem,
@@ -226,9 +228,14 @@ export async function getCareerQuestOverview(
 	enrollment: Enrollment,
 	actorUserId: string,
 	asOfDate: Date = new Date(),
+	options?: { callerRole?: UserRole },
 ) {
 	const db = getDb();
 	const todayDhaka = getDhakaDateString(asOfDate);
+	const allowDailyQuestGeneration = shouldAllowDailyQuestGenerationForCaller({
+		callerRole: options?.callerRole,
+		hasActivePaidPass: hasActivePaidPass(enrollment, asOfDate),
+	});
 
 	const [
 		{ careerTrack, activePack },
@@ -272,7 +279,9 @@ export async function getCareerQuestOverview(
 			.where(eq(missionAttempts.enrollmentId, enrollment.id))
 			.orderBy(desc(missionAttempts.updatedAt)),
 		getDailyXpEarned(enrollment.id, todayDhaka, db),
-		getDailyQuestForEnrollment(enrollment, actorUserId, asOfDate),
+		getDailyQuestForEnrollment(enrollment, actorUserId, asOfDate, {
+			allowGeneration: allowDailyQuestGeneration,
+		}),
 		getTargetedReviewQueue(
 			enrollment,
 			{ page: 1, limit: 5, status: "due" },
@@ -1196,7 +1205,6 @@ export async function getEnrichedSkillMap(
 	asOfDate: Date = new Date(),
 ) {
 	const db = getDb();
-	await syncTargetedReviewItems(enrollment, asOfDate, db);
 
 	const [progress, trackNodes, approvedMissions, attempts, reviewItems] =
 		await Promise.all([

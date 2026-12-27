@@ -80,15 +80,33 @@ function buildNodeAncestry(nodes: readonly SkillNode[]): {
 	return { nodeById, rootSkillByNodeId, chapterByNodeId };
 }
 
+/**
+ * Projects due promotions in memory on read paths so `GET` endpoints never mutate
+ * `targeted_review_items` or overwrite `enrollments.skill_map` without row locks (F-23).
+ */
+export function resolveEffectiveReviewItemStatus(
+	status: TargetedReviewItem["status"],
+	scheduledFor: string,
+	todayDhaka: string,
+): TargetedReviewItem["status"] {
+	if (status === "upcoming" && scheduledFor <= todayDhaka) {
+		return "due";
+	}
+	return status;
+}
+
 async function mirrorReviewQueueToSkillMap(
 	enrollmentId: string,
 	dbOrTx: DbOrTx = getDb(),
 ): Promise<void> {
-	const [enrollmentRow] = await dbOrTx
+	const baseSelect = dbOrTx
 		.select({ skillMap: enrollments.skillMap })
 		.from(enrollments)
-		.where(eq(enrollments.id, enrollmentId))
-		.limit(1);
+		.where(eq(enrollments.id, enrollmentId));
+	const [enrollmentRow] =
+		dbOrTx !== getDb()
+			? await baseSelect.for("update").limit(1)
+			: await baseSelect.limit(1);
 	if (!enrollmentRow) {
 		return;
 	}
@@ -462,7 +480,10 @@ export async function applyAttemptToTargetedReview(
 	const todayDhaka = getDhakaDateString(occurredAt);
 	const configs =
 		params.configs ??
-		(await loadCareerQuestConfigBundle(params.enrollment.careerTrackId));
+		(await loadCareerQuestConfigBundle(
+			params.enrollment.careerTrackId,
+			dbOrTx,
+		));
 	const rules = configs.careerQuestRules.payload;
 	const intervals = rules.reviewIntervalsDays;
 	const firstInterval = intervals[0] ?? 1;
@@ -647,13 +668,13 @@ export async function getTargetedReviewQueue(
 	asOfDate: Date = new Date(),
 ): Promise<ReviewQueueListResult> {
 	const db = getDb();
-	await syncTargetedReviewItems(enrollment, asOfDate, db);
+	const todayDhaka = getDhakaDateString(asOfDate);
 
 	const configs = await loadCareerQuestConfigBundle(enrollment.careerTrackId);
 	const masteryTargetPasses =
 		configs.careerQuestRules.payload.reviewMasteryConsecutivePasses;
 
-	const [allItems, trackNodes] = await Promise.all([
+	const [rawItems, trackNodes] = await Promise.all([
 		db
 			.select()
 			.from(targetedReviewItems)
@@ -668,6 +689,15 @@ export async function getTargetedReviewQueue(
 			.from(skillNodes)
 			.where(eq(skillNodes.careerTrackId, enrollment.careerTrackId)),
 	]);
+
+	const allItems = rawItems.map((item) => ({
+		...item,
+		status: resolveEffectiveReviewItemStatus(
+			item.status,
+			item.scheduledFor,
+			todayDhaka,
+		),
+	}));
 
 	const nodeById = new Map(trackNodes.map((n) => [n.id, n]));
 

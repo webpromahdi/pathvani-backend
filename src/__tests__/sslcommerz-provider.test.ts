@@ -1,3 +1,4 @@
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { mock, test } from "node:test";
@@ -20,9 +21,16 @@ process.env.SSL_COMMERZ_RESTRICT_CHANNEL = "false";
 
 const {
 	extractSafePaymentMethodLabel,
+	redactSslCommerzSecrets,
 	SslCommerzPaymentProvider,
 	verifySslCommerzIpnSignature,
 } = await import("../modules/payment/providers/sslcommerz.provider.js");
+const { resolveCallbackFailureSettlement } = await import(
+	"../modules/payment/payment.service.js"
+);
+const { sslCommerzCallbackQuerySchema } = await import(
+	"../modules/payment/payment.validation.js"
+);
 
 function computeTestVerifySign(
 	payload: Record<string, string>,
@@ -226,5 +234,151 @@ test("verifySslCommerzIpnSignature validates MD5 timing-safely and rejects forge
 			undefined,
 		),
 		"Local Bank",
+	);
+});
+
+test("F-13: SslCommerzPaymentProvider redacts store_passwd from outbound error messages and API responses", async () => {
+	assert.equal(
+		redactSslCommerzSecrets(
+			"GET https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php?store_id=test&store_passwd=test_store_password&val_id=123 failed",
+		),
+		"GET https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php?store_id=test&store_passwd=[REDACTED]&val_id=123 failed",
+	);
+
+	const provider = new SslCommerzPaymentProvider();
+	const fetchMock = mock.method(globalThis, "fetch", async () => {
+		return new Response(
+			JSON.stringify({
+				APIConnect: "FAILED",
+				status: "failed",
+				errorReason:
+					"Upstream error for store_passwd=test_store_password&bank_tran_id=BT1",
+			}),
+			{ status: 500, headers: { "Content-Type": "application/json" } },
+		);
+	});
+
+	try {
+		await assert.rejects(
+			() =>
+				provider.initiateRefund({
+					paymentId: "p1",
+					originalProviderRef: "PVN-1",
+					refundProviderRef: "REF-1",
+					bankTranId: "BT1",
+					refundAmountPoisha: 299900,
+					currency: "BDT",
+					refundRemarks: "Admin refund test",
+				}),
+			(err: unknown) => {
+				assert.ok(err instanceof Error);
+				assert.equal(
+					err.message.includes("test_store_password"),
+					false,
+					`Error message leaked store_passwd: ${err.message}`,
+				);
+				assert.ok(err.message.includes("store_passwd=[REDACTED]"));
+				return true;
+			},
+		);
+	} finally {
+		fetchMock.mock.restore();
+	}
+});
+
+test("F-11: unsigned SSLCommerz fail/cancel callback does NOT cancel pending payment unless confirmed by server-to-server query", async () => {
+	let queryCalls = 0;
+
+	// Case 1: Unsigned GET cancel callback while transaction is still pending at SSLCommerz -> MUST NOT settle!
+	const unconfirmed = await resolveCallbackFailureSettlement({
+		status: "cancel",
+		gatewayDriver: "sslcommerz",
+		ipnSignatureVerified: null,
+		provider: "sslcommerz",
+		providerRef: "PVN-LIVE-001",
+		paymentId: "pay-1",
+		expectedAmountPoisha: 299900,
+		body: {},
+		verifyWithGateway: async () => {
+			queryCalls += 1;
+			return {
+				verified: false,
+				outcome: "pending",
+				resolvedProvider: "sslcommerz",
+				failureReason: "Still in flight at gateway",
+			};
+		},
+	});
+
+	assert.equal(queryCalls, 1);
+	assert.equal(unconfirmed.shouldSettle, false);
+	assert.equal(unconfirmed.redirectStatus, "pending");
+
+	// Case 2: Unsigned GET cancel callback where SSLCommerz server-to-server confirms CANCELLED -> settles safely
+	const confirmed = await resolveCallbackFailureSettlement({
+		status: "cancel",
+		gatewayDriver: "sslcommerz",
+		ipnSignatureVerified: null,
+		provider: "sslcommerz",
+		providerRef: "PVN-LIVE-001",
+		paymentId: "pay-1",
+		expectedAmountPoisha: 299900,
+		body: {},
+		verifyWithGateway: async () => {
+			queryCalls += 1;
+			return {
+				verified: false,
+				outcome: "cancelled",
+				resolvedProvider: "sslcommerz",
+				cancelledByUser: true,
+				failureReason: "Payment was cancelled at SSLCommerz.",
+			};
+		},
+	});
+
+	assert.equal(queryCalls, 2);
+	assert.equal(confirmed.shouldSettle, true);
+	assert.equal(confirmed.redirectStatus, "cancelled");
+	assert.equal(confirmed.verification?.outcome, "cancelled");
+
+	// Case 3: Cryptographically signed SSLCommerz failure -> settles directly without extra query
+	const signed = await resolveCallbackFailureSettlement({
+		status: "fail",
+		gatewayDriver: "sslcommerz",
+		ipnSignatureVerified: true,
+		provider: "sslcommerz",
+		providerRef: "PVN-LIVE-001",
+		paymentId: "pay-1",
+		expectedAmountPoisha: 299900,
+		body: { error: "Insufficient funds" },
+		verifyWithGateway: async () => {
+			queryCalls += 1;
+			return {
+				verified: false,
+				outcome: "pending",
+				resolvedProvider: "sslcommerz",
+			};
+		},
+	});
+
+	assert.equal(queryCalls, 2);
+	assert.equal(signed.shouldSettle, true);
+	assert.equal(signed.redirectStatus, "failed");
+
+	// Route query validation rejects overlong tranId while allowing standard SSLCommerz params
+	assert.equal(
+		sslCommerzCallbackQuerySchema.safeParse({
+			tranId: "PVN-OK-123",
+			status: "cancel",
+			extra_gateway_param: "ignored_safely",
+		}).success,
+		true,
+	);
+	assert.equal(
+		sslCommerzCallbackQuerySchema.safeParse({
+			tranId: "X".repeat(200),
+			status: "cancel",
+		}).success,
+		false,
 	);
 });

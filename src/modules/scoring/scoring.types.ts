@@ -1,3 +1,4 @@
+import { getDb } from "../../db/index.js";
 import type {
 	RoleKnowledgePack,
 	SkillNode,
@@ -9,6 +10,7 @@ import type {
 } from "../../db/schema/enrollment.js";
 import type { MustHaveFlagsJson } from "../../db/schema/interview.js";
 import type { DailyScoreSnapshotJson } from "../../db/schema/sprint.js";
+import type { DbOrTx } from "../audit-log/audit-log.service.js";
 import {
 	getActiveConfiguration,
 	type TypedConfiguration,
@@ -44,17 +46,47 @@ export type MentorAssessmentLevel = "developing" | "proficient" | "job_ready";
 
 export async function loadScoringConfigBundle(
 	careerTrackId: string,
+	dbOrTx?: DbOrTx,
 ): Promise<ScoringConfigBundle> {
+	if (dbOrTx && dbOrTx !== getDb()) {
+		const scoringWeightsConfig = await getActiveConfiguration(
+			"scoring_weights",
+			careerTrackId,
+			dbOrTx,
+		);
+		const unlockThresholdsConfig = await getActiveConfiguration(
+			"unlock_thresholds",
+			careerTrackId,
+			dbOrTx,
+		);
+		const freshnessRulesConfig = await getActiveConfiguration(
+			"freshness_rules",
+			careerTrackId,
+			dbOrTx,
+		);
+		const practiceCreditsConfig = await getActiveConfiguration(
+			"practice_credits",
+			careerTrackId,
+			dbOrTx,
+		);
+		return {
+			scoringWeightsConfig,
+			unlockThresholdsConfig,
+			freshnessRulesConfig,
+			practiceCreditsConfig,
+		};
+	}
+
 	const [
 		scoringWeightsConfig,
 		unlockThresholdsConfig,
 		freshnessRulesConfig,
 		practiceCreditsConfig,
 	] = await Promise.all([
-		getActiveConfiguration("scoring_weights", careerTrackId),
-		getActiveConfiguration("unlock_thresholds", careerTrackId),
-		getActiveConfiguration("freshness_rules", careerTrackId),
-		getActiveConfiguration("practice_credits", careerTrackId),
+		getActiveConfiguration("scoring_weights", careerTrackId, dbOrTx),
+		getActiveConfiguration("unlock_thresholds", careerTrackId, dbOrTx),
+		getActiveConfiguration("freshness_rules", careerTrackId, dbOrTx),
+		getActiveConfiguration("practice_credits", careerTrackId, dbOrTx),
 	]);
 
 	return {

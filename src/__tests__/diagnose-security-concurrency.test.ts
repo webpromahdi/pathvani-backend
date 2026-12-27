@@ -1,3 +1,4 @@
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
@@ -376,7 +377,7 @@ test("CV upload validation enforces PDF/DOCX magic bytes, 5 MB limit, and forbid
 
 test("production fail-closed AI guard blocks sandbox AI with 503 AI_PROVIDER_NOT_CONFIGURED", () => {
 	const script = `
-import { resolveAiConfig } from "./dist/src/lib/ai/ai-model.factory.js";
+import { resolveAiConfig } from "./src/lib/ai/ai-model.factory.ts";
 try {
 	resolveAiConfig();
 	console.error("UNEXPECTED_SUCCESS");
@@ -386,25 +387,29 @@ try {
 	process.exit(0);
 }
 `;
-	const result = spawnSync(process.execPath, ["--input-type=module"], {
-		input: script,
-		encoding: "utf8",
-		env: {
-			...process.env,
-			NODE_ENV: "production",
-			AI_PROVIDER: "auto",
-			GOOGLE_API_KEY: "",
-			GEMINI_API_KEY: "",
-			OPENAI_API_KEY: "",
-			DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/pathvani_test",
-			JWT_ACCESS_SECRET: "prod-test-secret-1",
-			JWT_REFRESH_SECRET: "prod-test-secret-2",
-			REDIS_HOST: "127.0.0.1",
-			SMTP_USERNAME: "test",
-			SMTP_PASSWORD: "test",
-			EMAIL_SENDER: "test@example.com",
+	const result = spawnSync(
+		process.execPath,
+		["--import", "tsx", "--input-type=module"],
+		{
+			input: script,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				NODE_ENV: "production",
+				AI_PROVIDER: "auto",
+				GOOGLE_API_KEY: "",
+				GEMINI_API_KEY: "",
+				OPENAI_API_KEY: "",
+				DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/pathvani_test",
+				JWT_ACCESS_SECRET: "prod-test-secret-1",
+				JWT_REFRESH_SECRET: "prod-test-secret-2",
+				REDIS_HOST: "127.0.0.1",
+				SMTP_USERNAME: "test",
+				SMTP_PASSWORD: "test",
+				EMAIL_SENDER: "test@example.com",
+			},
 		},
-	});
+	);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	const lines = result.stdout
 		.trim()

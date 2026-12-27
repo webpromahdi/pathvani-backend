@@ -1053,14 +1053,29 @@ export function buildDeterministicWeeklySchedule(
 			goalBucket,
 			dayIndex,
 		});
+		const matchedMission = pickMissionForNode({
+			missions: approvedMissions,
+			missionType: "standard",
+			targetNodeId: unassessedTarget?.skillNodeId ?? null,
+			rootSkillByNodeId,
+			passedMissionIds,
+			usedMissionIds,
+		});
+		if (matchedMission) {
+			usedMissionIds.add(matchedMission.id);
+			approvedMissionsMatchedCount += 1;
+		}
 		const isIndependentFoundational =
 			foundationalTaskType === "independent_challenge";
 		return {
 			id: crypto.randomUUID(),
 			taskType: foundationalTaskType,
-			title: isIndependentFoundational
-				? `Foundational Challenge: ${focusName}`
-				: `Foundational Practice: ${focusName}`,
+			title: matchedMission
+				? matchedMission.title
+				: isIndependentFoundational
+					? `Foundational Challenge: ${focusName}`
+					: `Foundational Practice: ${focusName}`,
+			...(matchedMission ? { referenceId: matchedMission.id } : {}),
 			completed: false,
 			skillNodeId: unassessedTarget?.skillNodeId ?? null,
 			skillName: focusName,
@@ -1075,9 +1090,14 @@ export function buildDeterministicWeeklySchedule(
 					: goalBucket === "problem_solving"
 						? `Apply foundational ${focusName} concepts in a practical exercise.`
 						: `Explore foundational ${focusName} concepts to establish a verified baseline.`,
-			destinationRef: buildDestinationRef(foundationalTaskType),
-			availableInCurrentPhase: false,
-			availabilityNote: DEFERRED_AVAILABILITY_NOTES[foundationalTaskType],
+			destinationRef: buildDestinationRef(
+				foundationalTaskType,
+				matchedMission?.id,
+			),
+			availableInCurrentPhase: Boolean(matchedMission),
+			availabilityNote: matchedMission
+				? "Available now in Career Quest."
+				: DEFERRED_AVAILABILITY_NOTES[foundationalTaskType],
 			eligibility: {
 				requiredTier: "paid_pass",
 				requiresPreMentorThreshold: false,

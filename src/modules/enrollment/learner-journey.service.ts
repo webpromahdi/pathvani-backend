@@ -28,6 +28,7 @@ import {
 	isPassExpired,
 } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
+import { SQUAD_ROOM_AVAILABLE } from "../batch/batch.service.js";
 import { getCareerTrackById } from "../career-track/career-track.service.js";
 import {
 	buildCareerTrackSubscriptionSummary,
@@ -900,7 +901,7 @@ async function loadNonPiiBatchSummary(params: {
 			enrollment.batchJoinedAt ??
 			enrollment.passStartedAt ??
 			enrollment.updatedAt,
-		squadRoomAvailable: false,
+		squadRoomAvailable: SQUAD_ROOM_AVAILABLE,
 	};
 }
 

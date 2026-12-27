@@ -109,6 +109,7 @@ export const users = pgTable(
 			.default(sql`'{}'::jsonb`)
 			.notNull(),
 		mentorProfile: jsonb("mentor_profile").$type<MentorProfileJson>(),
+		sessionsRevokedAt: timestamp("sessions_revoked_at", { withTimezone: true }),
 		deletedAt: timestamp("deleted_at", { withTimezone: true }),
 		...timestamps,
 	},
@@ -116,6 +117,10 @@ export const users = pgTable(
 		check(
 			"users_contact_required",
 			sql`${table.email} IS NOT NULL OR ${table.phone} IS NOT NULL`,
+		),
+		check(
+			"users_email_lowercase",
+			sql`${table.email} IS NULL OR ${table.email} = lower(${table.email})`,
 		),
 		uniqueIndex("users_email_unique").on(table.email),
 		uniqueIndex("users_phone_unique").on(table.phone),

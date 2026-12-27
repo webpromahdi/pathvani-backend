@@ -271,6 +271,14 @@ function clampToSchemaLimits(
 }
 
 /**
+ * Outbound LLM prompt PII redaction is ALWAYS enforced regardless of LangSmith
+ * tracing configuration (Doc §12.7 data minimization, F-31).
+ */
+export function resolveOutboundPromptPiiRedaction(): true {
+	return true;
+}
+
+/**
  * Central AI Gateway orchestrator (Doc §10.2, §11.4, §12.4, §12.7).
  * Enforces:
  * 1. Dynamic per-learner usage limits (`ai_limits` via Redis)
@@ -390,7 +398,8 @@ export async function executeWorkflow<W extends AiWorkflowName>(
 	}
 
 	// 4. Build cache-optimal prompt messages (static rules + pack first, dynamic input last)
-	const redactPii = resolvedConfig.langsmith.redactPii;
+	// Always redact PII on outbound LLM calls; LANGSMITH_REDACT_PII only controls telemetry (F-31).
+	const redactPii = resolveOutboundPromptPiiRedaction();
 	const { messages, systemText, userText, inputTruncated } =
 		buildPromptMessages(definition, params.input, ragContext, { redactPii });
 

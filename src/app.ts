@@ -7,6 +7,7 @@ import { getEnvConfig } from "./config/index.js";
 import { configurePassport } from "./lib/passport.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
+import { requestIdMiddleware } from "./middleware/request-id.js";
 import { aiGatewayRoutes } from "./modules/ai-gateway/ai-gateway.routes.js";
 import { auditLogRoutes } from "./modules/audit-log/audit-log.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
@@ -30,6 +31,7 @@ const app: Express = express();
 app.set("trust proxy", 1);
 
 app.use(helmet());
+app.use(requestIdMiddleware);
 
 const allowedOrigins = [
 	"http://localhost:3000",
@@ -69,7 +71,9 @@ app.use(
 			"Accept",
 			"Origin",
 			"Idempotency-Key",
+			"X-Request-Id",
 		],
+		exposedHeaders: ["X-Request-Id"],
 	}),
 );
 

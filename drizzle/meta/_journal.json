@@ -50,6 +50,27 @@
       "when": 1798266359227,
       "tag": "0006_stale_doctor_strange",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798378292969,
+      "tag": "0007_eminent_slayback",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798379000761,
+      "tag": "0008_sharp_sugar_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798379009336,
+      "tag": "0009_append_only_triggers_and_pause_exclusion",
+      "breakpoints": true
     }
   ]
 }

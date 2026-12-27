@@ -1,3 +1,4 @@
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
@@ -32,6 +33,7 @@ import { AppError } from "../utils/app-error.js";
 
 let server: import("node:http").Server | undefined;
 let baseUrl = "";
+let dbReady = false;
 
 before(async () => {
 	process.env.NODE_ENV = "test";
@@ -51,6 +53,8 @@ before(async () => {
 	await new Promise<void>((resolve) => server?.once("listening", resolve));
 	const address = server.address() as AddressInfo;
 	baseUrl = `http://127.0.0.1:${address.port}`;
+	const { probeTestDatabase } = await import("./helpers/test-env.js");
+	dbReady = await probeTestDatabase();
 });
 
 after(async () => {
@@ -126,7 +130,7 @@ test("health endpoint exposes the standard success envelope", async () => {
 	});
 });
 
-test("search-first career track discovery supports requireQuery empty state and slug detail", async () => {
+test("search-first career track discovery supports requireQuery empty state and slug detail", async (t) => {
 	const emptyRes = await fetch(
 		`${baseUrl}/api/v1/career-tracks?q=&requireQuery=true`,
 	);
@@ -139,6 +143,11 @@ test("search-first career track discovery supports requireQuery empty state and 
 	assert.equal(emptyBody.success, true);
 	assert.deepEqual(emptyBody.data, []);
 	assert.equal(emptyBody.meta.total, 0);
+
+	if (!dbReady) {
+		t.skip("Local PostgreSQL not available");
+		return;
+	}
 
 	const searchRes = await fetch(
 		`${baseUrl}/api/v1/career-tracks?q=backend&requireQuery=true&selectableOnly=true`,

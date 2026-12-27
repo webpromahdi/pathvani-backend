@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
 	type AnyPgColumn,
+	boolean,
 	check,
 	date,
 	index,
@@ -56,6 +57,23 @@ export const scorecardTypeEnum = pgEnum("scorecard_type", [
 	"professional",
 	"mentor_calibration",
 ]);
+
+export const mentorAvailabilitySlotStatusEnum = pgEnum(
+	"mentor_availability_slot_status",
+	["open", "booked", "cancelled"],
+);
+
+export const practiceCreditEventTypeEnum = pgEnum(
+	"practice_credit_event_type",
+	[
+		"initial_grant",
+		"booking_escrow",
+		"interviewer_reward",
+		"no_show_refund",
+		"no_show_penalty",
+		"admin_adjustment",
+	],
+);
 
 export const interviewGuideJsonSchema = z.object({
 	packId: z.uuid(),
@@ -161,6 +179,17 @@ export const mockInterviews = pgTable(
 		interviewerUserId: uuid("interviewer_user_id")
 			.notNull()
 			.references(() => users.id, { onDelete: "restrict" }),
+		interviewerEnrollmentId: uuid("interviewer_enrollment_id").references(
+			() => enrollments.id,
+			{ onDelete: "set null" },
+		),
+		candidateJoinedAt: timestamp("candidate_joined_at", { withTimezone: true }),
+		interviewerJoinedAt: timestamp("interviewer_joined_at", {
+			withTimezone: true,
+		}),
+		noShowUserId: uuid("no_show_user_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
 		peerFormat: peerFormatEnum("peer_format"),
 		status: interviewStatusEnum("status").default("slot_open").notNull(),
 		scheduledStartAt: timestamp("scheduled_start_at", {
@@ -184,6 +213,10 @@ export const mockInterviews = pgTable(
 			"mock_interviews_time_order",
 			sql`${table.scheduledEndAt} > ${table.scheduledStartAt}`,
 		),
+		check(
+			"mock_interviews_no_self_interview",
+			sql`${table.candidateUserId} IS NULL OR ${table.candidateUserId} <> ${table.interviewerUserId}`,
+		),
 		uniqueIndex("mock_interviews_pro_weekly_limit_unique")
 			.on(table.candidateUserId, table.weekStartDate)
 			.where(
@@ -195,6 +228,11 @@ export const mockInterviews = pgTable(
 		),
 		index("mock_interviews_candidate_status_idx").on(
 			table.candidateUserId,
+			table.status,
+		),
+		index("mock_interviews_candidate_enrollment_idx").on(
+			table.candidateEnrollmentId,
+			table.interviewType,
 			table.status,
 		),
 		index("mock_interviews_squad_status_idx").on(table.squadId, table.status),
@@ -217,6 +255,10 @@ export const scorecards = pgTable(
 		candidateUserId: uuid("candidate_user_id").references(() => users.id, {
 			onDelete: "restrict",
 		}),
+		candidateEnrollmentId: uuid("candidate_enrollment_id").references(
+			() => enrollments.id,
+			{ onDelete: "set null" },
+		),
 		careerTrackId: uuid("career_track_id")
 			.notNull()
 			.references(() => careerTracks.id, { onDelete: "restrict" }),
@@ -255,6 +297,10 @@ export const scorecards = pgTable(
 		...immutableTimestamps,
 	},
 	(table) => [
+		check(
+			"scorecards_interview_required_non_calibration",
+			sql`${table.scorecardType} = 'mentor_calibration' OR ${table.interviewId} IS NOT NULL`,
+		),
 		uniqueIndex("scorecards_original_per_evaluator_unique")
 			.on(table.interviewId, table.evaluatorUserId)
 			.where(
@@ -265,7 +311,126 @@ export const scorecards = pgTable(
 			table.scorecardType,
 			table.submittedAt,
 		),
+		index("scorecards_candidate_enrollment_idx")
+			.on(table.candidateEnrollmentId)
+			.where(sql`${table.candidateEnrollmentId} IS NOT NULL`),
 		index("scorecards_evaluator_idx").on(table.evaluatorUserId),
+	],
+);
+
+// Normalized Mentor specializations, calibration status, and booking capacity (Feature 6 pre-flight, F-36).
+export const mentorProfiles = pgTable(
+	"mentor_profiles",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		userId: uuid("user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		approvedTrackIds: uuid("approved_track_ids")
+			.array()
+			.default(sql`'{}'::uuid[]`)
+			.notNull(),
+		isCalibrated: boolean("is_calibrated").default(false).notNull(),
+		calibratedAt: timestamp("calibrated_at", { withTimezone: true }),
+		headline: text("headline"),
+		credentials: text("credentials"),
+		weeklyCapacity: integer("weekly_capacity").default(5).notNull(),
+		isActive: boolean("is_active").default(true).notNull(),
+		...timestamps,
+	},
+	(table) => [
+		check(
+			"mentor_profiles_weekly_capacity_positive",
+			sql`${table.weeklyCapacity} > 0`,
+		),
+		uniqueIndex("mentor_profiles_user_unique").on(table.userId),
+		index("mentor_profiles_active_calibrated_idx").on(
+			table.isActive,
+			table.isCalibrated,
+		),
+		index("mentor_profiles_approved_tracks_gin_idx").using(
+			"gin",
+			table.approvedTrackIds,
+		),
+	],
+);
+
+// Atomic Mentor availability slots for Feature 6 booking locks (F-36).
+export const mentorAvailabilitySlots = pgTable(
+	"mentor_availability_slots",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		mentorUserId: uuid("mentor_user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		careerTrackId: uuid("career_track_id")
+			.notNull()
+			.references(() => careerTracks.id, { onDelete: "restrict" }),
+		slotStartAt: timestamp("slot_start_at", { withTimezone: true }).notNull(),
+		slotEndAt: timestamp("slot_end_at", { withTimezone: true }).notNull(),
+		weekStartDate: date("week_start_date").notNull(),
+		status: mentorAvailabilitySlotStatusEnum("status")
+			.default("open")
+			.notNull(),
+		bookedInterviewId: uuid("booked_interview_id").references(
+			() => mockInterviews.id,
+			{ onDelete: "set null" },
+		),
+		...timestamps,
+	},
+	(table) => [
+		check(
+			"mentor_availability_slots_time_order",
+			sql`${table.slotEndAt} > ${table.slotStartAt}`,
+		),
+		uniqueIndex("mentor_availability_slots_mentor_start_unique").on(
+			table.mentorUserId,
+			table.slotStartAt,
+		),
+		uniqueIndex("mentor_availability_slots_interview_unique")
+			.on(table.bookedInterviewId)
+			.where(sql`${table.bookedInterviewId} IS NOT NULL`),
+		index("mentor_availability_slots_track_status_start_idx").on(
+			table.careerTrackId,
+			table.status,
+			table.slotStartAt,
+		),
+	],
+);
+
+// Append-only Practice Credit ledger for Feature 5 Peer Mock Interviews (F-36).
+export const practiceCreditLedger = pgTable(
+	"practice_credit_ledger",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		enrollmentId: uuid("enrollment_id")
+			.notNull()
+			.references(() => enrollments.id, { onDelete: "restrict" }),
+		userId: uuid("user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "restrict" }),
+		interviewId: uuid("interview_id").references(() => mockInterviews.id, {
+			onDelete: "set null",
+		}),
+		eventType: practiceCreditEventTypeEnum("event_type").notNull(),
+		delta: integer("delta").notNull(),
+		balanceAfter: integer("balance_after").notNull(),
+		idempotencyKey: varchar("idempotency_key", { length: 160 }).notNull(),
+		note: text("note"),
+		...immutableTimestamps,
+	},
+	(table) => [
+		check(
+			"practice_credit_ledger_balance_non_negative",
+			sql`${table.balanceAfter} >= 0`,
+		),
+		uniqueIndex("practice_credit_ledger_idempotency_key_unique").on(
+			table.idempotencyKey,
+		),
+		index("practice_credit_ledger_enrollment_created_idx").on(
+			table.enrollmentId,
+			table.createdAt,
+		),
 	],
 );
 
@@ -275,3 +440,13 @@ export type MockInterview = typeof mockInterviews.$inferSelect;
 export type NewMockInterview = typeof mockInterviews.$inferInsert;
 export type Scorecard = typeof scorecards.$inferSelect;
 export type NewScorecard = typeof scorecards.$inferInsert;
+export type MentorProfile = typeof mentorProfiles.$inferSelect;
+export type NewMentorProfile = typeof mentorProfiles.$inferInsert;
+export type MentorAvailabilitySlot =
+	typeof mentorAvailabilitySlots.$inferSelect;
+export type NewMentorAvailabilitySlot =
+	typeof mentorAvailabilitySlots.$inferInsert;
+export type PracticeCreditLedgerEntry =
+	typeof practiceCreditLedger.$inferSelect;
+export type NewPracticeCreditLedgerEntry =
+	typeof practiceCreditLedger.$inferInsert;

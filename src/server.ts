@@ -5,6 +5,7 @@ import { closeDb, getPool } from "./db/index.js";
 import { startBackgroundJobs, stopBackgroundJobs } from "./jobs/index.js";
 import { verifyEmailConnection } from "./lib/email.js";
 import { closeRedis, getRedisClient } from "./lib/redis.js";
+import { waitForActiveMissionGenerations } from "./modules/career-quest/career-quest-ai.service.js";
 import { seedDefaultRoles } from "./utils/seed.js";
 
 async function main(): Promise<void> {
@@ -39,6 +40,7 @@ async function main(): Promise<void> {
 		console.log(`Received ${signal}. Shutting down gracefully...`);
 		stopBackgroundJobs();
 		server.close(async () => {
+			await waitForActiveMissionGenerations();
 			await Promise.allSettled([closeRedis(), closeDb()]);
 			process.exit(0);
 		});

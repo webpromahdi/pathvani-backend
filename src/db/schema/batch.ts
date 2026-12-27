@@ -43,6 +43,10 @@ export const batches = pgTable(
 	},
 	(table) => [
 		check("batches_capacity_positive", sql`${table.capacity} > 0`),
+		check(
+			"batches_date_order",
+			sql`${table.endDate} IS NULL OR ${table.endDate} >= ${table.startDate}`,
+		),
 		uniqueIndex("batches_code_unique").on(table.code),
 		index("batches_track_status_idx").on(table.careerTrackId, table.status),
 	],

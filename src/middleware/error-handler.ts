@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
 import { getEnvConfig } from "../config/index.js";
 import { AppError, type ErrorDetail } from "../utils/app-error.js";
+import { logger } from "../utils/logger.js";
 
 interface PgErrorShape {
 	code?: string;
@@ -80,14 +81,21 @@ export function errorHandler(
 
 	if (statusCode >= 500) {
 		const isDev = process.env.NODE_ENV !== "production";
-		console.error(
-			"[ErrorHandler]",
-			err instanceof Error
-				? isDev
-					? err.stack
-					: err.message
-				: "Unknown error",
-		);
+		const requestId =
+			typeof res.locals.requestId === "string"
+				? res.locals.requestId
+				: undefined;
+		logger.error("Unhandled request error", {
+			...(requestId ? { requestId } : {}),
+			statusCode,
+			code,
+			error:
+				err instanceof Error
+					? isDev
+						? err.stack
+						: err.message
+					: "Unknown error",
+		});
 		// Ensure production never leaks unexpected internal error messages
 		try {
 			if (getEnvConfig().NODE_ENV === "production") {

@@ -1,7 +1,5 @@
-import { eq } from "drizzle-orm";
 import type { Request, Response } from "express";
-import { getDb } from "../../db/index.js";
-import { skillNodes } from "../../db/schema/career-track.js";
+import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
 import { careerQuestAdminService } from "./career-quest-admin.service.js";
@@ -10,7 +8,6 @@ import { careerQuestAttemptService } from "./career-quest-attempt.service.js";
 import { careerQuestCatalogService } from "./career-quest-catalog.service.js";
 import { careerQuestDailyService } from "./career-quest-daily.service.js";
 import { careerQuestReviewService } from "./career-quest-review.service.js";
-import { serializeMissionForLearner } from "./career-quest-serializer.js";
 import type {
 	AdminGenerateMissionBody,
 	AdminListMissionsQuery,
@@ -47,6 +44,8 @@ export async function getOverview(req: Request, res: Response): Promise<void> {
 	const data = await careerQuestCatalogService.getCareerQuestOverview(
 		enrollment,
 		user.id,
+		new Date(),
+		{ callerRole: user.role },
 	);
 	sendResponse(res, {
 		statusCode: 200,
@@ -164,6 +163,11 @@ export async function getDailyQuest(
 	const data = await careerQuestDailyService.getDailyQuestForEnrollment(
 		enrollment,
 		user.id,
+		new Date(),
+		{
+			allowGeneration:
+				user.role !== "platform_admin" && hasActivePaidPass(enrollment),
+		},
 	);
 	sendResponse(res, {
 		statusCode: 200,
@@ -271,14 +275,10 @@ export async function generateMission(
 
 	let safeMission = null;
 	if (result.mission) {
-		const nodes = await getDb()
-			.select()
-			.from(skillNodes)
-			.where(eq(skillNodes.careerTrackId, enrollment.careerTrackId));
-		safeMission = serializeMissionForLearner({
-			mission: result.mission,
-			nodeById: new Map(nodes.map((n) => [n.id, n])),
-		});
+		safeMission = await careerQuestAiService.serializeGeneratedMissionForTrack(
+			enrollment.careerTrackId,
+			result.mission,
+		);
 	}
 
 	sendResponse(res, {
@@ -326,14 +326,10 @@ export async function getGenerationStatus(
 
 	let safeMission = null;
 	if (result.mission) {
-		const nodes = await getDb()
-			.select()
-			.from(skillNodes)
-			.where(eq(skillNodes.careerTrackId, enrollment.careerTrackId));
-		safeMission = serializeMissionForLearner({
-			mission: result.mission,
-			nodeById: new Map(nodes.map((n) => [n.id, n])),
-		});
+		safeMission = await careerQuestAiService.serializeGeneratedMissionForTrack(
+			enrollment.careerTrackId,
+			result.mission,
+		);
 	}
 
 	sendResponse(res, {

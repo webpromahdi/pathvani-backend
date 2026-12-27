@@ -160,6 +160,27 @@ export const scoreLedger = pgTable(
 			"score_ledger_single_source",
 			sql`(CASE WHEN ${table.missionAttemptId} IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN ${table.scorecardId} IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN ${table.sprintDayId} IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN ${table.correctsEntryId} IS NOT NULL THEN 1 ELSE 0 END) <= 1`,
 		),
+		check(
+			"score_ledger_source_matches_event_type",
+			sql`(
+				(${table.eventType} NOT IN ('diagnostic', 'quest_mission', 'chapter_checkpoint', 'daily_quest') OR ${table.missionAttemptId} IS NOT NULL)
+				AND (${table.eventType} NOT IN ('peer_scorecard', 'mentor_scorecard') OR ${table.scorecardId} IS NOT NULL)
+				AND (${table.eventType} <> 'scorecard_correction' OR ${table.correctsEntryId} IS NOT NULL)
+				AND (${table.eventType} <> 'active_day' OR ${table.sprintDayId} IS NOT NULL)
+			)`,
+		),
+		uniqueIndex("score_ledger_attempt_skill_event_unique")
+			.on(
+				table.missionAttemptId,
+				sql`COALESCE(${table.skillNodeId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+				table.eventType,
+			)
+			.where(sql`${table.missionAttemptId} IS NOT NULL`),
+		uniqueIndex("score_ledger_enrollment_active_day_unique")
+			.on(table.enrollmentId, table.sprintDayId)
+			.where(
+				sql`${table.eventType} = 'active_day' AND ${table.sprintDayId} IS NOT NULL`,
+			),
 		index("score_ledger_enrollment_created_idx").on(
 			table.enrollmentId,
 			table.createdAt,
@@ -169,6 +190,19 @@ export const scoreLedger = pgTable(
 			table.skillNodeId,
 		),
 		index("score_ledger_user_idx").on(table.userId),
+		index("score_ledger_mission_attempt_idx")
+			.on(table.missionAttemptId)
+			.where(sql`${table.missionAttemptId} IS NOT NULL`),
+		index("score_ledger_sprint_day_idx")
+			.on(table.sprintDayId)
+			.where(sql`${table.sprintDayId} IS NOT NULL`),
+		index("score_ledger_scorecard_idx")
+			.on(table.scorecardId)
+			.where(sql`${table.scorecardId} IS NOT NULL`),
+		index("score_ledger_config_idx").on(table.configId),
+		index("score_ledger_pack_idx")
+			.on(table.packId)
+			.where(sql`${table.packId} IS NOT NULL`),
 	],
 );
 

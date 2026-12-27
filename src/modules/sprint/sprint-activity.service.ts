@@ -370,6 +370,7 @@ export async function recordPreparationActivity(
 		const scoringWeightsConfig = await getActiveConfiguration(
 			"scoring_weights",
 			enrollment.careerTrackId,
+			tx,
 		);
 		const activeDayMinMinutes =
 			scoringWeightsConfig.payload.activeDayMinMinutes;

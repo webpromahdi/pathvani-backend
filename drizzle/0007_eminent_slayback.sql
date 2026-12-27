@@ -1,0 +1,2 @@
+ALTER TYPE "public"."audit_log_category" ADD VALUE 'learner_activity' BEFORE 'security';--> statement-breakpoint
+CREATE UNIQUE INDEX "mission_attempts_one_active_per_mission" ON "mission_attempts" USING btree ("enrollment_id","mission_id") WHERE "mission_attempts"."status" = 'in_progress';

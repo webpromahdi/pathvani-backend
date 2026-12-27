@@ -146,7 +146,7 @@ export function calculateMentorScore(
 		}
 		const interview = interviewById.get(interviewId);
 		if (!interview) {
-			return true;
+			return false;
 		}
 		return (
 			interview.interviewType === "professional" &&

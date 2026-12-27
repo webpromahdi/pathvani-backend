@@ -61,7 +61,7 @@ npm run db:check        # validate migrations
 npm run db:migrate      # apply migrations
 ```
 
-- **Tests:** none are configured yet. `npm test` is a placeholder that exits 1. Do not report it as a real failure. If you add tests, ask first (see §3), then wire them into `package.json` and update this file.
+- **Tests:** `npm test` runs `tsx --test src/__tests__/*.test.ts` using isolated test environment defaults (`src/__tests__/helpers/test-env.ts`, never reading `.env`). DB-backed integration tests execute only when `TEST_DATABASE_URL` points to a database whose name ends with `_test` and skip cleanly when local PostgreSQL is unavailable.
 - Biome config: tabs for indentation, double quotes, organize-imports on. `noExplicitAny` is a warning, so avoid `any` and prefer `unknown` plus Zod. Do not hand-format. Use `format:fix`.
 - Biome lint and format are scripted for `./src` only. Do not lint `dist/` or `node_modules/`.
 

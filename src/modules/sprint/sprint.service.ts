@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
+import { getEnvConfig } from "../../config/index.js";
 import { getDb } from "../../db/index.js";
 import { careerTracks, skillNodes } from "../../db/schema/career-track.js";
 import { diagnosticReports } from "../../db/schema/diagnose.js";
@@ -89,6 +90,10 @@ import {
 	normalizePreferredStudyDays,
 	normalizeSprintPreferencesFromEnrollment,
 } from "./sprint-preferences.helper.js";
+import {
+	executeSingleEnrollmentRollover,
+	type SingleEnrollmentRolloverResult,
+} from "./sprint-rollover.service.js";
 import { rebalanceRemainingWeekDays } from "./sprint-scheduler.helper.js";
 import {
 	assembleFullSprintWeekResponse,
@@ -335,7 +340,13 @@ async function assembleSprintWeekResponse(params: {
 			activeDayMinMinutes,
 			asOfDate,
 		),
-		buildPauseQuotaSummary(enrollment, allSprintDays, asOfDate),
+		buildPauseQuotaSummary(
+			enrollment,
+			allSprintDays,
+			asOfDate,
+			allPauses,
+			pauseLimitsConfig,
+		),
 	]);
 
 	const resolvedLatestGeneration =
@@ -401,6 +412,76 @@ export interface GenerateWeeklySprintOptions {
  * `409 DIAGNOSTIC_REQUIRED`, idempotency replay, single in-flight generation per week,
  * hybrid AI + deterministic scheduling, and persists `enrollments.sprint_setup_completed_at`.
  */
+export function resolveSprintGenerationStaleThresholdMs(): number {
+	const timeoutMs = getEnvConfig().AI_TIMEOUT_MS;
+	return Math.max(90_000, timeoutMs * 2 + 15_000);
+}
+
+/**
+ * Identifies orphaned `sprint_generations` rows stuck in `queued` or `processing`
+ * after a process crash or serverless timeout (F-20).
+ */
+export function isSprintGenerationStale(
+	row: Pick<SprintGeneration, "status" | "updatedAt" | "startedAt">,
+	now: Date = new Date(),
+	staleThresholdMs: number = resolveSprintGenerationStaleThresholdMs(),
+): boolean {
+	if (row.status !== "queued" && row.status !== "processing") {
+		return false;
+	}
+	const lastTouched = row.updatedAt ?? row.startedAt;
+	if (!lastTouched) {
+		return true;
+	}
+	return now.getTime() - lastTouched.getTime() > staleThresholdMs;
+}
+
+async function clearStaleSprintGenerationsForWeek(
+	enrollmentId: string,
+	weekStartDate: string,
+	wallClockNow: Date = new Date(),
+): Promise<number> {
+	const db = getDb();
+	const activeRows = await db
+		.select()
+		.from(sprintGenerations)
+		.where(
+			and(
+				eq(sprintGenerations.enrollmentId, enrollmentId),
+				eq(sprintGenerations.weekStartDate, weekStartDate),
+				inArray(sprintGenerations.status, ["queued", "processing"]),
+			),
+		);
+
+	const staleIds = activeRows
+		.filter((row) => isSprintGenerationStale(row, wallClockNow))
+		.map((row) => row.id);
+
+	if (staleIds.length === 0) {
+		return 0;
+	}
+
+	const updated = await db
+		.update(sprintGenerations)
+		.set({
+			status: "failed",
+			stage: "failed",
+			errorCode: "GENERATION_STALE_TIMEOUT",
+			errorMessage:
+				"Previous Sprint generation timed out and was automatically cleared.",
+			completedAt: wallClockNow,
+		})
+		.where(
+			and(
+				inArray(sprintGenerations.id, staleIds),
+				inArray(sprintGenerations.status, ["queued", "processing"]),
+			),
+		)
+		.returning({ id: sprintGenerations.id });
+
+	return updated.length;
+}
+
 export async function generateWeeklySprint(
 	enrollment: Enrollment,
 	input: GenerateSprintBody,
@@ -577,7 +658,13 @@ export async function generateWeeklySprint(
 
 	// 3. Insert active sprint_generations row (DB partial unique index prevents concurrent duplicates)
 	let generationRow: SprintGeneration;
-	try {
+	// Automatically expire any crashed/orphaned queued/processing row before claiming the weekly lock (F-20)
+	await clearStaleSprintGenerationsForWeek(
+		workingEnrollment.id,
+		weekBounds.weekStartDate,
+	);
+
+	const insertSprintGenerationRow = async (): Promise<SprintGeneration> => {
 		const insertedRows = await db
 			.insert(sprintGenerations)
 			.values({
@@ -608,7 +695,11 @@ export async function generateWeeklySprint(
 				"Failed to initialize Sprint generation record.",
 			);
 		}
-		generationRow = created;
+		return created;
+	};
+
+	try {
+		generationRow = await insertSprintGenerationRow();
 	} catch (error) {
 		const pgErr = extractPgErrorDetails(error);
 		if (pgErr.code === "23505") {
@@ -650,29 +741,39 @@ export async function generateWeeklySprint(
 				}
 			}
 
-			const activeRows = await db
-				.select({ id: sprintGenerations.id })
-				.from(sprintGenerations)
-				.where(
-					and(
-						eq(sprintGenerations.enrollmentId, workingEnrollment.id),
-						eq(sprintGenerations.weekStartDate, weekBounds.weekStartDate),
-						inArray(sprintGenerations.status, ["queued", "processing"]),
-					),
-				)
-				.orderBy(desc(sprintGenerations.createdAt))
-				.limit(1);
-
-			throw new AppError(
-				409,
-				"SPRINT_GENERATION_IN_PROGRESS",
-				"A Sprint generation is already in progress for this week.",
-				activeRows[0]
-					? [{ path: "generationId", message: activeRows[0].id }]
-					: undefined,
+			// Re-check for a newly stale active row and retry once if cleared
+			const clearedCount = await clearStaleSprintGenerationsForWeek(
+				workingEnrollment.id,
+				weekBounds.weekStartDate,
 			);
+			if (clearedCount > 0) {
+				generationRow = await insertSprintGenerationRow();
+			} else {
+				const activeRows = await db
+					.select({ id: sprintGenerations.id })
+					.from(sprintGenerations)
+					.where(
+						and(
+							eq(sprintGenerations.enrollmentId, workingEnrollment.id),
+							eq(sprintGenerations.weekStartDate, weekBounds.weekStartDate),
+							inArray(sprintGenerations.status, ["queued", "processing"]),
+						),
+					)
+					.orderBy(desc(sprintGenerations.createdAt))
+					.limit(1);
+
+				throw new AppError(
+					409,
+					"SPRINT_GENERATION_IN_PROGRESS",
+					"A Sprint generation is already in progress for this week.",
+					activeRows[0]
+						? [{ path: "generationId", message: activeRows[0].id }]
+						: undefined,
+				);
+			}
+		} else {
+			throw error;
 		}
-		throw error;
 	}
 
 	try {
@@ -901,7 +1002,7 @@ export async function generateWeeklySprint(
 
 			await recordAuditLog(
 				{
-					category: "admin_action",
+					category: "learner_activity",
 					actorUserId,
 					targetType: "enrollment",
 					targetId: lockedEnrollment.id,
@@ -1047,9 +1148,6 @@ export async function getCurrentWeekSprint(
 
 		if (existingWeekRows.length === 0) {
 			try {
-				const { rolloverSingleEnrollmentForWeek } = await import(
-					"../../jobs/weekly-sprint-rollover.job.js"
-				);
 				await rolloverSingleEnrollmentForWeek(
 					workingEnrollment.id,
 					weekBounds.weekStartDate,
@@ -1417,7 +1515,7 @@ export async function updateSprintSchedule(
 
 			await recordAuditLog(
 				{
-					category: "admin_action",
+					category: "learner_activity",
 					actorUserId,
 					targetType: "enrollment",
 					targetId: locked.id,
@@ -1613,7 +1711,7 @@ export async function updateSprintSchedule(
 
 		await recordAuditLog(
 			{
-				category: "admin_action",
+				category: "learner_activity",
 				actorUserId,
 				targetType: "enrollment",
 				targetId: locked.id,
@@ -1786,7 +1884,7 @@ export async function upsertSprintPreferences(
 
 		await recordAuditLog(
 			{
-				category: "admin_action",
+				category: "learner_activity",
 				actorUserId,
 				targetType: "enrollment",
 				targetId: saved.id,
@@ -1841,10 +1939,26 @@ async function resumeEnrollmentPreparation(
 	};
 }
 
+export type { SingleEnrollmentRolloverResult };
+
+export async function rolloverSingleEnrollmentForWeek(
+	enrollmentId: string,
+	targetMondayDate: string,
+	asOfDate: Date = new Date(),
+): Promise<SingleEnrollmentRolloverResult> {
+	return executeSingleEnrollmentRollover(
+		enrollmentId,
+		targetMondayDate,
+		asOfDate,
+		generateWeeklySprint,
+	);
+}
+
 export const sprintService = {
 	getSprintPreferences,
 	upsertSprintPreferences,
 	generateWeeklySprint,
+	rolloverSingleEnrollmentForWeek,
 	getLatestSprintGeneration,
 	getSprintGenerationById,
 	getCurrentWeekSprint,

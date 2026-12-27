@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./helpers/test-env.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, test } from "node:test";
@@ -54,13 +54,8 @@ before(async () => {
 	process.env.SMTP_PASSWORD ??= "test";
 	process.env.EMAIL_SENDER ??= "test@example.com";
 
-	try {
-		const { getPool } = await import("../db/index.js");
-		await getPool().query("SELECT 1");
-		dbReady = true;
-	} catch {
-		dbReady = false;
-	}
+	const { probeTestDatabase } = await import("./helpers/test-env.js");
+	dbReady = await probeTestDatabase();
 });
 
 after(async () => {
@@ -435,6 +430,7 @@ test("weekly rollover promotes pending_schedule_change, discards missed Daily Qu
 	const pauseJobRes = await runPauseLifecycleJob({
 		asOfDate: nextMondayDateObj,
 		runKey: pauseRunKey,
+		enrollmentId: activeEnroll.id,
 	});
 	assert.equal(pauseJobRes.skipped, false);
 	const refreshedPauses = await db
@@ -548,7 +544,10 @@ test("weekly rollover promotes pending_schedule_change, discards missed Daily Qu
 	const riskHeldPay = insertedPayments[1];
 	assert.ok(abandonedPay && riskHeldPay);
 
-	await paymentService.reconcilePendingPayments(now, { limit: 50 });
+	await paymentService.reconcilePendingPayments(now, {
+		limit: 50,
+		enrollmentId: activeEnroll.id,
+	});
 
 	const afterRecon = await db
 		.select()

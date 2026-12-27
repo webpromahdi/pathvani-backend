@@ -94,6 +94,21 @@ export const reviewRiskPaymentSchema = z
 	})
 	.strict();
 
+export const sslCommerzCallbackQuerySchema = z.looseObject({
+	paymentId: z.string().trim().max(120).optional(),
+	tranId: z.string().trim().max(120).optional(),
+	status: z.string().trim().max(40).optional(),
+});
+
+export const sslCommerzWebhookBodySchema = z.looseObject({
+	tran_id: z.string().trim().max(120).optional(),
+	val_id: z.string().trim().max(160).optional(),
+	status: z.string().trim().max(40).optional(),
+	verify_sign: z.string().trim().max(256).optional(),
+	verify_key: z.string().trim().max(1000).optional(),
+	error: z.string().trim().max(500).optional(),
+});
+
 export const listMyPaymentsQuerySchema = z
 	.object({
 		page: z.coerce.number().int().min(1).default(1),

@@ -181,7 +181,7 @@ export async function awardXpForAttempt(
 	const calendarDate = getDhakaDateString(occurredAt);
 	const configs =
 		input.configs ??
-		(await loadCareerQuestConfigBundle(input.enrollment.careerTrackId));
+		(await loadCareerQuestConfigBundle(input.enrollment.careerTrackId, dbOrTx));
 	const xpCaps = configs.xpCaps.payload;
 
 	const idempotencyKey = `attempt:${input.attemptId}`;

@@ -15,6 +15,8 @@ import {
 	processRefundSchema,
 	requestRefundSchema,
 	reviewRiskPaymentSchema,
+	sslCommerzCallbackQuerySchema,
+	sslCommerzWebhookBodySchema,
 	verifyPaymentSchema,
 } from "./payment.validation.js";
 
@@ -24,6 +26,13 @@ const paymentMutationLimiter = createRateLimiter({
 	windowMs: 15 * 60 * 1000,
 	max: 30,
 	message: "Too many payment requests. Please wait before trying again.",
+});
+
+const sslCommerzWebhookLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	max: 120,
+	message:
+		"Too many payment callback requests. Please wait before trying again.",
 });
 
 // Public / pre-purchase 3-Month Pass pricing & service/refund policy disclosures (Doc §5.1)
@@ -52,9 +61,27 @@ router.get(
 );
 
 // SSLCommerz browser redirect callback (success / fail / cancel) & server-to-server IPN
-router.post("/sslcommerz/callback", paymentController.handleSslCommerzCallback);
-router.get("/sslcommerz/callback", paymentController.handleSslCommerzCallback);
-router.post("/sslcommerz/ipn", paymentController.handleSslCommerzIpn);
+router.post(
+	"/sslcommerz/callback",
+	sslCommerzWebhookLimiter,
+	validateRequest({
+		query: sslCommerzCallbackQuerySchema,
+		body: sslCommerzWebhookBodySchema,
+	}),
+	paymentController.handleSslCommerzCallback,
+);
+router.get(
+	"/sslcommerz/callback",
+	sslCommerzWebhookLimiter,
+	validateRequest({ query: sslCommerzCallbackQuerySchema }),
+	paymentController.handleSslCommerzCallback,
+);
+router.post(
+	"/sslcommerz/ipn",
+	sslCommerzWebhookLimiter,
+	validateRequest({ body: sslCommerzWebhookBodySchema }),
+	paymentController.handleSslCommerzIpn,
+);
 
 // Enrollment subscription status, refund eligibility & Doc §7.17 score-preservation view
 router.get(

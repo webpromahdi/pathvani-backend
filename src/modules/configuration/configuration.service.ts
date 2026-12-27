@@ -16,7 +16,7 @@ import { type Configuration, configurations } from "../../db/schema/scoring.js";
 import { AppError } from "../../utils/app-error.js";
 import type { UserRole } from "../../utils/jwt.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
-import { recordAuditLog } from "../audit-log/audit-log.service.js";
+import { type DbOrTx, recordAuditLog } from "../audit-log/audit-log.service.js";
 import {
 	type ConfigType,
 	type ConfigurationPayloadMap,
@@ -52,11 +52,80 @@ function isPgUniqueViolation(err: unknown): boolean {
 	return (pgErr.code ?? pgErr.cause?.code) === "23505";
 }
 
+export const CONFIG_CACHE_TTL_MS = 60_000;
+
+interface CachedConfigEntry {
+	value: Configuration;
+	expiresAt: number;
+}
+
+const activeConfigCache = new Map<string, CachedConfigEntry>();
+
+function buildConfigCacheKey(
+	configType: ConfigType,
+	careerTrackId?: string | null,
+): string {
+	return `${configType}:${careerTrackId ?? "global"}`;
+}
+
+export function clearConfigurationCache(configType?: ConfigType): void {
+	if (!configType) {
+		activeConfigCache.clear();
+		return;
+	}
+	const prefix = `${configType}:`;
+	for (const key of activeConfigCache.keys()) {
+		if (key.startsWith(prefix)) {
+			activeConfigCache.delete(key);
+		}
+	}
+}
+
+export function getCachedActiveConfigurationForTest<T extends ConfigType>(
+	configType: T,
+	careerTrackId?: string | null,
+	nowMs: number = Date.now(),
+): TypedConfiguration<T> | undefined {
+	const key = buildConfigCacheKey(configType, careerTrackId);
+	const entry = activeConfigCache.get(key);
+	if (!entry) {
+		return undefined;
+	}
+	if (entry.expiresAt <= nowMs) {
+		activeConfigCache.delete(key);
+		return undefined;
+	}
+	return entry.value as TypedConfiguration<T>;
+}
+
+export function setCachedActiveConfigurationForTest<T extends ConfigType>(
+	configType: T,
+	careerTrackId: string | null | undefined,
+	value: TypedConfiguration<T>,
+	nowMs: number = Date.now(),
+): void {
+	activeConfigCache.set(buildConfigCacheKey(configType, careerTrackId), {
+		value,
+		expiresAt: nowMs + CONFIG_CACHE_TTL_MS,
+	});
+}
+
 export async function getActiveConfiguration<T extends ConfigType>(
 	configType: T,
 	careerTrackId?: string | null,
+	dbOrTx?: DbOrTx,
 ): Promise<TypedConfiguration<T>> {
-	const db = getDb();
+	if (!dbOrTx) {
+		const cached = getCachedActiveConfigurationForTest(
+			configType,
+			careerTrackId,
+		);
+		if (cached) {
+			return cached;
+		}
+	}
+
+	const db = dbOrTx ?? getDb();
 
 	const scopeCondition = careerTrackId
 		? or(
@@ -87,6 +156,14 @@ export async function getActiveConfiguration<T extends ConfigType>(
 			500,
 			"CONFIGURATION_MISSING",
 			`No active configuration found for "${configType}". Run the foundation seed script.`,
+		);
+	}
+
+	if (!dbOrTx) {
+		setCachedActiveConfigurationForTest(
+			configType,
+			careerTrackId,
+			resolved as TypedConfiguration<T>,
 		);
 	}
 
@@ -207,7 +284,7 @@ export async function publishConfigurationVersion(
 	const careerTrackId = input.careerTrackId ?? null;
 
 	try {
-		return await db.transaction(async (tx) => {
+		const created = await db.transaction(async (tx) => {
 			if (careerTrackId) {
 				const trackRows = await tx
 					.select({ id: careerTracks.id })
@@ -292,6 +369,8 @@ export async function publishConfigurationVersion(
 
 			return created;
 		});
+		clearConfigurationCache(input.configType);
+		return created;
 	} catch (error) {
 		if (isPgUniqueViolation(error)) {
 			throw new AppError(

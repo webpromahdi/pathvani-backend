@@ -1,3 +1,5 @@
+import { getDb } from "../../db/index.js";
+import type { DbOrTx } from "../audit-log/audit-log.service.js";
 import { getActiveConfiguration } from "../configuration/configuration.service.js";
 import {
 	type ConfigurationPayloadMap,
@@ -40,13 +42,14 @@ export interface CareerQuestConfigBundle {
 async function safeLoadConfig<K extends keyof ConfigurationPayloadMap>(
 	configType: K,
 	careerTrackId?: string | null,
+	dbOrTx?: DbOrTx,
 ): Promise<{
 	id: string | null;
 	version: number;
 	payload: ConfigurationPayloadMap[K];
 }> {
 	try {
-		const row = await getActiveConfiguration(configType, careerTrackId);
+		const row = await getActiveConfiguration(configType, careerTrackId, dbOrTx);
 		return {
 			id: row.id,
 			version: row.version,
@@ -63,7 +66,41 @@ async function safeLoadConfig<K extends keyof ConfigurationPayloadMap>(
 
 export async function loadCareerQuestConfigBundle(
 	careerTrackId?: string | null,
+	dbOrTx?: DbOrTx,
 ): Promise<CareerQuestConfigBundle> {
+	if (dbOrTx && dbOrTx !== getDb()) {
+		const careerQuestRules = await safeLoadConfig(
+			"career_quest_rules",
+			careerTrackId,
+			dbOrTx,
+		);
+		const xpCaps = await safeLoadConfig("xp_caps", careerTrackId, dbOrTx);
+		const aiLimits = await safeLoadConfig("ai_limits", careerTrackId, dbOrTx);
+		const scoringWeights = await safeLoadConfig(
+			"scoring_weights",
+			careerTrackId,
+			dbOrTx,
+		);
+		const unlockThresholds = await safeLoadConfig(
+			"unlock_thresholds",
+			careerTrackId,
+			dbOrTx,
+		);
+		const freshnessRules = await safeLoadConfig(
+			"freshness_rules",
+			careerTrackId,
+			dbOrTx,
+		);
+		return {
+			careerQuestRules,
+			xpCaps,
+			aiLimits,
+			scoringWeights,
+			unlockThresholds,
+			freshnessRules,
+		};
+	}
+
 	const [
 		careerQuestRules,
 		xpCaps,
@@ -72,12 +109,12 @@ export async function loadCareerQuestConfigBundle(
 		unlockThresholds,
 		freshnessRules,
 	] = await Promise.all([
-		safeLoadConfig("career_quest_rules", careerTrackId),
-		safeLoadConfig("xp_caps", careerTrackId),
-		safeLoadConfig("ai_limits", careerTrackId),
-		safeLoadConfig("scoring_weights", careerTrackId),
-		safeLoadConfig("unlock_thresholds", careerTrackId),
-		safeLoadConfig("freshness_rules", careerTrackId),
+		safeLoadConfig("career_quest_rules", careerTrackId, dbOrTx),
+		safeLoadConfig("xp_caps", careerTrackId, dbOrTx),
+		safeLoadConfig("ai_limits", careerTrackId, dbOrTx),
+		safeLoadConfig("scoring_weights", careerTrackId, dbOrTx),
+		safeLoadConfig("unlock_thresholds", careerTrackId, dbOrTx),
+		safeLoadConfig("freshness_rules", careerTrackId, dbOrTx),
 	]);
 
 	return {

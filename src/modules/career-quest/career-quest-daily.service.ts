@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import { skillNodes } from "../../db/schema/career-track.js";
@@ -7,9 +8,11 @@ import {
 	type QuestMission,
 	questMissions,
 } from "../../db/schema/quest-mission.js";
+import { getRedisClient } from "../../lib/redis.js";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import { getDhakaDateString } from "../../utils/dhaka-date.js";
+import type { UserRole } from "../../utils/jwt.js";
 import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
 import { loadCareerQuestConfigBundle } from "./career-quest.config.js";
 import { generateCareerQuestMission } from "./career-quest-ai.service.js";
@@ -82,6 +85,113 @@ async function findExistingDailyQuest(params: {
  * Concurrent requests from Batchmates race cleanly onto the unique index so every
  * learner in the same Batch shares the exact same Daily Quest (Doc §4.9, Prompt §10).
  */
+const inFlightDailyQuestGenerations = new Map<string, Promise<unknown>>();
+const DAILY_QUEST_REDIS_LOCK_TTL_SECONDS = 60;
+const DAILY_QUEST_POLL_ATTEMPTS = 12;
+const DAILY_QUEST_POLL_DELAY_MS = 250;
+
+export function shouldAllowDailyQuestGenerationForCaller(params: {
+	callerRole?: UserRole;
+	hasActivePaidPass: boolean;
+}): boolean {
+	if (params.callerRole === "platform_admin") {
+		return false;
+	}
+	return params.hasActivePaidPass;
+}
+
+/**
+ * Single-flight coordinator for Daily Quest generation (F-23):
+ * - Coalesces concurrent requests in the same Node process via an in-memory promise map.
+ * - Coordinates across multiple Node replicas via Redis `SET NX EX 60`, polling
+ *   `findExisting` while another instance generates.
+ */
+export async function runSingleFlightDailyQuestGeneration<T>(
+	scopeKey: string,
+	generateFn: () => Promise<T>,
+	options?: {
+		findExisting?: () => Promise<T | null>;
+		skipRedisLock?: boolean;
+	},
+): Promise<T> {
+	const activePromise = inFlightDailyQuestGenerations.get(scopeKey) as
+		| Promise<T>
+		| undefined;
+	if (activePromise) {
+		return activePromise;
+	}
+
+	const task = (async (): Promise<T> => {
+		if (!options?.skipRedisLock) {
+			const lockKey = `daily_quest:gen:${scopeKey}`;
+			const lockToken = crypto.randomUUID();
+			try {
+				const redis = await getRedisClient();
+				if (redis.isReady) {
+					const acquired = await redis.set(lockKey, lockToken, {
+						NX: true,
+						EX: DAILY_QUEST_REDIS_LOCK_TTL_SECONDS,
+					});
+					if (!acquired && options?.findExisting) {
+						for (
+							let attempt = 0;
+							attempt < DAILY_QUEST_POLL_ATTEMPTS;
+							attempt += 1
+						) {
+							await new Promise((resolve) =>
+								setTimeout(resolve, DAILY_QUEST_POLL_DELAY_MS),
+							);
+							const existing = await options.findExisting();
+							if (existing) {
+								return existing;
+							}
+						}
+					}
+					if (acquired) {
+						try {
+							if (options?.findExisting) {
+								const existing = await options.findExisting();
+								if (existing) {
+									return existing;
+								}
+							}
+							return await generateFn();
+						} finally {
+							await redis
+								.eval(
+									`if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`,
+									{ keys: [lockKey], arguments: [lockToken] },
+								)
+								.catch(() => {
+									// Best-effort unlock; TTL guarantees cleanup
+								});
+						}
+					}
+				}
+			} catch {
+				// Fall through to in-process single-flight when Redis is unavailable
+			}
+		}
+
+		if (options?.findExisting) {
+			const existing = await options.findExisting();
+			if (existing) {
+				return existing;
+			}
+		}
+		return generateFn();
+	})();
+
+	inFlightDailyQuestGenerations.set(scopeKey, task);
+	try {
+		return await task;
+	} finally {
+		if (inFlightDailyQuestGenerations.get(scopeKey) === task) {
+			inFlightDailyQuestGenerations.delete(scopeKey);
+		}
+	}
+}
+
 export async function resolveOrCreateDailyQuestMission(params: {
 	enrollment: Enrollment;
 	actorUserId: string;
@@ -89,11 +199,14 @@ export async function resolveOrCreateDailyQuestMission(params: {
 	allowGeneration?: boolean;
 }): Promise<QuestMission | null> {
 	const dateDhaka = getDhakaDateString(params.asOfDate ?? new Date());
-	const existing = await findExistingDailyQuest({
-		careerTrackId: params.enrollment.careerTrackId,
-		batchId: params.enrollment.batchId,
-		dateDhaka,
-	});
+	const lookupExisting = () =>
+		findExistingDailyQuest({
+			careerTrackId: params.enrollment.careerTrackId,
+			batchId: params.enrollment.batchId,
+			dateDhaka,
+		});
+
+	const existing = await lookupExisting();
 	if (existing) {
 		return existing;
 	}
@@ -104,64 +217,68 @@ export async function resolveOrCreateDailyQuestMission(params: {
 		return null;
 	}
 
-	const db = getDb();
-	const allNodes = await db
-		.select()
-		.from(skillNodes)
-		.where(eq(skillNodes.careerTrackId, params.enrollment.careerTrackId))
-		.orderBy(asc(skillNodes.sortOrder), asc(skillNodes.name));
+	const scopeKey = `${params.enrollment.batchId ?? params.enrollment.careerTrackId}:${dateDhaka}`;
 
-	const concepts = allNodes.filter((n) => n.nodeType === "concept");
-	const topics = allNodes.filter((n) => n.nodeType === "topic");
-	const skills = allNodes.filter((n) => n.nodeType === "skill");
+	return runSingleFlightDailyQuestGeneration(
+		scopeKey,
+		async () => {
+			const db = getDb();
+			const allNodes = await db
+				.select()
+				.from(skillNodes)
+				.where(eq(skillNodes.careerTrackId, params.enrollment.careerTrackId))
+				.orderBy(asc(skillNodes.sortOrder), asc(skillNodes.name));
 
-	const seedKey = `${params.enrollment.batchId ?? params.enrollment.careerTrackId}:${dateDhaka}`;
-	const chosenConcept =
-		concepts.length > 0
-			? concepts[deterministicDateIndex(seedKey, concepts.length)]
-			: undefined;
-	const chosenTopic =
-		!chosenConcept && topics.length > 0
-			? topics[deterministicDateIndex(seedKey, topics.length)]
-			: undefined;
-	const chosenSkill =
-		!chosenConcept && !chosenTopic && skills.length > 0
-			? skills[deterministicDateIndex(seedKey, skills.length)]
-			: undefined;
+			const concepts = allNodes.filter((n) => n.nodeType === "concept");
+			const topics = allNodes.filter((n) => n.nodeType === "topic");
+			const skills = allNodes.filter((n) => n.nodeType === "skill");
 
-	try {
-		const generated = await generateCareerQuestMission({
-			actorUserId: params.actorUserId,
-			careerTrackId: params.enrollment.careerTrackId,
-			enrollment: params.enrollment,
-			conceptNodeId: chosenConcept?.id,
-			chapterNodeId: chosenTopic?.id,
-			skillNodeId: chosenSkill?.id,
-			missionType: "daily_quest",
-			difficulty: "intermediate",
-			questDate: dateDhaka,
-			batchId: params.enrollment.batchId,
-			forceNew: true,
-			skipQuotaCheck: true,
-			approveOverride: true,
-		});
-		return generated.mission;
-	} catch (error) {
-		if (isPgUniqueViolation(error)) {
-			return findExistingDailyQuest({
-				careerTrackId: params.enrollment.careerTrackId,
-				batchId: params.enrollment.batchId,
-				dateDhaka,
-			});
-		}
-		throw error;
-	}
+			const chosenConcept =
+				concepts.length > 0
+					? concepts[deterministicDateIndex(scopeKey, concepts.length)]
+					: undefined;
+			const chosenTopic =
+				!chosenConcept && topics.length > 0
+					? topics[deterministicDateIndex(scopeKey, topics.length)]
+					: undefined;
+			const chosenSkill =
+				!chosenConcept && !chosenTopic && skills.length > 0
+					? skills[deterministicDateIndex(scopeKey, skills.length)]
+					: undefined;
+
+			try {
+				const generated = await generateCareerQuestMission({
+					actorUserId: params.actorUserId,
+					careerTrackId: params.enrollment.careerTrackId,
+					enrollment: params.enrollment,
+					conceptNodeId: chosenConcept?.id,
+					chapterNodeId: chosenTopic?.id,
+					skillNodeId: chosenSkill?.id,
+					missionType: "daily_quest",
+					difficulty: "intermediate",
+					questDate: dateDhaka,
+					batchId: params.enrollment.batchId,
+					forceNew: true,
+					skipQuotaCheck: true,
+					approveOverride: true,
+				});
+				return generated.mission;
+			} catch (error) {
+				if (isPgUniqueViolation(error)) {
+					return lookupExisting();
+				}
+				throw error;
+			}
+		},
+		{ findExisting: lookupExisting },
+	);
 }
 
 export async function getDailyQuestForEnrollment(
 	enrollment: Enrollment,
 	actorUserId: string,
 	asOfDate: Date = new Date(),
+	options?: { allowGeneration?: boolean },
 ): Promise<DailyQuestView> {
 	const dateDhaka = getDhakaDateString(asOfDate);
 	const configs = await loadCareerQuestConfigBundle(enrollment.careerTrackId);
@@ -169,7 +286,8 @@ export async function getDailyQuestForEnrollment(
 		enrollment,
 		actorUserId,
 		asOfDate,
-		allowGeneration: hasActivePaidPass(enrollment, asOfDate),
+		allowGeneration:
+			options?.allowGeneration ?? hasActivePaidPass(enrollment, asOfDate),
 	});
 
 	if (!mission) {

@@ -104,6 +104,10 @@ export interface PassPaymentMetadata extends Record<string, unknown> {
 		alreadyPlaced: boolean;
 	};
 	refundRequest?: RefundRequestMetadata;
+	refundInProgressAt?: string;
+	pendingRefundPaymentId?: string;
+	pendingRefundProviderRef?: string;
+	refundFailedAt?: string;
 	refundPaymentId?: string;
 	refundedAt?: string;
 	originalPaymentId?: string;

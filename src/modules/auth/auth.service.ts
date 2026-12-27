@@ -22,6 +22,7 @@ import {
 import { generateOtp, hashOtp, verifyOtpHash } from "../../utils/otp.js";
 import { hashPassword, verifyPassword } from "../../utils/password.js";
 import {
+	incrementOtpAttemptsAtomically,
 	revokeAllUserSessions,
 	revokeRefreshToken,
 	revokeTokenFamily,
@@ -292,10 +293,11 @@ export async function verifyRegistrationEmail(
 
 	const isOtpMatch = verifyOtpHash(email, otp, "register", storedOtpHash);
 	if (!isOtpMatch) {
-		const attempts = await redis.incr(attemptsKey);
-		if (attempts === 1) {
-			await redis.expire(attemptsKey, OTP_TTL_SECONDS);
-		}
+		const attempts = await incrementOtpAttemptsAtomically(
+			redis,
+			attemptsKey,
+			OTP_TTL_SECONDS,
+		);
 
 		if (attempts >= MAX_OTP_ATTEMPTS) {
 			await redis.del([otpKey, attemptsKey]);
@@ -811,10 +813,11 @@ export async function resetPassword(input: ResetPasswordInput): Promise<void> {
 		storedOtpHash,
 	);
 	if (!isOtpMatch) {
-		const attempts = await redis.incr(attemptsKey);
-		if (attempts === 1) {
-			await redis.expire(attemptsKey, OTP_TTL_SECONDS);
-		}
+		const attempts = await incrementOtpAttemptsAtomically(
+			redis,
+			attemptsKey,
+			OTP_TTL_SECONDS,
+		);
 
 		if (attempts >= MAX_OTP_ATTEMPTS) {
 			await redis.del([otpKey, attemptsKey]);
