@@ -2,12 +2,6 @@ import type { Request, Response } from "express";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
 import { sendResponse } from "../../utils/send-response.js";
-import { careerQuestAdminService } from "./career-quest-admin.service.js";
-import { careerQuestAiService } from "./career-quest-ai.service.js";
-import { careerQuestAttemptService } from "./career-quest-attempt.service.js";
-import { careerQuestCatalogService } from "./career-quest-catalog.service.js";
-import { careerQuestDailyService } from "./career-quest-daily.service.js";
-import { careerQuestReviewService } from "./career-quest-review.service.js";
 import type {
 	AdminGenerateMissionBody,
 	AdminListMissionsQuery,
@@ -15,6 +9,7 @@ import type {
 	CheckSimplerPracticeBody,
 	EvaluateChallengeBody,
 	GenerateMissionBody,
+	LaunchSkillProgressTopicBody,
 	ListMissionsQuery,
 	RecordAssistanceBody,
 	ReviewQueueQuery,
@@ -24,6 +19,13 @@ import type {
 	StartAttemptBody,
 	SubmitAttemptBody,
 } from "./career-quest.validation.js";
+import { careerQuestAdminService } from "./career-quest-admin.service.js";
+import { careerQuestAiService } from "./career-quest-ai.service.js";
+import { careerQuestAttemptService } from "./career-quest-attempt.service.js";
+import { careerQuestCatalogService } from "./career-quest-catalog.service.js";
+import { careerQuestDailyService } from "./career-quest-daily.service.js";
+import { careerQuestReviewService } from "./career-quest-review.service.js";
+import { skillProgressLaunchService } from "./skill-progress-launch.service.js";
 
 function requireReqContext(req: Request) {
 	if (!req.user) {
@@ -138,6 +140,35 @@ export async function getSkillMap(req: Request, res: Response): Promise<void> {
 		statusCode: 200,
 		message: "Skill Map fetched",
 		data,
+	});
+}
+
+export async function launchSkillProgressTopic(
+	req: Request,
+	res: Response,
+): Promise<void> {
+	const { user, enrollment } = requireReqContext(req);
+	const topicNodeId = String(req.params.topicNodeId);
+	const body = req.body as LaunchSkillProgressTopicBody;
+	const headerIdem =
+		typeof req.headers["idempotency-key"] === "string"
+			? req.headers["idempotency-key"].trim()
+			: undefined;
+
+	const result = await skillProgressLaunchService.launchSkillProgressTopic({
+		enrollment,
+		actorUserId: user.id,
+		topicNodeId,
+		body,
+		headerIdempotencyKey: headerIdem,
+	});
+	sendResponse(res, {
+		statusCode: result.statusCode,
+		message:
+			result.statusCode === 202
+				? "Topic activity generation queued"
+				: "Topic activity ready",
+		data: result.data,
 	});
 }
 
@@ -581,6 +612,7 @@ export const careerQuestController = {
 	getSkillHistory,
 	getChapterDetail,
 	getSkillMap,
+	launchSkillProgressTopic,
 	getCareerRoad,
 	getDailyQuest,
 	getDailyQuestShareCard,

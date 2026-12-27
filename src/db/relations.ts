@@ -10,7 +10,18 @@ import {
 import { diagnosticReports } from "./schema/diagnose.js";
 import { enrollments } from "./schema/enrollment.js";
 import { auditLogs, reviewRequests } from "./schema/governance.js";
-import { mockInterviews, scorecards, squads } from "./schema/interview.js";
+import {
+	interviewIssueReports,
+	mockInterviews,
+	peerInterviewRooms,
+	peerMakeupOffers,
+	peerRoomParticipants,
+	peerRoomTurns,
+	peerScorecardDrafts,
+	privatePracticeRequests,
+	scorecards,
+	squads,
+} from "./schema/interview.js";
 import { readinessPassports } from "./schema/passport.js";
 import { payments } from "./schema/payment.js";
 import {
@@ -562,7 +573,176 @@ export const mockInterviewsRelations = relations(
 			references: [mockInterviews.id],
 			relationName: "interview_redo",
 		}),
+		peerRoom: one(peerInterviewRooms, {
+			fields: [mockInterviews.peerRoomId],
+			references: [peerInterviewRooms.id],
+		}),
 		scorecards: many(scorecards),
+	}),
+);
+
+export const peerInterviewRoomsRelations = relations(
+	peerInterviewRooms,
+	({ one, many }) => ({
+		careerTrack: one(careerTracks, {
+			fields: [peerInterviewRooms.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		batch: one(batches, {
+			fields: [peerInterviewRooms.batchId],
+			references: [batches.id],
+		}),
+		squad: one(squads, {
+			fields: [peerInterviewRooms.squadId],
+			references: [squads.id],
+		}),
+		topicSkillNode: one(skillNodes, {
+			fields: [peerInterviewRooms.topicSkillNodeId],
+			references: [skillNodes.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [peerInterviewRooms.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+		participants: many(peerRoomParticipants),
+		turns: many(peerRoomTurns),
+		scorecardDrafts: many(peerScorecardDrafts),
+		makeupOffers: many(peerMakeupOffers),
+		mockInterviews: many(mockInterviews),
+		issueReports: many(interviewIssueReports),
+	}),
+);
+
+export const peerRoomParticipantsRelations = relations(
+	peerRoomParticipants,
+	({ one }) => ({
+		room: one(peerInterviewRooms, {
+			fields: [peerRoomParticipants.roomId],
+			references: [peerInterviewRooms.id],
+		}),
+		user: one(users, {
+			fields: [peerRoomParticipants.userId],
+			references: [users.id],
+		}),
+		enrollment: one(enrollments, {
+			fields: [peerRoomParticipants.enrollmentId],
+			references: [enrollments.id],
+		}),
+	}),
+);
+
+export const peerRoomTurnsRelations = relations(peerRoomTurns, ({ one }) => ({
+	room: one(peerInterviewRooms, {
+		fields: [peerRoomTurns.roomId],
+		references: [peerInterviewRooms.id],
+	}),
+	interviewer: one(users, {
+		fields: [peerRoomTurns.interviewerUserId],
+		references: [users.id],
+		relationName: "turn_interviewer",
+	}),
+	candidate: one(users, {
+		fields: [peerRoomTurns.candidateUserId],
+		references: [users.id],
+		relationName: "turn_candidate",
+	}),
+	mockInterview: one(mockInterviews, {
+		fields: [peerRoomTurns.mockInterviewId],
+		references: [mockInterviews.id],
+	}),
+}));
+
+export const peerScorecardDraftsRelations = relations(
+	peerScorecardDrafts,
+	({ one }) => ({
+		room: one(peerInterviewRooms, {
+			fields: [peerScorecardDrafts.roomId],
+			references: [peerInterviewRooms.id],
+		}),
+		turn: one(peerRoomTurns, {
+			fields: [peerScorecardDrafts.turnId],
+			references: [peerRoomTurns.id],
+		}),
+		evaluator: one(users, {
+			fields: [peerScorecardDrafts.evaluatorUserId],
+			references: [users.id],
+			relationName: "draft_evaluator",
+		}),
+		candidate: one(users, {
+			fields: [peerScorecardDrafts.candidateUserId],
+			references: [users.id],
+			relationName: "draft_candidate",
+		}),
+		submittedScorecard: one(scorecards, {
+			fields: [peerScorecardDrafts.submittedScorecardId],
+			references: [scorecards.id],
+		}),
+	}),
+);
+
+export const peerMakeupOffersRelations = relations(
+	peerMakeupOffers,
+	({ one }) => ({
+		room: one(peerInterviewRooms, {
+			fields: [peerMakeupOffers.roomId],
+			references: [peerInterviewRooms.id],
+		}),
+		user: one(users, {
+			fields: [peerMakeupOffers.userId],
+			references: [users.id],
+		}),
+		enrollment: one(enrollments, {
+			fields: [peerMakeupOffers.enrollmentId],
+			references: [enrollments.id],
+		}),
+	}),
+);
+
+export const privatePracticeRequestsRelations = relations(
+	privatePracticeRequests,
+	({ one }) => ({
+		enrollment: one(enrollments, {
+			fields: [privatePracticeRequests.enrollmentId],
+			references: [enrollments.id],
+		}),
+		user: one(users, {
+			fields: [privatePracticeRequests.userId],
+			references: [users.id],
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [privatePracticeRequests.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		topicSkillNode: one(skillNodes, {
+			fields: [privatePracticeRequests.topicSkillNodeId],
+			references: [skillNodes.id],
+		}),
+		matchedRoom: one(peerInterviewRooms, {
+			fields: [privatePracticeRequests.matchedRoomId],
+			references: [peerInterviewRooms.id],
+		}),
+	}),
+);
+
+export const interviewIssueReportsRelations = relations(
+	interviewIssueReports,
+	({ one }) => ({
+		reporter: one(users, {
+			fields: [interviewIssueReports.reporterUserId],
+			references: [users.id],
+		}),
+		peerRoom: one(peerInterviewRooms, {
+			fields: [interviewIssueReports.peerRoomId],
+			references: [peerInterviewRooms.id],
+		}),
+		mockInterview: one(mockInterviews, {
+			fields: [interviewIssueReports.mockInterviewId],
+			references: [mockInterviews.id],
+		}),
+		reviewRequest: one(reviewRequests, {
+			fields: [interviewIssueReports.reviewRequestId],
+			references: [reviewRequests.id],
+		}),
 	}),
 );
 

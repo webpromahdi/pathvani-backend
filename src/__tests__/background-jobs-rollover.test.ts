@@ -14,13 +14,21 @@ import { enrollments } from "../db/schema/enrollment.js";
 import { auditLogs } from "../db/schema/governance.js";
 import { backgroundJobRuns } from "../db/schema/jobs.js";
 import { payments } from "../db/schema/payment.js";
-import { missionAttempts, questMissions } from "../db/schema/quest-mission.js";
+import {
+	missionAttempts,
+	questMissions,
+	targetedReviewItems,
+} from "../db/schema/quest-mission.js";
 import { scoreLedger } from "../db/schema/scoring.js";
 import {
 	sprintDays,
 	sprintGenerations,
 	sprintPauses,
 } from "../db/schema/sprint.js";
+import {
+	processEnrollmentDailyMaintenance,
+	runCareerQuestDailyMaintenancePass,
+} from "../jobs/career-quest-daily-maintenance.job.js";
 import { startBackgroundJobs, stopBackgroundJobs } from "../jobs/index.js";
 import { runIdempotentJob } from "../jobs/job-runner.js";
 import { runPauseLifecycleJob } from "../jobs/pause-lifecycle.job.js";
@@ -561,4 +569,257 @@ test("weekly rollover promotes pending_schedule_change, discards missed Daily Qu
 		afterRecon.find((p) => p.id === riskHeldPay.id)?.status,
 		"pending",
 	);
+});
+
+test("Task 1.4 unit: processEnrollmentDailyMaintenance recalculates freshness decay & snapshots BEFORE syncing reviews with refreshed skillMap", async () => {
+	const callOrder: string[] = [];
+	let receivedFactor: number | null = null;
+	let receivedOptions: Record<string, unknown> | null = null;
+	const asOfDate = new Date("2026-12-27T00:08:00+06:00");
+	const fakeTx = {} as Parameters<typeof processEnrollmentDailyMaintenance>[2];
+
+	const staleSkillMap = {
+		"skill-1": {
+			status: "proficient" as const,
+			masteryScore: 80,
+			bestScore: 80,
+			freshnessFactor: 1,
+			checkpointPassed: false,
+		},
+	};
+	const decayedSkillMap = {
+		"skill-1": {
+			status: "proficient" as const,
+			masteryScore: 76.8,
+			bestScore: 80,
+			freshnessFactor: 0.96,
+			checkpointPassed: false,
+		},
+	};
+
+	const enrollment = {
+		id: "enroll-1",
+		userId: "user-1",
+		careerTrackId: "track-1",
+		skillMap: staleSkillMap,
+	} as unknown as Parameters<typeof processEnrollmentDailyMaintenance>[0];
+
+	const result = await processEnrollmentDailyMaintenance(
+		enrollment,
+		asOfDate,
+		fakeTx,
+		{
+			recalculate: async (id, options) => {
+				callOrder.push(`recalc:${id}`);
+				receivedOptions = {
+					recordFreshnessDecayEvents: options?.recordFreshnessDecayEvents,
+					saveDailySnapshot: options?.saveDailySnapshot,
+					sameTx: options?.dbOrTx === fakeTx,
+				};
+				return {
+					snapshot: {
+						mastery: { skillMap: decayedSkillMap },
+					},
+					persisted: {
+						freshnessDecayEntriesCreated: 1,
+						dailySnapshotSaved: true,
+					},
+				} as unknown as Awaited<
+					ReturnType<
+						typeof import("../modules/scoring/scoring.service.js").recalculateEnrollmentScoring
+					>
+				>;
+			},
+			syncReviews: async (refreshed, dateArg, txArg) => {
+				callOrder.push("syncReviews");
+				assert.equal(dateArg, asOfDate);
+				assert.equal(txArg, fakeTx);
+				receivedFactor = refreshed.skillMap["skill-1"]?.freshnessFactor ?? null;
+			},
+		},
+	);
+
+	assert.deepEqual(callOrder, ["recalc:enroll-1", "syncReviews"]);
+	assert.deepEqual(receivedOptions, {
+		recordFreshnessDecayEvents: true,
+		saveDailySnapshot: true,
+		sameTx: true,
+	});
+	assert.equal(receivedFactor, 0.96);
+	assert.deepEqual(result, {
+		freshnessDecayEntriesCreated: 1,
+		dailySnapshotsSaved: 1,
+	});
+});
+
+test("Task 1.4 DB: daily maintenance decays 25-day-stale skill to 0.96, logs one freshness_decay row idempotently, saves snapshot, and queues skill_freshness review", async (t) => {
+	if (!dbReady) {
+		t.skip("Local PostgreSQL not available");
+		return;
+	}
+
+	const { getDb } = await import("../db/index.js");
+	const { withTestLedgerCleanup } = await import("./helpers/test-env.js");
+	const { configurations } = await import("../db/schema/scoring.js");
+	const db = getDb();
+	const suffix = crypto.randomUUID().slice(0, 8);
+	const asOfDate = new Date("2026-12-27T00:08:00+06:00");
+	const practiced25DaysAgo = new Date(
+		asOfDate.getTime() - 25 * 24 * 60 * 60 * 1000,
+	);
+	const todayDhaka = getDhakaDateString(asOfDate);
+
+	const [track] = await db
+		.select()
+		.from(careerTracks)
+		.where(eq(careerTracks.slug, "backend-developer"))
+		.limit(1);
+	assert.ok(track?.activePackId);
+
+	const [skill] = await db
+		.select()
+		.from(skillNodes)
+		.where(
+			and(
+				eq(skillNodes.careerTrackId, track.id),
+				eq(skillNodes.nodeType, "skill"),
+			),
+		)
+		.limit(1);
+	const [configRow] = await db
+		.select()
+		.from(configurations)
+		.where(eq(configurations.configType, "scoring_weights"))
+		.limit(1);
+	assert.ok(skill && configRow);
+
+	const [user] = await db
+		.insert(users)
+		.values({
+			fullName: `Freshness Decay ${suffix}`,
+			email: `freshness-${suffix}@pathvani.test`,
+			role: "learner",
+			status: "active",
+			authProvider: "credential",
+			emailVerifiedAt: practiced25DaysAgo,
+		})
+		.returning();
+	assert.ok(user);
+	createdUserIds.push(user.id);
+
+	const [enrollment] = await db
+		.insert(enrollments)
+		.values({
+			userId: user.id,
+			careerTrackId: track.id,
+			accessTier: "paid_pass",
+			status: "active",
+			passStartedAt: new Date(asOfDate.getTime() - 40 * 24 * 60 * 60 * 1000),
+			passExpiresAt: new Date(asOfDate.getTime() + 50 * 24 * 60 * 60 * 1000),
+			skillMap: {
+				[skill.id]: {
+					status: "proficient",
+					masteryScore: 80,
+					bestScore: 80,
+					freshnessFactor: 1,
+					lastPracticedAt: practiced25DaysAgo.toISOString(),
+					checkpointPassed: false,
+				},
+			},
+		})
+		.returning();
+	assert.ok(enrollment);
+	createdEnrollmentIds.push(enrollment.id);
+
+	const [sprintDay] = await db
+		.insert(sprintDays)
+		.values({
+			enrollmentId: enrollment.id,
+			userId: user.id,
+			sprintWeekNumber: 1,
+			calendarDate: todayDhaka,
+			dayType: "planned",
+			plannedBudgetMinutes: 45,
+			plannedTasks: [],
+		})
+		.returning();
+	assert.ok(sprintDay);
+
+	await db.insert(scoreLedger).values({
+		enrollmentId: enrollment.id,
+		userId: user.id,
+		careerTrackId: track.id,
+		configId: configRow.id,
+		packId: track.activePackId,
+		skillNodeId: skill.id,
+		eventType: "freshness_restore",
+		normalizedScore: "80.000",
+		pointsDelta: "0.000",
+		createdAt: practiced25DaysAgo,
+	});
+
+	try {
+		const firstRun = await runCareerQuestDailyMaintenancePass(asOfDate);
+		assert.ok(firstRun.freshnessDecayEntriesCreated >= 1);
+		assert.ok(firstRun.dailySnapshotsSaved >= 1);
+
+		const decayRowsAfterFirst = await db
+			.select()
+			.from(scoreLedger)
+			.where(
+				and(
+					eq(scoreLedger.enrollmentId, enrollment.id),
+					eq(scoreLedger.eventType, "freshness_decay"),
+				),
+			);
+		assert.equal(decayRowsAfterFirst.length, 1);
+
+		// Second run same Dhaka date must stay idempotent
+		await runCareerQuestDailyMaintenancePass(asOfDate);
+		const decayRowsAfterSecond = await db
+			.select()
+			.from(scoreLedger)
+			.where(
+				and(
+					eq(scoreLedger.enrollmentId, enrollment.id),
+					eq(scoreLedger.eventType, "freshness_decay"),
+				),
+			);
+		assert.equal(decayRowsAfterSecond.length, 1);
+
+		const [updatedEnrollment] = await db
+			.select()
+			.from(enrollments)
+			.where(eq(enrollments.id, enrollment.id))
+			.limit(1);
+		assert.equal(updatedEnrollment?.skillMap[skill.id]?.freshnessFactor, 0.96);
+
+		const [updatedDay] = await db
+			.select()
+			.from(sprintDays)
+			.where(eq(sprintDays.id, sprintDay.id))
+			.limit(1);
+		assert.ok(updatedDay?.dailyScoreSnapshot);
+
+		const freshnessReviews = await db
+			.select()
+			.from(targetedReviewItems)
+			.where(
+				and(
+					eq(targetedReviewItems.enrollmentId, enrollment.id),
+					eq(targetedReviewItems.source, "skill_freshness"),
+				),
+			);
+		assert.ok(freshnessReviews.length >= 1);
+	} finally {
+		await withTestLedgerCleanup(async (tx) => {
+			const typedTx = tx as typeof db;
+			await typedTx
+				.delete(scoreLedger)
+				.where(eq(scoreLedger.enrollmentId, enrollment.id));
+		});
+		await db
+			.delete(targetedReviewItems)
+			.where(eq(targetedReviewItems.enrollmentId, enrollment.id));
+	}
 });

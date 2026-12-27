@@ -330,7 +330,7 @@ test("F-05: configuration cache returns cached entry within 60s TTL and clears o
 });
 
 test("F-33/F-14: career-quest.controller has no direct DB imports, sprint.service has no jobs imports, and SQUAD_ROOM_AVAILABLE is centralized", () => {
-	assert.equal(SQUAD_ROOM_AVAILABLE, false);
+	assert.equal(SQUAD_ROOM_AVAILABLE, true);
 
 	const controllerSource = fs.readFileSync(
 		path.resolve("src/modules/career-quest/career-quest.controller.ts"),

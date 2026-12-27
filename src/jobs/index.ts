@@ -7,6 +7,14 @@ import {
 	runExpiredCvCleanupJob,
 } from "./expired-cv-cleanup.job.js";
 import {
+	interviewMaintenanceJobDefinition,
+	runInterviewMaintenanceJob,
+} from "./interview-maintenance.job.js";
+import {
+	startInterviewTimerWorker,
+	stopInterviewTimerWorker,
+} from "./interview-timer.worker.js";
+import {
 	type IdempotentJobResult,
 	type ScheduledJobDefinition,
 	startJobScheduler,
@@ -42,6 +50,7 @@ export const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
 	careerQuestDailyMaintenanceJobDefinition,
 	expiredCvCleanupJobDefinition,
 	staleDiagnosticRecoveryJobDefinition,
+	interviewMaintenanceJobDefinition,
 ];
 
 /**
@@ -49,6 +58,7 @@ export const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
  * `ENABLE_BACKGROUND_JOBS` is true (disabled automatically in `NODE_ENV=test`).
  */
 export function startBackgroundJobs(): boolean {
+	startInterviewTimerWorker();
 	return startJobScheduler(REGISTERED_JOBS, {
 		onStartupCatchup: async (asOfDate) => {
 			await runSubscriptionExpiryJob({ asOfDate });
@@ -58,11 +68,13 @@ export function startBackgroundJobs(): boolean {
 			await runCareerQuestDailyMaintenanceJob({ asOfDate });
 			await runExpiredCvCleanupJob({ asOfDate });
 			await runStaleDiagnosticRecoveryJob({ asOfDate });
+			await runInterviewMaintenanceJob({ asOfDate });
 		},
 	});
 }
 
 export function stopBackgroundJobs(): void {
+	stopInterviewTimerWorker();
 	stopJobScheduler();
 }
 

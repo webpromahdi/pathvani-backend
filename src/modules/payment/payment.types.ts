@@ -300,7 +300,7 @@ export interface EnrollmentBatchSummary {
 	remainingCapacity?: number;
 	joinedAt?: Date | null;
 	cycleDurationDays?: number;
-	squadRoomAvailable?: false;
+	squadRoomAvailable?: boolean;
 }
 
 export interface EnrollmentSubscriptionStatus {

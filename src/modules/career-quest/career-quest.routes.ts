@@ -19,6 +19,7 @@ import {
 	evaluateChallengeBodySchema,
 	generateMissionBodySchema,
 	generationIdParamsSchema,
+	launchSkillProgressTopicBodySchema,
 	listMissionsQuerySchema,
 	missionIdParamsSchema,
 	recordAssistanceBodySchema,
@@ -30,6 +31,7 @@ import {
 	skillRefParamsSchema,
 	startAttemptBodySchema,
 	submitAttemptBodySchema,
+	topicNodeParamsSchema,
 } from "./career-quest.validation.js";
 
 const router = Router();
@@ -238,6 +240,23 @@ router.get(
 // ============================================================================
 // Learner Write Endpoints (Active Non-Expired 3-Month Pass Strictly Enforced)
 // ============================================================================
+
+// Launch / resolve a topic activity from My Skill Progress (active non-expired pass required)
+router.post(
+	"/enrollments/:enrollmentId/skill-map/topics/:topicNodeId/launch",
+	requireAuth("learner"),
+	questGenerationLimiter,
+	validateRequest({
+		params: topicNodeParamsSchema,
+		body: launchSkillProgressTopicBodySchema,
+	}),
+	requireEnrollment({
+		paramName: "enrollmentId",
+		requiredTier: "paid_pass",
+		allowExpiredEnrollment: false,
+	}),
+	careerQuestController.launchSkillProgressTopic,
+);
 
 // AI-powered RKP-grounded mission generation (sync or async)
 router.post(

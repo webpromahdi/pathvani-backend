@@ -98,7 +98,7 @@ export interface CareerTrackBatchSummaryDto {
 	startDate: string;
 	endDate: string | null;
 	joinedAt: Date | null;
-	squadRoomAvailable: false;
+	squadRoomAvailable: boolean;
 }
 
 export interface CareerTrackActivePauseSummaryDto {

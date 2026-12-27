@@ -10,11 +10,18 @@ import {
 } from "../db/schema/career-track.js";
 import { type Enrollment, enrollments } from "../db/schema/enrollment.js";
 import {
+	interviewIssueReports,
+	type MockInterview,
 	mentorAvailabilitySlots,
 	mentorProfiles,
-	type MockInterview,
 	mockInterviews,
+	peerInterviewRooms,
+	peerMakeupOffers,
+	peerRoomParticipants,
+	peerRoomTurns,
+	peerScorecardDrafts,
 	practiceCreditLedger,
+	privatePracticeRequests,
 	type Scorecard,
 	scorecards,
 } from "../db/schema/interview.js";
@@ -98,6 +105,10 @@ function makeInterview(overrides: Partial<MockInterview> = {}): MockInterview {
 		meetingUrl: null,
 		interviewGuide: null,
 		redoOfInterviewId: null,
+		isScored: true,
+		peerRoomId: null,
+		livekitRoomName: null,
+		focusCriteria: [],
 		createdAt: start,
 		updatedAt: end,
 		...overrides,
@@ -206,6 +217,80 @@ test("F-01/F-02/F-04/F-36: Drizzle schemas define all required FK indexes, uniqu
 		getTableConfig(practiceCreditLedger).name,
 		"practice_credit_ledger",
 	);
+
+	// Phase 2 interview system tables & additive columns
+	assert.equal(getTableConfig(peerInterviewRooms).name, "peer_interview_rooms");
+	assert.equal(
+		getTableConfig(peerRoomParticipants).name,
+		"peer_room_participants",
+	);
+	assert.equal(getTableConfig(peerRoomTurns).name, "peer_room_turns");
+	assert.equal(
+		getTableConfig(peerScorecardDrafts).name,
+		"peer_scorecard_drafts",
+	);
+	assert.equal(getTableConfig(peerMakeupOffers).name, "peer_makeup_offers");
+	assert.equal(
+		getTableConfig(privatePracticeRequests).name,
+		"private_practice_requests",
+	);
+	assert.equal(
+		getTableConfig(interviewIssueReports).name,
+		"interview_issue_reports",
+	);
+	assert.ok(indexNames(mockInterviews).has("mock_interviews_peer_room_idx"));
+	assert.ok(checkNames(peerRoomTurns).has("peer_room_turns_no_self_interview"));
+	assert.ok(
+		checkNames(peerInterviewRooms).has("peer_interview_rooms_capacity_range"),
+	);
+	assert.ok(
+		checkNames(peerRoomParticipants).has("peer_room_participants_seat_range"),
+	);
+});
+
+test("Phase 2 config: getEnvConfig defaults to sandbox video in test and requires LiveKit credentials when VIDEO_PROVIDER=livekit", async () => {
+	const { getEnvConfig, resetEnvConfigCacheForTest } = await import(
+		"../config/index.js"
+	);
+	const savedProvider = process.env.VIDEO_PROVIDER;
+	const savedUrl = process.env.LIVEKIT_URL;
+	const savedKey = process.env.LIVEKIT_API_KEY;
+	const savedSecret = process.env.LIVEKIT_API_SECRET;
+
+	try {
+		delete process.env.VIDEO_PROVIDER;
+		delete process.env.LIVEKIT_URL;
+		delete process.env.LIVEKIT_API_KEY;
+		delete process.env.LIVEKIT_API_SECRET;
+		resetEnvConfigCacheForTest();
+		const sandboxCfg = getEnvConfig();
+		assert.equal(sandboxCfg.VIDEO_PROVIDER, "sandbox");
+		assert.equal(sandboxCfg.ENABLE_REALTIME_SOCKET, false);
+		assert.equal(sandboxCfg.INTERVIEW_RECONNECT_WINDOW_SECONDS, 60);
+		assert.equal(sandboxCfg.PEER_SHARED_TURN_DURATION_SECONDS, 300);
+
+		process.env.VIDEO_PROVIDER = "livekit";
+		resetEnvConfigCacheForTest();
+		assert.throws(() => getEnvConfig(), /LIVEKIT_URL/i);
+
+		process.env.LIVEKIT_URL = "wss://example.livekit.cloud";
+		process.env.LIVEKIT_API_KEY = "lk-key";
+		process.env.LIVEKIT_API_SECRET = "lk-secret";
+		resetEnvConfigCacheForTest();
+		const lkCfg = getEnvConfig();
+		assert.equal(lkCfg.VIDEO_PROVIDER, "livekit");
+		assert.equal(lkCfg.LIVEKIT_URL, "wss://example.livekit.cloud");
+	} finally {
+		if (savedProvider === undefined) delete process.env.VIDEO_PROVIDER;
+		else process.env.VIDEO_PROVIDER = savedProvider;
+		if (savedUrl === undefined) delete process.env.LIVEKIT_URL;
+		else process.env.LIVEKIT_URL = savedUrl;
+		if (savedKey === undefined) delete process.env.LIVEKIT_API_KEY;
+		else process.env.LIVEKIT_API_KEY = savedKey;
+		if (savedSecret === undefined) delete process.env.LIVEKIT_API_SECRET;
+		else process.env.LIVEKIT_API_SECRET = savedSecret;
+		resetEnvConfigCacheForTest();
+	}
 });
 
 test("F-36: calculatePeerScore requires submitted peer scorecard before crediting interviewerCount", () => {

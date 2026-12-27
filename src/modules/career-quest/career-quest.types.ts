@@ -1,4 +1,8 @@
 import type {
+	AchievementsJson,
+	Enrollment,
+} from "../../db/schema/enrollment.js";
+import type {
 	AttemptAssistanceEventJson,
 	AttemptEvaluationJson,
 	ChallengeEvaluationDetailJson,
@@ -7,11 +11,20 @@ import type {
 	QuestMissionContentJson,
 	ReviewHistoryEntryJson,
 } from "../../db/schema/quest-mission.js";
-import type {
-	AchievementsJson,
-	Enrollment,
-} from "../../db/schema/enrollment.js";
 import type { SkillMapStatus } from "../scoring/scoring.types.js";
+import type {
+	EffectiveFreshnessStatus,
+	SkillProgressRecommendedNext,
+	SkillProgressSummaryCounts,
+	SkillTopicActionType,
+} from "./skill-progress.helper.js";
+
+export type {
+	EffectiveFreshnessStatus,
+	SkillProgressRecommendedNext,
+	SkillProgressSummaryCounts,
+	SkillTopicActionType,
+};
 
 export type CareerQuestResponseMode =
 	| "single_choice"
@@ -410,6 +423,27 @@ export interface DailyQuestShareCardView {
 	completedAt: string;
 }
 
+export interface SkillMapChapterEnrichedView {
+	chapterNodeId: string;
+	name: string;
+	slug: string;
+	isCheckpointRequired: boolean;
+	checkpointPassed: boolean;
+	conceptCount: number;
+	completedMissions: number;
+	totalMissions: number;
+	status: SkillMapStatus;
+	masteryPercent: number | null;
+	lastPracticedAt: string | null;
+	actionType: SkillTopicActionType;
+	missionId: string | null;
+	reviewItemId: string | null;
+	estimatedMinutes: number;
+	dueReviewsCount: number;
+	weakConceptNames: string[];
+	requiresGeneration: boolean;
+}
+
 export interface SkillMapNodeEnrichedView {
 	skillNodeId: string;
 	name: string;
@@ -418,10 +452,12 @@ export interface SkillMapNodeEnrichedView {
 	isMustHave: boolean;
 	status: SkillMapStatus;
 	masteryScore: number;
+	masteryPercent: number | null;
 	baseMastery: number;
 	bestScore: number;
 	freshnessFactor: number;
 	freshnessStatus: "fresh" | "cooling" | "decayed" | "suspended";
+	effectiveFreshnessStatus: EffectiveFreshnessStatus;
 	decayDays: number;
 	lastPracticedAt: string | null;
 	assessmentsCount: number;
@@ -445,16 +481,7 @@ export interface SkillMapNodeEnrichedView {
 	}>;
 	recommendedMission: MissionCatalogItem | null;
 	dueReviewsCount: number;
-	chapters: Array<{
-		chapterNodeId: string;
-		name: string;
-		slug: string;
-		isCheckpointRequired: boolean;
-		checkpointPassed: boolean;
-		conceptCount: number;
-		completedMissions: number;
-		totalMissions: number;
-	}>;
+	chapters: SkillMapChapterEnrichedView[];
 }
 
 export interface NormalizedMissionContent extends QuestMissionContentJson {

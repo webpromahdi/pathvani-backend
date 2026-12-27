@@ -34,6 +34,8 @@ export function initTestEnv(): void {
 	process.env.AI_PROVIDER = "sandbox";
 	process.env.STORAGE_PROVIDER = "sandbox";
 	process.env.PAYMENT_PROVIDER_MODE = "sandbox";
+	process.env.VIDEO_PROVIDER = "sandbox";
+	process.env.ENABLE_REALTIME_SOCKET = "false";
 
 	const candidateUrl =
 		process.env.TEST_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim();

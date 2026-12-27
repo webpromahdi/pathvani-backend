@@ -1,9 +1,11 @@
 import { and, asc, eq, gt } from "drizzle-orm";
 import { getDb } from "../db/index.js";
-import { enrollments } from "../db/schema/enrollment.js";
+import { type Enrollment, enrollments } from "../db/schema/enrollment.js";
+import type { DbOrTx } from "../modules/audit-log/audit-log.service.js";
 import { careerQuestAiService } from "../modules/career-quest/career-quest-ai.service.js";
 import { careerQuestDailyService } from "../modules/career-quest/career-quest-daily.service.js";
 import { careerQuestReviewService } from "../modules/career-quest/career-quest-review.service.js";
+import { recalculateEnrollmentScoring } from "../modules/scoring/scoring.service.js";
 import { getDhakaDateString } from "../utils/dhaka-date.js";
 import {
 	getDhakaClockParts,
@@ -22,13 +24,60 @@ export function buildCareerQuestMaintenanceRunKey(asOfDate: Date): string {
 
 export interface CareerQuestMaintenancePassResult {
 	processedEnrollments: number;
+	freshnessDecayEntriesCreated: number;
+	dailySnapshotsSaved: number;
 	dailyQuestsPreGenerated: number;
 	staleGenerationsRecovered: number;
 	failedEnrollmentIds: string[];
 }
 
+export interface ProcessEnrollmentDailyMaintenanceDeps {
+	recalculate: typeof recalculateEnrollmentScoring;
+	syncReviews: typeof careerQuestReviewService.syncTargetedReviewItems;
+}
+
+/**
+ * Per-enrollment transactional maintenance tick:
+ * 1. Recalculate Skill Freshness decay, append idempotent `freshness_decay` ledger rows,
+ *    and save today's `daily_score_snapshot`.
+ * 2. Forward the freshly decayed `skillMap` directly into `syncTargetedReviewItems`
+ *    so newly decayed skills enqueue `skill_freshness` reviews on the same morning tick.
+ */
+export async function processEnrollmentDailyMaintenance(
+	enrollment: Enrollment,
+	asOfDate: Date,
+	tx: DbOrTx,
+	deps: ProcessEnrollmentDailyMaintenanceDeps = {
+		recalculate: recalculateEnrollmentScoring,
+		syncReviews: careerQuestReviewService.syncTargetedReviewItems,
+	},
+): Promise<{
+	freshnessDecayEntriesCreated: number;
+	dailySnapshotsSaved: number;
+}> {
+	const recalc = await deps.recalculate(enrollment.id, {
+		asOfDate,
+		recordFreshnessDecayEvents: true,
+		saveDailySnapshot: true,
+		dbOrTx: tx,
+	});
+
+	const refreshedEnrollment: Enrollment = {
+		...enrollment,
+		skillMap: recalc.snapshot.mastery.skillMap,
+	};
+
+	await deps.syncReviews(refreshedEnrollment, asOfDate, tx);
+
+	return {
+		freshnessDecayEntriesCreated: recalc.persisted.freshnessDecayEntriesCreated,
+		dailySnapshotsSaved: recalc.persisted.dailySnapshotSaved ? 1 : 0,
+	};
+}
+
 /**
  * Daily Asia/Dhaka maintenance pass for Career Quest:
+ * - Recalculates Skill Freshness decay (`freshness_decay` ledger entries) & `daily_score_snapshot`
  * - Promotes `upcoming` Targeted Review items whose `scheduledFor <= todayDhaka` to `due`
  * - Enqueues `skill_freshness` review items for any decayed skills across active paid enrollments
  * - Keeps `enrollments.skillMap[nodeId].reviewQueue` synchronized under `FOR UPDATE` locks
@@ -42,6 +91,8 @@ export async function runCareerQuestDailyMaintenancePass(
 	const CONCURRENCY = 4;
 	const failedEnrollmentIds: string[] = [];
 	const preGeneratedScopes = new Set<string>();
+	let freshnessDecayEntriesCreated = 0;
+	let dailySnapshotsSaved = 0;
 	let dailyQuestsPreGenerated = 0;
 	let processedEnrollments = 0;
 	let lastEnrollmentId: string | null = null;
@@ -74,13 +125,12 @@ export async function runCareerQuestDailyMaintenancePass(
 			await Promise.all(
 				chunk.map(async (enrollment) => {
 					try {
-						await db.transaction(async (tx) => {
-							await careerQuestReviewService.syncTargetedReviewItems(
-								enrollment,
-								asOfDate,
-								tx,
-							);
-						});
+						const txMetrics = await db.transaction(async (tx) =>
+							processEnrollmentDailyMaintenance(enrollment, asOfDate, tx),
+						);
+						freshnessDecayEntriesCreated +=
+							txMetrics.freshnessDecayEntriesCreated;
+						dailySnapshotsSaved += txMetrics.dailySnapshotsSaved;
 
 						const dqScope = `${enrollment.careerTrackId}:${enrollment.batchId ?? "track"}`;
 						if (!preGeneratedScopes.has(dqScope)) {
@@ -113,6 +163,8 @@ export async function runCareerQuestDailyMaintenancePass(
 
 	return {
 		processedEnrollments,
+		freshnessDecayEntriesCreated,
+		dailySnapshotsSaved,
 		dailyQuestsPreGenerated,
 		staleGenerationsRecovered: staleRecovery.recoveredIds.length,
 		failedEnrollmentIds,
@@ -143,6 +195,8 @@ export async function runCareerQuestDailyMaintenanceJob(options?: {
 				itemsFailed: result.failedEnrollmentIds.length,
 				metadata: {
 					processedEnrollments: result.processedEnrollments,
+					freshnessDecayEntriesCreated: result.freshnessDecayEntriesCreated,
+					dailySnapshotsSaved: result.dailySnapshotsSaved,
 					staleGenerationsRecovered: result.staleGenerationsRecovered,
 					failedCount: result.failedEnrollmentIds.length,
 				},

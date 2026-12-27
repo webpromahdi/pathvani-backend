@@ -27,6 +27,13 @@ export const chapterIdParamsSchema = z
 	})
 	.strict();
 
+export const topicNodeParamsSchema = z
+	.object({
+		enrollmentId: z.uuid("Invalid enrollment ID"),
+		topicNodeId: z.uuid("Invalid topicNodeId"),
+	})
+	.strict();
+
 export const missionIdParamsSchema = z
 	.object({
 		enrollmentId: z.uuid("Invalid enrollment ID"),
@@ -192,6 +199,15 @@ export const generateMissionBodySchema = z
 	})
 	.strict();
 
+export const launchSkillProgressTopicBodySchema = z
+	.object({
+		actionType: z.enum(["review", "practice", "explore"]),
+		reviewItemId: z.uuid("Invalid reviewItemId").optional(),
+		async: z.boolean().default(false),
+		idempotencyKey: z.string().trim().min(4).max(160).optional(),
+	})
+	.strict();
+
 export const startAttemptBodySchema = z
 	.object({
 		mode: z
@@ -296,6 +312,9 @@ export type SkillHistoryQuery = z.infer<typeof skillHistoryQuerySchema>;
 export type SkillMapQuery = z.infer<typeof skillMapQuerySchema>;
 export type ReviewQueueQuery = z.infer<typeof reviewQueueQuerySchema>;
 export type GenerateMissionBody = z.infer<typeof generateMissionBodySchema>;
+export type LaunchSkillProgressTopicBody = z.infer<
+	typeof launchSkillProgressTopicBodySchema
+>;
 export type StartAttemptBody = z.infer<typeof startAttemptBodySchema>;
 export type SaveDraftBody = z.infer<typeof saveDraftBodySchema>;
 export type RecordAssistanceBody = z.infer<typeof recordAssistanceBodySchema>;

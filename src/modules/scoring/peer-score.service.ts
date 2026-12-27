@@ -8,9 +8,9 @@ import {
 	clamp,
 	diffCalendarDays,
 	normalizeFloat,
-	parseNumeric,
 	type PeerScoreCalculationResult,
 	type PracticeCreditsPayload,
+	parseNumeric,
 	type ScoringWeightsPayload,
 	toDhakaDateString,
 } from "./scoring.types.js";
@@ -192,6 +192,7 @@ export function calculatePeerScore(
 			interview.interviewType === "peer" &&
 			interview.careerTrackId === trackId &&
 			interview.status === "completed" &&
+			interview.isScored !== false &&
 			(interview.candidateUserId === userId ||
 				interview.interviewerUserId === userId),
 	);
@@ -302,7 +303,10 @@ export function calculatePeerScore(
 			return true;
 		}
 		const interview = interviewById.get(item.scorecard.interviewId);
-		return !interview || interview.status === "completed";
+		return (
+			!interview ||
+			(interview.status === "completed" && interview.isScored !== false)
+		);
 	});
 
 	// Enforce anti-collusion rule: max N scored interviews with same partner in 28-day window (Doc §5.9)
@@ -372,7 +376,10 @@ export function calculatePeerScore(
 			return true;
 		}
 		const interview = interviewById.get(item.scorecard.interviewId);
-		return !interview || interview.status === "completed";
+		return (
+			!interview ||
+			(interview.status === "completed" && interview.isScored !== false)
+		);
 	});
 
 	const recentContributionScorecards = effectiveInterviewerScorecards.slice(

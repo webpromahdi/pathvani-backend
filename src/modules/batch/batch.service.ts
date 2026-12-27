@@ -38,7 +38,7 @@ import type {
 	UpdateBatchInput,
 } from "./batch.validation.js";
 
-export const SQUAD_ROOM_AVAILABLE = false as const;
+export const SQUAD_ROOM_AVAILABLE = true as const;
 
 const DEFAULT_AUTO_BATCH_CAPACITY = 60;
 const ACTIVE_BATCH_REUSE_STATUSES: ReadonlySet<Batch["status"]> = new Set([
@@ -148,7 +148,7 @@ export interface LearnerBatchView {
 	endDate: string | null;
 	joinedAt: Date | null;
 	cycleDurationDays: number;
-	squadRoomAvailable: false;
+	squadRoomAvailable: boolean;
 }
 
 interface PgUniqueError {

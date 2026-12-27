@@ -18,6 +18,7 @@ import { configurationRoutes } from "./modules/configuration/configuration.route
 import { diagnoseRoutes } from "./modules/diagnose/diagnose.routes.js";
 import { enrollmentRoutes } from "./modules/enrollment/enrollment.routes.js";
 import { learnerRoutes } from "./modules/enrollment/learner.routes.js";
+import { interviewRoutes } from "./modules/interview/interview.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { scoringRoutes } from "./modules/scoring/scoring.routes.js";
 import { sprintRoutes } from "./modules/sprint/sprint.routes.js";
@@ -78,7 +79,17 @@ app.use(
 );
 
 app.use(cookieParser());
-app.use(express.json({ limit: "1mb" }));
+app.use(
+	express.json({
+		limit: "1mb",
+		type: ["application/json", "application/webhook+json"],
+		verify: (req, _res, buf) => {
+			if (req.url?.startsWith("/api/v1/interviews/webhooks/livekit")) {
+				(req as Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+			}
+		},
+	}),
+);
 app.use(express.urlencoded({ extended: true }));
 app.use(passport.initialize());
 
@@ -103,6 +114,7 @@ app.use("/api/v1/diagnose", diagnoseRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/sprints", sprintRoutes);
 app.use("/api/v1/career-quest", careerQuestRoutes);
+app.use("/api/v1/interviews", interviewRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
