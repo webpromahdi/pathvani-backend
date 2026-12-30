@@ -37,6 +37,8 @@ export const configTypeEnum = pgEnum("config_type", [
 	"pause_limits",
 	"practice_credits",
 	"career_quest_rules",
+	"mentor_compensation",
+	"admin_notification_rules",
 ]);
 
 export const ledgerEventTypeEnum = pgEnum("ledger_event_type", [

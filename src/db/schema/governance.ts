@@ -1,11 +1,13 @@
 import { sql } from "drizzle-orm";
 import {
+	boolean,
 	index,
 	jsonb,
 	pgEnum,
 	pgTable,
 	text,
 	timestamp,
+	uniqueIndex,
 	uuid,
 	varchar,
 } from "drizzle-orm/pg-core";
@@ -22,7 +24,15 @@ export const reviewRequestTypeEnum = pgEnum("review_request_type", [
 	"job_report",
 	"user_report",
 	"payment_risk_review",
+	"technical_issue",
+	"content_moderation",
+	"fraud_investigation",
 ]);
+
+export const adminNotificationSeverityEnum = pgEnum(
+	"admin_notification_severity",
+	["info", "warning", "critical"],
+);
 
 export const reviewRequestStatusEnum = pgEnum("review_request_status", [
 	"open",
@@ -106,7 +116,58 @@ export const auditLogs = pgTable(
 	],
 );
 
+export const adminNotifications = pgTable(
+	"admin_notifications",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		// Null means broadcast to all Platform Admins; set UUID targets a specific Platform Admin.
+		recipientUserId: uuid("recipient_user_id").references(() => users.id, {
+			onDelete: "cascade",
+		}),
+		severity: adminNotificationSeverityEnum("severity")
+			.default("info")
+			.notNull(),
+		category: varchar("category", { length: 64 }).notNull(),
+		title: varchar("title", { length: 200 }).notNull(),
+		message: text("message").notNull(),
+		targetType: varchar("target_type", { length: 64 }),
+		targetId: uuid("target_id"),
+		dedupeKey: varchar("dedupe_key", { length: 160 }),
+		metadata: jsonb("metadata")
+			.$type<Record<string, unknown>>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
+		isRead: boolean("is_read").default(false).notNull(),
+		readAt: timestamp("read_at", { withTimezone: true }),
+		readByUserId: uuid("read_by_user_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
+		...timestamps,
+	},
+	(table) => [
+		uniqueIndex("admin_notifications_dedupe_key_unique")
+			.on(table.dedupeKey)
+			.where(sql`${table.dedupeKey} IS NOT NULL`),
+		index("admin_notifications_read_severity_created_idx").on(
+			table.isRead,
+			table.severity,
+			table.createdAt,
+		),
+		index("admin_notifications_recipient_read_idx").on(
+			table.recipientUserId,
+			table.isRead,
+		),
+		index("admin_notifications_target_idx").on(
+			table.targetType,
+			table.targetId,
+		),
+		index("admin_notifications_read_by_idx").on(table.readByUserId),
+	],
+);
+
 export type ReviewRequest = typeof reviewRequests.$inferSelect;
 export type NewReviewRequest = typeof reviewRequests.$inferInsert;
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type NewAuditLog = typeof auditLogs.$inferInsert;
+export type AdminNotification = typeof adminNotifications.$inferSelect;
+export type NewAdminNotification = typeof adminNotifications.$inferInsert;

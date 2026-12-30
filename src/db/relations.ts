@@ -9,7 +9,11 @@ import {
 } from "./schema/career-track.js";
 import { diagnosticReports } from "./schema/diagnose.js";
 import { enrollments } from "./schema/enrollment.js";
-import { auditLogs, reviewRequests } from "./schema/governance.js";
+import {
+	adminNotifications,
+	auditLogs,
+	reviewRequests,
+} from "./schema/governance.js";
 import {
 	interviewIssueReports,
 	mockInterviews,
@@ -902,3 +906,19 @@ export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
 		references: [users.id],
 	}),
 }));
+
+export const adminNotificationsRelations = relations(
+	adminNotifications,
+	({ one }) => ({
+		recipient: one(users, {
+			fields: [adminNotifications.recipientUserId],
+			references: [users.id],
+			relationName: "received_admin_notifications",
+		}),
+		readBy: one(users, {
+			fields: [adminNotifications.readByUserId],
+			references: [users.id],
+			relationName: "read_admin_notifications",
+		}),
+	}),
+);

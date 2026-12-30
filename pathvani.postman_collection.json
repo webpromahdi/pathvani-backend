@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "a7f3c8e2-4b91-4d3a-9c56-8e2f1a7b3d90",
 		"name": "Pathvani Backend API",
-		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, Diagnose, Payments & 3-Month Pass via SSLCommerz + Sandbox, and Sprint — Weekly Preparation Plan & Pauses). Import into Postman — uses collection variables `baseUrl` (`http://localhost:5000/api/v1`) and `accessToken` (auto-saved on Verify Email, Login, Refresh Token, and Accept Invite).",
+		"description": "Pathvani Backend REST API collection (Health, Auth, Audit Logs, Configurations, Users, Career Tracks / Skill Nodes / Role Knowledge Packs, Batches, Enrollments, AI Gateway, Scoring Engine & Score Ledger, Diagnose, Payments & 3-Month Pass via SSLCommerz + Sandbox, Sprint, Interviews, and Platform Admin Dashboard Screens 1-8).",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -78,6 +78,56 @@
 		},
 		{
 			"key": "pauseReviewRequestId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "squadId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "peerRoomId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "interviewId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "issueReportId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "chunkId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "missionId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "reviewRequestId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "passportId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "notificationId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "mentorUserId",
 			"value": "",
 			"type": "string"
 		}
@@ -4237,6 +4287,2898 @@
 						"description": "Platform Admin only. Approves or rejects an `extended_pause` review request (audit-logged). On approval, suspends Skill Freshness decay and excludes approved days from Consistency calculations, recalculates scores & Streak, and never extends the 3-Month Pass expiry date."
 					},
 					"response": []
+				}
+			]
+		},
+		{
+			"name": "Platform Admin Dashboard (Screens 1-8)",
+			"description": "Complete Platform Admin Dashboard API suite covering Overview, Users & Mentors, Batches Analytics, Interviews & Squads, Tracks & Content, Reviews & Passports, Payments & Mentor Payouts, and Settings & Notifications.",
+			"item": [
+				{
+					"name": "1. Overview",
+					"item": [
+						{
+							"name": "Dashboard Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/overview/summary",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"overview",
+										"summary"
+									]
+								},
+								"description": "Platform-wide KPIs (learners, active passes, batches, calibrated mentors, today's interviews, pending reviews, 30-day revenue)."
+							},
+							"response": []
+						},
+						{
+							"name": "Active Learners by Career Track",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/overview/active-learners-by-track",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"overview",
+										"active-learners-by-track"
+									]
+								},
+								"description": "Breakdown of free, active paid, expired learners, mock unlock counts, and average scores per Career Track."
+							},
+							"response": []
+						},
+						{
+							"name": "Enrollment Trends",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/overview/enrollment-trends?days=30&granularity=day",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"overview",
+										"enrollment-trends"
+									],
+									"query": [
+										{
+											"key": "days",
+											"value": "30",
+											"disabled": false
+										},
+										{
+											"key": "granularity",
+											"value": "day",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Asia/Dhaka daily or weekly time series of new enrollments, completed diagnostics, and paid pass activations."
+							},
+							"response": []
+						},
+						{
+							"name": "Today's Interviews",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/overview/todays-interviews",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"overview",
+										"todays-interviews"
+									]
+								},
+								"description": "Today's scheduled, live, and completed Peer Interview Rooms and Professional Mock Interviews."
+							},
+							"response": []
+						},
+						{
+							"name": "Pending Reviews Overview",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/overview/pending-reviews?limit=10",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"overview",
+										"pending-reviews"
+									],
+									"query": [
+										{
+											"key": "limit",
+											"value": "10",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Counts of open/in-review tickets by type and oldest pending items."
+							},
+							"response": []
+						},
+						{
+							"name": "Administrative Attention Items",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/overview/attention-items",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"overview",
+										"attention-items"
+									]
+								},
+								"description": "Actionable alerts for near-full batches, expiring mentor calibrations, risk-held payments, open technical issues, and failed AI runs."
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "2. Users & Mentors",
+					"item": [
+						{
+							"name": "Get User Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/users/{{userId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"users",
+										"{{userId}}"
+									]
+								},
+								"description": "Detailed user profile, enrollments, mentor profile record, and recent audit activity."
+							},
+							"response": []
+						},
+						{
+							"name": "Get Learner Details & Progress",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/users/{{userId}}/learner-progress",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"users",
+										"{{userId}}",
+										"learner-progress"
+									]
+								},
+								"description": "360-degree learner progress across enrollments, diagnostic report, Skill Map summary, interviews, pauses, passports, and payments."
+							},
+							"response": []
+						},
+						{
+							"name": "Resend User Invitation",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/users/{{userId}}/resend-invite",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"users",
+										"{{userId}}",
+										"resend-invite"
+									]
+								},
+								"description": "Rotates invite token & 7-day expiry and resends invitation email for pending_invite Mentor or Admin accounts."
+							},
+							"response": []
+						},
+						{
+							"name": "Revoke User Sessions",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/users/{{userId}}/revoke-sessions",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"users",
+										"{{userId}}",
+										"revoke-sessions"
+									]
+								},
+								"description": "Immediately revokes all active JWT and refresh sessions for a user.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"reason\": \"Security verification requested by Platform Admin.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Mentors",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/mentors?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"mentors"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": false
+										},
+										{
+											"key": "limit",
+											"value": "20",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Filterable Mentor directory with screening status, calibration status, tracks, slots, and completed interview counts."
+							},
+							"response": []
+						},
+						{
+							"name": "Get Mentor Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/mentors/{{mentorUserId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"mentors",
+										"{{mentorUserId}}"
+									]
+								},
+								"description": "Full mentor profile, screening/calibration state, calibration history, availability slots, recent interviews, and payouts."
+							},
+							"response": []
+						},
+						{
+							"name": "List Mentor Calibrations",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/mentors/{{mentorUserId}}/calibrations",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"mentors",
+										"{{mentorUserId}}",
+										"calibrations"
+									]
+								},
+								"description": "Chronological calibration scorecard history for a mentor."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Mentor Screening",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/mentors/{{mentorUserId}}/screening",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"mentors",
+										"{{mentorUserId}}",
+										"screening"
+									]
+								},
+								"description": "Approves, rejects, or suspends mentor screening and syncs mentor_profiles.isActive.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"screeningStatus\": \"approved\",\n  \"note\": \"Verified credentials and passed trial mock interview.\",\n  \"weeklyCapacity\": 6\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Upsert Mentor Profile (Reused)",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/interviews/admin/mentors/{{mentorUserId}}/profile",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"interviews",
+										"admin",
+										"mentors",
+										"{{mentorUserId}}",
+										"profile"
+									]
+								},
+								"description": "Creates or updates mentor specialization tracks, weekly capacity, and profile metadata.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"approvedTrackIds\": [\n    \"{{careerTrackId}}\"\n  ],\n  \"weeklyCapacity\": 6,\n  \"isActive\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Record Mentor Calibration (Reused)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/interviews/admin/mentors/{{mentorUserId}}/calibration",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"interviews",
+										"admin",
+										"mentors",
+										"{{mentorUserId}}",
+										"calibration"
+									]
+								},
+								"description": "Records an append-only calibration scorecard and sets calibration validity window.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"isCalibrated\": true,\n  \"validityMonths\": 6,\n  \"criteriaScores\": [\n    {\n      \"criterionKey\": \"rubric_alignment\",\n      \"criterionName\": \"Rubric Alignment\",\n      \"level\": 4,\n      \"weight\": 1\n    }\n  ],\n  \"assessmentNote\": \"Strong alignment with approved reference evaluation.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Platform Admins",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/admins",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"admins"
+									]
+								},
+								"description": "Lists Platform Admin accounts with status and session metadata."
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "3. Batches Analytics",
+					"item": [
+						{
+							"name": "Batch Membership & Capacity",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/batches/{{batchId}}/members?page=1&limit=20&sortBy=readinessScore&sortOrder=desc",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"batches",
+										"{{batchId}}",
+										"members"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": false
+										},
+										{
+											"key": "limit",
+											"value": "20",
+											"disabled": false
+										},
+										{
+											"key": "sortBy",
+											"value": "readinessScore",
+											"disabled": false
+										},
+										{
+											"key": "sortOrder",
+											"value": "desc",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Paginated, searchable, sortable Batch member roster with capacity utilization."
+							},
+							"response": []
+						},
+						{
+							"name": "Batch Progress Analytics",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/batches/{{batchId}}/analytics/progress",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"batches",
+										"{{batchId}}",
+										"analytics",
+										"progress"
+									]
+								},
+								"description": "Batch onboarding, diagnostic completion, weekly active rate, score averages, and gate unlocks."
+							},
+							"response": []
+						},
+						{
+							"name": "Batch Skill-Gap Heatmap",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/batches/{{batchId}}/analytics/skill-gap-heatmap",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"batches",
+										"{{batchId}}",
+										"analytics",
+										"skill-gap-heatmap"
+									]
+								},
+								"description": "Skill status distribution across Batch learners with assessed-only mean mastery."
+							},
+							"response": []
+						},
+						{
+							"name": "Batch Career Quest Progress",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/batches/{{batchId}}/analytics/career-quest",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"batches",
+										"{{batchId}}",
+										"analytics",
+										"career-quest"
+									]
+								},
+								"description": "Mission completions, independent vs. assisted ratio, checkpoint pass rates, and review queue totals."
+							},
+							"response": []
+						},
+						{
+							"name": "Batch Readiness Distribution",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/batches/{{batchId}}/analytics/readiness-distribution",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"batches",
+										"{{batchId}}",
+										"analytics",
+										"readiness-distribution"
+									]
+								},
+								"description": "Pre-Mentor (0-60) and Readiness (0-100) histograms evaluated against active unlock_thresholds."
+							},
+							"response": []
+						},
+						{
+							"name": "Batch Learners Requiring Support",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/batches/{{batchId}}/learners-requiring-support",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"batches",
+										"{{batchId}}",
+										"learners-requiring-support"
+									]
+								},
+								"description": "Identifies at-risk learners with explicit reason codes and risk scores."
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "4. Interviews & Squads",
+					"item": [
+						{
+							"name": "List Squad Rooms",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/squads",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"squads"
+									]
+								},
+								"description": "Lists Admin-created <=6 member Squad Rooms by Batch."
+							},
+							"response": []
+						},
+						{
+							"name": "Create Squad Room",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/squads",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"squads"
+									]
+								},
+								"description": "Creates a new Squad Room inside an active/open Batch (maxMembers 2-6).",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"batchId\": \"{{batchId}}\",\n  \"name\": \"Squad Alpha\",\n  \"maxMembers\": 6\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Squad Room Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/squads/{{squadId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"squads",
+										"{{squadId}}"
+									]
+								},
+								"description": "Returns Squad Room metadata and enrolled member roster."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Squad Room",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/squads/{{squadId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"squads",
+										"{{squadId}}"
+									]
+								},
+								"description": "Updates Squad Room name, maxMembers, or status.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"status\": \"open\",\n  \"maxMembers\": 6\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Peer Interview Rooms",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/peer-rooms",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"peer-rooms"
+									]
+								},
+								"description": "Paginated list of scheduled & private Peer Interview Rooms with join/ready counts."
+							},
+							"response": []
+						},
+						{
+							"name": "Bulk Schedule Peer Rooms",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/peer-rooms/bulk-schedule",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"peer-rooms",
+										"bulk-schedule"
+									]
+								},
+								"description": "Bulk schedules multiple sequential 6-seat Peer Interview Rooms with RKP question banks.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"batchId\": \"{{batchId}}\",\n  \"topicSkillNodeId\": \"{{topicNodeId}}\",\n  \"difficulty\": \"intermediate\",\n  \"startAt\": \"2026-12-31T14:00:00+06:00\",\n  \"roomCount\": 3,\n  \"intervalMinutes\": 45,\n  \"cutoffLeadMinutes\": 2,\n  \"capacity\": 6,\n  \"roomLabelPrefix\": \"Squad Session\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Update / Cancel Peer Room",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/peer-rooms/{{peerRoomId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"peer-rooms",
+										"{{peerRoomId}}"
+									]
+								},
+								"description": "Updates room label/announcement or cancels an unused open room.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"status\": \"cancelled\",\n  \"reason\": \"Rescheduled to next day window.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Peer Room Participants & Attendance",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/peer-rooms/{{peerRoomId}}/participants",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"peer-rooms",
+										"{{peerRoomId}}",
+										"participants"
+									]
+								},
+								"description": "Attendance, lobby readiness, live status, and makeup offers (strips privateObserverNotes)."
+							},
+							"response": []
+						},
+						{
+							"name": "Peer Room Turn Schedule",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/peer-rooms/{{peerRoomId}}/turns",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"peer-rooms",
+										"{{peerRoomId}}",
+										"turns"
+									]
+								},
+								"description": "Turn schedule revisions, pairings, scored flag, and scorecard submission status."
+							},
+							"response": []
+						},
+						{
+							"name": "Peer Interview Live Monitoring",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/peer-monitoring",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"peer-monitoring"
+									]
+								},
+								"description": "Live and upcoming peer rooms, reconnecting states, unscored fallbacks, and open issues."
+							},
+							"response": []
+						},
+						{
+							"name": "List Professional Interviews",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/professional",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"professional"
+									]
+								},
+								"description": "Paginated list of mentor-led Professional Mock Interviews across tracks and mentors."
+							},
+							"response": []
+						},
+						{
+							"name": "Get Professional Interview Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/professional/{{interviewId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"professional",
+										"{{interviewId}}"
+									]
+								},
+								"description": "Full interview record, sanitized scorecards (strips privateDeliveryFeedback), and linked issue reports."
+							},
+							"response": []
+						},
+						{
+							"name": "Issue Technical Failure Redo (From Issue Report)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/technical-issues/{{issueReportId}}/redo",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"technical-issues",
+										"{{issueReportId}}",
+										"redo"
+									]
+								},
+								"description": "Issues a Professional tech_failure_redo or a Peer Makeup Offer from an issue report.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"reason\": \"Verified LiveKit disconnect caused mid-interview interruption.\",\n  \"peerMissingRole\": \"candidate\",\n  \"makeupExpiryDays\": 14\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Peer Participation Analytics",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/analytics/peer-participation?days=28",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"analytics",
+										"peer-participation"
+									],
+									"query": [
+										{
+											"key": "days",
+											"value": "28",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Room completion rates, no-show rates, role-swap volume, and average AI feedback quality."
+							},
+							"response": []
+						},
+						{
+							"name": "Mentor Capacity & Utilization Analytics",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/interviews/analytics/mentor-capacity",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"interviews",
+										"analytics",
+										"mentor-capacity"
+									]
+								},
+								"description": "Doc §9.6 weekly mentor demand vs. calibrated supply and slot utilization per Career Track."
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "5. Tracks & Content",
+					"item": [
+						{
+							"name": "List Track Chapters & Checkpoints",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/tracks/{{careerTrackId}}/chapters",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"tracks",
+										"{{careerTrackId}}",
+										"chapters"
+									]
+								},
+								"description": "Lists all topic chapters with concept counts, mission counts, and checkpoint requirements."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Chapter Checkpoint Config",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/tracks/{{careerTrackId}}/chapters/{{topicNodeId}}/checkpoint",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"tracks",
+										"{{careerTrackId}}",
+										"chapters",
+										"{{topicNodeId}}",
+										"checkpoint"
+									]
+								},
+								"description": "Updates isCheckpointRequired on topic node and passThreshold/estimatedMinutes on chapter checkpoints.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"isCheckpointRequired\": true,\n  \"passThreshold\": 70,\n  \"estimatedMinutes\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Role Knowledge Pack Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/packs/{{packId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"packs",
+										"{{packId}}"
+									]
+								},
+								"description": "Returns RKP metadata, scoring guide, skill weights, provenance, and chunk/token stats by sectionType."
+							},
+							"response": []
+						},
+						{
+							"name": "Validate RKP Markdown (Dry Run)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/packs/validate",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"packs",
+										"validate"
+									]
+								},
+								"description": "Dry-run parser and validator for raw Role Knowledge Pack Markdown without DB writes.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"markdown\": \"# Role Knowledge Pack — Example\\n...\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Import Versioned RKP Markdown",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/packs/import",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"packs",
+										"import"
+									]
+								},
+								"description": "Atomically parses and ingests a versioned Role Knowledge Pack (rejects mutating approved versions).",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"markdown\": \"# Role Knowledge Pack — Example\\n...\",\n  \"category\": \"Software Engineering\",\n  \"packStatus\": \"draft\",\n  \"activatePack\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Question Bank",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/questions?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"questions"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": false
+										},
+										{
+											"key": "limit",
+											"value": "20",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Paginated, searchable Question Bank (`role_knowledge_chunks` where section_type='interview_question')."
+							},
+							"response": []
+						},
+						{
+							"name": "Create Question Bank Item (Draft Pack)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/packs/{{packId}}/questions",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"packs",
+										"{{packId}}",
+										"questions"
+									]
+								},
+								"description": "Adds an interview question chunk to a draft/reviewed Role Knowledge Pack.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"externalCode\": \"Q-FE-101\",\n  \"title\": \"Explain React hydration mismatches\",\n  \"content\": \"Question (Conceptual): Why do hydration mismatches occur in SSR React apps and how do you resolve them?\\nReference Answer: Hydration mismatches occur when server-rendered HTML differs from the initial client render tree...\",\n  \"difficulty\": \"intermediate\",\n  \"roleRelevance\": \"essential\",\n  \"questionCategory\": \"Conceptual\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Update Question Bank Item (Draft Pack)",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/packs/{{packId}}/questions/{{chunkId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"packs",
+										"{{packId}}",
+										"questions",
+										"{{chunkId}}"
+									]
+								},
+								"description": "Updates an interview question inside a draft/reviewed Role Knowledge Pack.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"difficulty\": \"advanced\",\n  \"reviewStatus\": \"reviewed\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Track Scoring Guide",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/tracks/{{careerTrackId}}/scoring-guide",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"tracks",
+										"{{careerTrackId}}",
+										"scoring-guide"
+									]
+								},
+								"description": "Returns the active (or latest) Scoring Guide, skill weights, and must-have skills for a Career Track."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Pack Scoring Guide (Draft Pack)",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/packs/{{packId}}/scoring-guide",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"packs",
+										"{{packId}}",
+										"scoring-guide"
+									]
+								},
+								"description": "Updates 4-level Scoring Guide rubric on a mutable draft/reviewed Role Knowledge Pack.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"scoringGuide\": {\n    \"levels\": [\n      {\n        \"level\": 1,\n        \"label\": \"Insufficient\",\n        \"normalizedScore\": 0,\n        \"description\": \"Major gaps\"\n      },\n      {\n        \"level\": 2,\n        \"label\": \"Developing\",\n        \"normalizedScore\": 33.33,\n        \"description\": \"Partial understanding\"\n      },\n      {\n        \"level\": 3,\n        \"label\": \"Proficient\",\n        \"normalizedScore\": 66.67,\n        \"description\": \"Accurate reasoning\"\n      },\n      {\n        \"level\": 4,\n        \"label\": \"Advanced\",\n        \"normalizedScore\": 100,\n        \"description\": \"Production judgment\"\n      }\n    ],\n    \"criteria\": [\n      {\n        \"key\": \"technical_accuracy\",\n        \"name\": \"Technical Accuracy\",\n        \"weight\": 1,\n        \"observableBehaviors\": [\n          \"Correctly explains core mechanics\"\n        ]\n      }\n    ],\n    \"feedbackRequirements\": [\n      \"Provide one strength and one improvement point\"\n    ]\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get AI Mission Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/missions/{{missionId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"missions",
+										"{{missionId}}"
+									]
+								},
+								"description": "Full admin view of a Quest Mission with challenges, generation metadata, and attempt stats."
+							},
+							"response": []
+						},
+						{
+							"name": "List AI Mission Generations",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/content/mission-generations",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"content",
+										"mission-generations"
+									]
+								},
+								"description": "Paginated AI mission generation pipeline history and failure tracking."
+							},
+							"response": []
+						},
+						{
+							"name": "List Admin Missions (Reused)",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/career-quest/admin/missions",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"career-quest",
+										"admin",
+										"missions"
+									]
+								},
+								"description": "Filterable list of Career Quest missions by track, type, reviewStatus, and validationStatus."
+							},
+							"response": []
+						},
+						{
+							"name": "Review / Publish AI Mission (Reused)",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/career-quest/admin/missions/{{missionId}}/review",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"career-quest",
+										"admin",
+										"missions",
+										"{{missionId}}",
+										"review"
+									]
+								},
+								"description": "Approves, marks reviewed, or archives an AI-generated Quest Mission.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"reviewStatus\": \"approved\",\n  \"reviewNote\": \"Verified RKP grounding and answer rubrics.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "6. Reviews, Fraud & Passports",
+					"item": [
+						{
+							"name": "Centralized Review Queue",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": false
+										},
+										{
+											"key": "limit",
+											"value": "20",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Unified admin review queue across mentor screening, score disputes, extended pauses, technical issues, moderation, fraud, and payment risk."
+							},
+							"response": []
+						},
+						{
+							"name": "Review Evidence & Decision History",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/{{reviewRequestId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"{{reviewRequestId}}"
+									]
+								},
+								"description": "Returns full review ticket, sanitized target snapshot, and chronological audit_logs trail."
+							},
+							"response": []
+						},
+						{
+							"name": "Assign Review Request",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/{{reviewRequestId}}/assign",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"{{reviewRequestId}}",
+										"assign"
+									]
+								},
+								"description": "Assigns/claims an open review ticket and transitions it to in_review.",
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Resolve Scorecard Dispute (Reused)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/interviews/admin/disputes/{{reviewRequestId}}/resolve",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"interviews",
+										"admin",
+										"disputes",
+										"{{reviewRequestId}}",
+										"resolve"
+									]
+								},
+								"description": "Dismisses a dispute or appends a superseding Scorecard + Score Ledger correction.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"decision\": \"dismiss\",\n  \"resolutionNote\": \"Reviewed rubric alignment; original scoring stands.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Technical Issues",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/technical-issues",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"technical-issues"
+									]
+								},
+								"description": "Paginated list of reported interview technical/conduct/question issues."
+							},
+							"response": []
+						},
+						{
+							"name": "Resolve Technical Issue",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/technical-issues/{{issueReportId}}/resolve",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"technical-issues",
+										"{{issueReportId}}",
+										"resolve"
+									]
+								},
+								"description": "Dismisses, marks reviewed, or issues a redo/makeup offer for an interview issue report.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"decision\": \"mark_reviewed\",\n  \"resolutionNote\": \"Investigated disconnect log and logged advisory note.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Create Content Moderation Ticket",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/content-moderation",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"content-moderation"
+									]
+								},
+								"description": "Flags a quest_mission or role_knowledge_chunk for moderation.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"targetType\": \"quest_mission\",\n  \"targetId\": \"{{missionId}}\",\n  \"reason\": \"Needs technical review for framework version currency.\",\n  \"severity\": \"medium\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Resolve Content Moderation Ticket",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/content-moderation/{{reviewRequestId}}/resolve",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"content-moderation",
+										"{{reviewRequestId}}",
+										"resolve"
+									]
+								},
+								"description": "Approves, archives flagged content, or rejects the moderation report.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"decision\": \"archive_content\",\n  \"resolutionNote\": \"Archived pending updated RKP v2 import.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Fraud & Anti-Collusion Alerts",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/fraud-alerts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"fraud-alerts"
+									]
+								},
+								"description": "Automated reciprocal high peer rating alerts, risk-held payments, and open fraud investigations."
+							},
+							"response": []
+						},
+						{
+							"name": "Open Fraud Investigation",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/fraud-investigations",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"fraud-investigations"
+									]
+								},
+								"description": "Creates a formal fraud_investigation case targeting a user account.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"targetUserId\": \"{{userId}}\",\n  \"category\": \"peer_collusion\",\n  \"reason\": \"Repeated mutual 100% peer scorecards detected over 14 days.\",\n  \"evidenceRefs\": [\n    \"pair-alert-001\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Resolve Fraud Investigation",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/reviews/fraud-investigations/{{reviewRequestId}}/resolve",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"reviews",
+										"fraud-investigations",
+										"{{reviewRequestId}}",
+										"resolve"
+									]
+								},
+								"description": "Dismisses or confirms fraud with optional user suspension, passport revocation, or practice credit adjustment.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"decision\": \"dismiss\",\n  \"resolutionNote\": \"Independent assessments confirmed legitimate skill level.\",\n  \"action\": \"none\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Readiness Passports",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/passports",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"passports"
+									]
+								},
+								"description": "Paginated list of issued Readiness Passports filterable by status, track, user, or code."
+							},
+							"response": []
+						},
+						{
+							"name": "Revoke Readiness Passport",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/passports/{{passportId}}/revoke",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"passports",
+										"{{passportId}}",
+										"revoke"
+									]
+								},
+								"description": "Revokes an invalid or fraudulent Readiness Passport (never deleted; audit-logged under credential_revocation).",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revocationReason\": \"Revoked due to confirmed identity/assessment fraud.\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "7. Payments, Revenue & Mentor Payouts",
+					"item": [
+						{
+							"name": "Financial Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/financial-summary",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"financial-summary"
+									]
+								},
+								"description": "All-time and current-month gross pass revenue, refunds, mentor payouts, net revenue, and operational payment queues."
+							},
+							"response": []
+						},
+						{
+							"name": "Revenue Analytics",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/revenue-analytics?days=30&granularity=day",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"revenue-analytics"
+									],
+									"query": [
+										{
+											"key": "days",
+											"value": "30",
+											"disabled": false
+										},
+										{
+											"key": "granularity",
+											"value": "day",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Time-series revenue/refunds/payouts in Asia/Dhaka plus breakdown by payment provider and Career Track."
+							},
+							"response": []
+						},
+						{
+							"name": "List Subscriptions & Passes",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/subscriptions?page=1&limit=20&passState=all",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"subscriptions"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": false
+										},
+										{
+											"key": "limit",
+											"value": "20",
+											"disabled": false
+										},
+										{
+											"key": "passState",
+											"value": "all",
+											"disabled": false
+										}
+									]
+								},
+								"description": "Paginated paid-pass enrollments filterable by active, expiring_soon, or expired state."
+							},
+							"response": []
+						},
+						{
+							"name": "List Refund Requests Queue",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/refunds",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"refunds"
+									]
+								},
+								"description": "Lists pending, approved, and rejected 3-Month Pass refund requests."
+							},
+							"response": []
+						},
+						{
+							"name": "Get Subscription Pricing",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/subscription-pricing",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"subscription-pricing"
+									]
+								},
+								"description": "Reads active versioned 3-Month Pass pricing & service terms."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Subscription Pricing",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/subscription-pricing",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"subscription-pricing"
+									]
+								},
+								"description": "Publishes a new versioned subscription_plans configuration.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"payload\": {\n    \"threeMonthPass\": {\n      \"planName\": \"3-Month Pass\",\n      \"durationMonths\": 3,\n      \"durationDays\": 90,\n      \"pricePoisha\": 299900,\n      \"currency\": \"BDT\",\n      \"isIllustrative\": false,\n      \"maxProInterviewsTotal\": 13,\n      \"maxProInterviewsPerWeek\": 1,\n      \"interviewDurationMinutes\": 10,\n      \"refundCutoffCompletedProInterviews\": 3\n    }\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Mentor Payout Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/mentor-payouts/summary",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"mentor-payouts",
+										"summary"
+									]
+								},
+								"description": "Unsettled completed interview counts, quality bonuses, dispute deductions, and net payable BDT per mentor."
+							},
+							"response": []
+						},
+						{
+							"name": "List Mentor Payouts",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/mentor-payouts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"mentor-payouts"
+									]
+								},
+								"description": "Paginated historical mentor_payout transactions."
+							},
+							"response": []
+						},
+						{
+							"name": "Create / Record Mentor Payout",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/payments/mentor-payouts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"payments",
+										"mentor-payouts"
+									]
+								},
+								"description": "Settles all unsettled completed qualifying interviews for a mentor with advisory-lock double-payout protection.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"mentorUserId\": \"{{mentorUserId}}\",\n  \"provider\": \"bkash\",\n  \"note\": \"Monthly staged mentor payout settlement.\",\n  \"markCompletedImmediately\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "8. Settings & Notifications",
+					"item": [
+						{
+							"name": "Get Scoring Configuration",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/scoring",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"scoring"
+									]
+								},
+								"description": "Active versioned scoring_weights and freshness_rules."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Scoring Configuration",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/scoring",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"scoring"
+									]
+								},
+								"description": "Publishes new versioned scoring_weights and/or freshness_rules.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"freshnessRules\": {\n    \"gracePeriodDays\": 21,\n    \"dailyDecayPercent\": 1,\n    \"floorRatioOfBestScore\": 0.8,\n    \"restoreOnPassScoreMin\": 70\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Eligibility & Unlock Thresholds",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/thresholds",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"thresholds"
+									]
+								},
+								"description": "Active versioned unlock_thresholds (51/60 Pre-Mentor, 95/90 Verified Jobs, Passport validity)."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Eligibility & Unlock Thresholds",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/thresholds",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"thresholds"
+									]
+								},
+								"description": "Publishes a new versioned unlock_thresholds configuration.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"unlockThresholds\": {\n    \"mockInterviewMinPreMentorScore\": 51,\n    \"mockInterviewRequireAllCheckpoints\": true,\n    \"passportMinQualifyingInterviews\": 3,\n    \"passportValidityMonths\": 12,\n    \"verifiedJobsInitialReadinessScore\": 95,\n    \"verifiedJobsContinuedReadinessScore\": 90,\n    \"verifiedJobsMinQualifyingInterviews\": 3,\n    \"mentorScoreValidityMonths\": 12,\n    \"mentorAssessmentLevels\": {\n      \"proficientMin\": 60,\n      \"jobReadyMin\": 80\n    }\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Preparation & Interview Rules",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/rules",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"rules"
+									]
+								},
+								"description": "Active pause_limits, practice_credits, career_quest_rules, xp_caps, ai_limits, mentor_compensation, and admin_notification_rules."
+							},
+							"response": []
+						},
+						{
+							"name": "Update Preparation & Interview Rules",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/rules",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"rules"
+									]
+								},
+								"description": "Publishes new versioned rule configurations.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"adminNotificationRules\": {\n    \"batchCapacityWarningPercent\": 85,\n    \"mentorCalibrationExpiryLeadDays\": 14,\n    \"reviewQueueSlaHours\": 48,\n    \"enableFraudSignalAlerts\": true,\n    \"enablePaymentRiskAlerts\": true,\n    \"enableTechnicalIssueAlerts\": true\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Configuration Version History",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/version-history",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"version-history"
+									]
+								},
+								"description": "Paginated version lineage across all configurations enriched with publisher identity."
+							},
+							"response": []
+						},
+						{
+							"name": "Roles & Permissions Matrix",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/roles-permissions",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"roles-permissions"
+									]
+								},
+								"description": "Canonical RBAC capabilities matrix and active/suspended user counts per role."
+							},
+							"response": []
+						},
+						{
+							"name": "Audit Logs Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/audit-logs/summary",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"audit-logs",
+										"summary"
+									]
+								},
+								"description": "7-day audit log counts by category plus recent security/score_correction/credential_revocation events."
+							},
+							"response": []
+						},
+						{
+							"name": "List Administrative Notifications",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/notifications",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"notifications"
+									]
+								},
+								"description": "Paginated administrative notifications with unread count."
+							},
+							"response": []
+						},
+						{
+							"name": "Sync Administrative Notifications",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/notifications/sync",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"notifications",
+										"sync"
+									]
+								},
+								"description": "Idempotently persists active platform attention items into admin_notifications."
+							},
+							"response": []
+						},
+						{
+							"name": "Mark Notification Read",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/notifications/{{notificationId}}/read",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"notifications",
+										"{{notificationId}}",
+										"read"
+									]
+								},
+								"description": "Marks a single administrative notification as read."
+							},
+							"response": []
+						},
+						{
+							"name": "Mark All Notifications Read",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/admin/settings/notifications/read-all",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"admin",
+										"settings",
+										"notifications",
+										"read-all"
+									]
+								},
+								"description": "Marks all unread administrative notifications as read."
+							},
+							"response": []
+						}
+					]
 				}
 			]
 		}
