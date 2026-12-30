@@ -19,7 +19,7 @@ import {
 	users,
 } from "../../db/schema/auth.js";
 import { batches } from "../../db/schema/batch.js";
-import { careerTracks } from "../../db/schema/career-track.js";
+import { careerTracks, skillNodes } from "../../db/schema/career-track.js";
 import { diagnosticReports } from "../../db/schema/diagnose.js";
 import { enrollments } from "../../db/schema/enrollment.js";
 import { auditLogs, reviewRequests } from "../../db/schema/governance.js";
@@ -209,8 +209,18 @@ export async function getLearnerDetailsAndProgressAdmin(
 		.orderBy(desc(enrollments.updatedAt));
 
 	const enrollmentIds = enrollmentRows.map((r) => r.enrollment.id);
+	const enrolledTrackIds = Array.from(
+		new Set(enrollmentRows.map((r) => r.enrollment.careerTrackId)),
+	);
 
-	const [diagRows, pauseRows, interviewCounts, passportRows, paymentRows] =
+	const [
+		diagRows,
+		pauseRows,
+		interviewCounts,
+		passportRows,
+		paymentRows,
+		trackSkillRows,
+	] =
 		enrollmentIds.length > 0
 			? await Promise.all([
 					db
@@ -271,8 +281,24 @@ export async function getLearnerDetailsAndProgressAdmin(
 						.from(payments)
 						.where(inArray(payments.enrollmentId, enrollmentIds))
 						.orderBy(desc(payments.createdAt)),
+					enrolledTrackIds.length > 0
+						? db
+								.select({
+									id: skillNodes.id,
+									careerTrackId: skillNodes.careerTrackId,
+									name: skillNodes.name,
+									sortOrder: skillNodes.sortOrder,
+								})
+								.from(skillNodes)
+								.where(
+									and(
+										inArray(skillNodes.careerTrackId, enrolledTrackIds),
+										eq(skillNodes.nodeType, "skill"),
+									),
+								)
+						: Promise.resolve([]),
 				])
-			: [[], [], [], [], []];
+			: [[], [], [], [], [], []];
 
 	const diagByEnrollment = new Map(diagRows.map((d) => [d.enrollmentId, d]));
 	const pausesByEnrollment = new Map<string, typeof pauseRows>();
@@ -358,6 +384,22 @@ export async function getLearnerDetailsAndProgressAdmin(
 					achievementsCount: (e.achievements ?? []).length,
 				},
 				skillMapSummary: skillStatusCounts,
+				skills: trackSkillRows
+					.filter((sk) => sk.careerTrackId === e.careerTrackId)
+					.sort((a, b) => a.sortOrder - b.sortOrder)
+					.map((sk) => {
+						const entry = e.skillMap?.[sk.id];
+						return {
+							skillNodeId: sk.id,
+							skillName: sk.name,
+							status: entry?.status ?? "not_assessed",
+							masteryScore: Number(entry?.masteryScore ?? 0),
+							freshnessPercent:
+								entry?.freshnessFactor !== undefined
+									? Math.round(Number(entry.freshnessFactor) * 100)
+									: 100,
+						};
+					}),
 				diagnostic: diagByEnrollment.get(e.id) ?? null,
 				interviews: {
 					completedPeerCount: completedPeer,

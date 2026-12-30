@@ -46,6 +46,7 @@ import type {
 	MentorCapacityAnalyticsQuery,
 	PeerParticipationAnalyticsQuery,
 	PendingReviewsOverviewQuery,
+	RecordProInterviewNoShowInput,
 	ResolveContentModerationInput,
 	ResolveFraudInvestigationInput,
 	ResolveTechnicalIssueInput,
@@ -499,6 +500,24 @@ export const adminController = {
 		sendResponse(res, {
 			statusCode: 200,
 			message: "Professional interview details fetched successfully.",
+			data,
+		});
+	},
+
+	recordProfessionalInterviewNoShow: async (
+		req: Request,
+		res: Response,
+	): Promise<void> => {
+		const { interviewId } = req.params as AdminInterviewIdParams;
+		const data =
+			await adminInterviewsService.recordProfessionalInterviewNoShowAdmin(
+				requireAdminId(req),
+				interviewId,
+				req.body as RecordProInterviewNoShowInput,
+			);
+		sendResponse(res, {
+			statusCode: 200,
+			message: "Professional interview no-show recorded successfully.",
 			data,
 		});
 	},

@@ -1,4 +1,15 @@
-import { and, count, desc, eq, inArray, type SQL } from "drizzle-orm";
+import {
+	and,
+	count,
+	desc,
+	eq,
+	ilike,
+	inArray,
+	lte,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import {
 	type User,
@@ -752,6 +763,7 @@ export async function listEnrollmentsAdmin(
 	query: ListEnrollmentsAdminQuery,
 ): Promise<ListEnrollmentsResult> {
 	const db = getDb();
+	const now = new Date();
 	const conditions: SQL[] = [];
 
 	if (query.userId) {
@@ -769,15 +781,64 @@ export async function listEnrollmentsAdmin(
 	if (query.accessTier) {
 		conditions.push(eq(enrollments.accessTier, query.accessTier));
 	}
+	if (query.passState === "free_tier") {
+		conditions.push(eq(enrollments.accessTier, "free"));
+	} else if (query.passState === "active_pass") {
+		conditions.push(
+			and(
+				eq(enrollments.accessTier, "paid_pass"),
+				eq(enrollments.status, "active"),
+				sql`${enrollments.passExpiresAt} > ${now}`,
+				eq(users.status, "active"),
+			) as SQL,
+		);
+	} else if (query.passState === "expiring_soon") {
+		const in14Days = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+		conditions.push(
+			and(
+				eq(enrollments.accessTier, "paid_pass"),
+				eq(enrollments.status, "active"),
+				sql`${enrollments.passExpiresAt} > ${now}`,
+				lte(enrollments.passExpiresAt, in14Days),
+			) as SQL,
+		);
+	} else if (query.passState === "expired") {
+		conditions.push(
+			and(
+				eq(enrollments.accessTier, "paid_pass"),
+				or(
+					eq(enrollments.status, "expired"),
+					sql`${enrollments.passExpiresAt} <= ${now}`,
+				),
+			) as SQL,
+		);
+	} else if (query.passState === "suspended") {
+		conditions.push(eq(users.status, "suspended"));
+	}
+	if (query.search) {
+		const pattern = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
+		const searchCond = or(
+			ilike(users.fullName, pattern),
+			ilike(users.email, pattern),
+		);
+		if (searchCond) {
+			conditions.push(searchCond);
+		}
+	}
 
 	const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 	const offset = (query.page - 1) * query.limit;
 
-	const [countRows, rows] = await Promise.all([
-		db.select({ total: count() }).from(enrollments).where(whereClause),
+	const [countRows, joinedRows] = await Promise.all([
 		db
-			.select()
+			.select({ total: count() })
 			.from(enrollments)
+			.innerJoin(users, eq(enrollments.userId, users.id))
+			.where(whereClause),
+		db
+			.select({ enrollment: enrollments })
+			.from(enrollments)
+			.innerJoin(users, eq(enrollments.userId, users.id))
 			.where(whereClause)
 			.orderBy(desc(enrollments.updatedAt), desc(enrollments.createdAt))
 			.limit(query.limit)
@@ -785,6 +846,7 @@ export async function listEnrollmentsAdmin(
 	]);
 
 	const total = countRows[0]?.total ?? 0;
+	const rows = joinedRows.map((r) => r.enrollment);
 	const items = await enrichEnrollments(rows, true);
 
 	return {

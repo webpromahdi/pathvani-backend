@@ -319,6 +319,16 @@ export const listEnrollmentsAdminQuerySchema = z
 		batchId: z.uuid("Invalid batch ID").optional(),
 		status: z.enum(enrollmentStatusEnum.enumValues).optional(),
 		accessTier: z.enum(accessTierEnum.enumValues).optional(),
+		passState: z
+			.enum([
+				"active_pass",
+				"expiring_soon",
+				"free_tier",
+				"expired",
+				"suspended",
+			])
+			.optional(),
+		search: z.string().trim().min(1).max(160).optional(),
 	})
 	.strict();
 

@@ -5414,6 +5414,38 @@
 							"response": []
 						},
 						{
+							"name": "Record Professional Interview No-Show (Admin)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"party\": \"candidate\",\n  \"reason\": \"Learner did not join within the grace period.\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/admin/interviews/professional/{{interviewId}}/no-show",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"admin",
+										"interviews",
+										"professional",
+										"{{interviewId}}",
+										"no-show"
+									]
+								}
+							},
+							"response": []
+						},
+						{
 							"name": "Issue Technical Failure Redo (From Issue Report)",
 							"request": {
 								"method": "POST",

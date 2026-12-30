@@ -264,6 +264,7 @@ export const updatePeerRoomAdminSchema = z
 	.object({
 		roomLabel: z.string().trim().min(2).max(80).optional(),
 		status: z.enum(["open", "cancelled", "closed_unused"]).optional(),
+		scheduledStartAt: isoDateTimeField.optional(),
 		announcement: z.string().trim().max(1000).nullable().optional(),
 		reason: z.string().trim().min(5).max(500).optional(),
 	})
@@ -272,9 +273,17 @@ export const updatePeerRoomAdminSchema = z
 		(d) =>
 			d.roomLabel !== undefined ||
 			d.status !== undefined ||
+			d.scheduledStartAt !== undefined ||
 			d.announcement !== undefined,
 		{ message: "Provide at least one field to update" },
 	);
+
+export const recordProInterviewNoShowSchema = z
+	.object({
+		party: z.enum(["candidate", "interviewer"]),
+		reason: z.string().trim().min(5).max(1000),
+	})
+	.strict();
 
 export const listAdminProInterviewsQuerySchema = z
 	.object({
@@ -904,6 +913,9 @@ export type BulkSchedulePeerRoomsInput = z.infer<
 >;
 export type UpdatePeerRoomAdminInput = z.infer<
 	typeof updatePeerRoomAdminSchema
+>;
+export type RecordProInterviewNoShowInput = z.infer<
+	typeof recordProInterviewNoShowSchema
 >;
 export type ListAdminProInterviewsQuery = z.infer<
 	typeof listAdminProInterviewsQuerySchema

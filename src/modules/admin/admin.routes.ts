@@ -48,6 +48,7 @@ import {
 	mentorCapacityAnalyticsQuerySchema,
 	peerParticipationAnalyticsQuerySchema,
 	pendingReviewsOverviewQuerySchema,
+	recordProInterviewNoShowSchema,
 	resolveContentModerationSchema,
 	resolveFraudInvestigationSchema,
 	resolveTechnicalIssueSchema,
@@ -295,6 +296,15 @@ router.get(
 	"/interviews/professional/:interviewId",
 	validateRequest({ params: adminInterviewIdParamsSchema }),
 	adminController.getProfessionalInterviewDetail,
+);
+
+router.post(
+	"/interviews/professional/:interviewId/no-show",
+	validateRequest({
+		params: adminInterviewIdParamsSchema,
+		body: recordProInterviewNoShowSchema,
+	}),
+	adminController.recordProfessionalInterviewNoShow,
 );
 
 router.post(

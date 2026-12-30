@@ -53,6 +53,7 @@ import type {
 	ListAdminSquadsQuery,
 	MentorCapacityAnalyticsQuery,
 	PeerParticipationAnalyticsQuery,
+	RecordProInterviewNoShowInput,
 	UpdatePeerRoomAdminInput,
 	UpdateSquadAdminInput,
 } from "./admin.validation.js";
@@ -604,6 +605,22 @@ export async function updatePeerRoomAdmin(
 			updateValues.announcement = input.announcement;
 		}
 		if (input.roomLabel !== undefined) updateValues.roomLabel = input.roomLabel;
+		if (input.scheduledStartAt !== undefined) {
+			if (room.status !== "open" && room.status !== "lobby_open") {
+				throw new AppError(
+					409,
+					"ROOM_CANNOT_RESCHEDULE",
+					`Cannot reschedule a room with status "${room.status}".`,
+				);
+			}
+			const nextStart = new Date(input.scheduledStartAt);
+			const leadMs = Math.max(
+				0,
+				room.scheduledStartAt.getTime() - room.cutoffAt.getTime(),
+			);
+			updateValues.scheduledStartAt = nextStart;
+			updateValues.cutoffAt = new Date(nextStart.getTime() - leadMs);
+		}
 
 		const [updated] = await tx
 			.update(peerInterviewRooms)
@@ -1425,6 +1442,73 @@ export async function getMentorCapacityAndUtilizationAdmin(
 	};
 }
 
+export async function recordProfessionalInterviewNoShowAdmin(
+	actorAdminUserId: string,
+	interviewId: string,
+	input: RecordProInterviewNoShowInput,
+) {
+	const db = getDb();
+	return db.transaction(async (tx) => {
+		const [interview] = await tx
+			.select()
+			.from(mockInterviews)
+			.where(
+				and(
+					eq(mockInterviews.id, interviewId),
+					eq(mockInterviews.interviewType, "professional"),
+				),
+			)
+			.for("update")
+			.limit(1);
+
+		if (!interview) {
+			throw new AppError(
+				404,
+				"INTERVIEW_NOT_FOUND",
+				"Professional interview not found.",
+			);
+		}
+		if (
+			interview.status !== "scheduled" &&
+			interview.status !== "in_progress"
+		) {
+			throw new AppError(
+				409,
+				"INTERVIEW_STATUS_CONFLICT",
+				`Cannot mark no-show for an interview with status "${interview.status}".`,
+			);
+		}
+
+		const nextStatus =
+			input.party === "candidate" ? "no_show_candidate" : "no_show_interviewer";
+
+		const [updated] = await tx
+			.update(mockInterviews)
+			.set({ status: nextStatus })
+			.where(eq(mockInterviews.id, interview.id))
+			.returning();
+
+		await recordAuditLog(
+			{
+				category: "admin_action",
+				actorUserId: actorAdminUserId,
+				targetType: "mock_interview",
+				targetId: interview.id,
+				action: `professional_interview.${nextStatus}`,
+				metadata: {
+					previousStatus: interview.status,
+					newStatus: nextStatus,
+					party: input.party,
+					reason: input.reason,
+				},
+			},
+			tx,
+		);
+
+		return updated ?? interview;
+	});
+}
+
 export const adminInterviewsService = {
 	listSquadsAdmin,
 	createSquadAdmin,
@@ -1438,6 +1522,7 @@ export const adminInterviewsService = {
 	getPeerInterviewMonitoringAdmin,
 	listProfessionalInterviewsAdmin,
 	getProfessionalInterviewDetailAdmin,
+	recordProfessionalInterviewNoShowAdmin,
 	issueTechnicalFailureRedoFromIssueAdmin,
 	getPeerParticipationAnalyticsAdmin,
 	getMentorCapacityAndUtilizationAdmin,
