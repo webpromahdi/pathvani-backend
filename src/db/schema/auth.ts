@@ -102,6 +102,8 @@ export const users = pgTable(
 			.notNull(),
 		googleId: varchar("google_id", { length: 255 }),
 		fullName: varchar("full_name", { length: 160 }).notNull(),
+		avatarUrl: text("avatar_url"),
+		avatarPublicId: varchar("avatar_public_id", { length: 255 }),
 		role: userRoleEnum("role").default("learner").notNull(),
 		status: userStatusEnum("status").default("active").notNull(),
 		emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),

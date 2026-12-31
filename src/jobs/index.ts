@@ -33,6 +33,10 @@ import {
 	staleDiagnosticRecoveryJobDefinition,
 } from "./stale-diagnostic-recovery.job.js";
 import {
+	runStorageCleanupRetryJob,
+	storageCleanupRetryJobDefinition,
+} from "./storage-cleanup-retry.job.js";
+import {
 	runSubscriptionExpiryJob,
 	subscriptionExpiryJobDefinition,
 } from "./subscription-expiry.job.js";
@@ -49,6 +53,7 @@ export const REGISTERED_JOBS: readonly ScheduledJobDefinition[] = [
 	pendingPaymentReconciliationJobDefinition,
 	careerQuestDailyMaintenanceJobDefinition,
 	expiredCvCleanupJobDefinition,
+	storageCleanupRetryJobDefinition,
 	staleDiagnosticRecoveryJobDefinition,
 	interviewMaintenanceJobDefinition,
 ];
@@ -67,6 +72,7 @@ export function startBackgroundJobs(): boolean {
 			await runPendingPaymentReconciliationJob({ asOfDate });
 			await runCareerQuestDailyMaintenanceJob({ asOfDate });
 			await runExpiredCvCleanupJob({ asOfDate });
+			await runStorageCleanupRetryJob({ asOfDate });
 			await runStaleDiagnosticRecoveryJob({ asOfDate });
 			await runInterviewMaintenanceJob({ asOfDate });
 		},

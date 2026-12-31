@@ -10,17 +10,22 @@ import {
 	type FileStorageAdapter,
 	MAX_CV_SIGNED_URL_TTL_SECONDS,
 	MIN_CV_SIGNED_URL_TTL_SECONDS,
+	type PreparedAvatarUpload,
 	type PreparedCvUpload,
 	type SignedDownloadUrlOptions,
 	type SignedDownloadUrlResult,
 	type StorageDeleteResult,
 	type StorageHealthInfo,
+	type StoredAvatarAsset,
 } from "./storage.types.js";
 
 interface CloudinaryUploadResponse {
 	public_id?: string;
 	secure_url?: string;
 	bytes?: number;
+	width?: number;
+	height?: number;
+	version?: number;
 	etag?: string;
 	error?: { message?: string };
 }
@@ -279,6 +284,121 @@ export class CloudinaryStorageAdapter implements FileStorageAdapter {
 
 		return {
 			deleted: false,
+			publicId,
+		};
+	}
+
+	async uploadAvatar(input: PreparedAvatarUpload): Promise<StoredAvatarAsset> {
+		const { cloudName, apiKey, apiSecret } = getCloudinaryCredentials();
+		const timestamp = String(Math.floor(Date.now() / 1000));
+		const tags = "pathvani_avatar";
+
+		const paramsToSign: Record<string, string> = {
+			folder: input.folder,
+			overwrite: "false",
+			public_id: input.publicId,
+			tags,
+			timestamp,
+		};
+		const signature = signCloudinaryParams(paramsToSign, apiSecret);
+
+		const formData = new FormData();
+		const blob = new Blob([new Uint8Array(input.buffer)], {
+			type: input.mimeType,
+		});
+		formData.append("file", blob, input.sanitizedFileName);
+		formData.append("api_key", apiKey);
+		formData.append("timestamp", timestamp);
+		formData.append("signature", signature);
+		formData.append("folder", input.folder);
+		formData.append("overwrite", "false");
+		formData.append("public_id", input.publicId);
+		formData.append("tags", tags);
+
+		const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`;
+		const response = await fetch(endpoint, {
+			method: "POST",
+			body: formData,
+			signal: AbortSignal.timeout(20_000),
+		});
+
+		const payload = (await response
+			.json()
+			.catch(() => ({}))) as CloudinaryUploadResponse;
+
+		if (
+			!response.ok ||
+			!payload.public_id ||
+			!payload.secure_url?.startsWith("https://")
+		) {
+			throw new AppError(
+				502,
+				"AVATAR_STORAGE_UPLOAD_FAILED",
+				payload.error?.message
+					? `Profile photo upload failed: ${payload.error.message}`
+					: "Failed to upload profile photo to storage provider.",
+			);
+		}
+
+		return {
+			provider: this.providerName,
+			publicId: payload.public_id,
+			secureUrl: payload.secure_url,
+			mimeType: input.mimeType,
+			fileSize:
+				typeof payload.bytes === "number"
+					? payload.bytes
+					: input.buffer.byteLength,
+			width: typeof payload.width === "number" ? payload.width : input.width,
+			height:
+				typeof payload.height === "number" ? payload.height : input.height,
+			uploadedAt: input.uploadedAt.toISOString(),
+		};
+	}
+
+	async deleteAvatar(publicId: string): Promise<StorageDeleteResult> {
+		const { cloudName, apiKey, apiSecret } = getCloudinaryCredentials();
+		const timestamp = String(Math.floor(Date.now() / 1000));
+		const paramsToSign: Record<string, string> = {
+			invalidate: "true",
+			public_id: publicId,
+			timestamp,
+			type: "upload",
+		};
+		const signature = signCloudinaryParams(paramsToSign, apiSecret);
+
+		const body = new URLSearchParams({
+			public_id: publicId,
+			api_key: apiKey,
+			invalidate: "true",
+			timestamp,
+			type: "upload",
+			signature,
+		});
+
+		const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`;
+		const response = await fetch(endpoint, {
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: body.toString(),
+			signal: AbortSignal.timeout(15_000),
+		});
+
+		const payload = (await response
+			.json()
+			.catch(() => ({}))) as CloudinaryDestroyResponse;
+
+		if (!response.ok) {
+			throw new AppError(
+				502,
+				"AVATAR_STORAGE_DELETE_FAILED",
+				payload.error?.message ??
+					"Failed to delete profile photo from storage provider.",
+			);
+		}
+
+		return {
+			deleted: payload.result === "ok" || payload.result === "not found",
 			publicId,
 		};
 	}

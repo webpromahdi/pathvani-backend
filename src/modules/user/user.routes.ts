@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { createRateLimiter } from "../../middleware/rate-limiter.js";
 import { requireAuth } from "../../middleware/require-auth.js";
+import { uploadSingleAvatar } from "../../middleware/upload-avatar.js";
 import { validateRequest } from "../../middleware/validate-request.js";
 import { userController } from "./user.controller.js";
 import {
@@ -19,11 +20,38 @@ const provisionRateLimiter = createRateLimiter({
 	message: "Too many account provisioning requests. Please try again later.",
 });
 
+const avatarRateLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	max: 20,
+	message: "Too many profile photo requests. Please try again later.",
+});
+
 router.patch(
 	"/me",
 	requireAuth(),
 	validateRequest({ body: updateMyProfileSchema }),
 	userController.updateMyProfile,
+);
+
+router.put(
+	"/me/avatar",
+	requireAuth(),
+	avatarRateLimiter,
+	uploadSingleAvatar("avatar"),
+	userController.updateMyAvatar,
+);
+
+router.delete(
+	"/me/avatar",
+	requireAuth(),
+	avatarRateLimiter,
+	userController.deleteMyAvatar,
+);
+
+router.get(
+	"/me/avatar/sandbox",
+	requireAuth(),
+	userController.getMySandboxAvatar,
 );
 
 router.get(

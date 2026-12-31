@@ -942,6 +942,77 @@
 					"response": []
 				},
 				{
+					"name": "1b. Upload / Replace My Avatar",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PUT",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "avatar",
+									"type": "file",
+									"src": "",
+									"description": "Decoded JPG, PNG, or WebP image (max 5 MB)."
+								}
+							]
+						},
+						"url": {
+							"raw": "{{baseUrl}}/users/me/avatar",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"avatar"
+							]
+						},
+						"description": "Authenticated (any role, self-only). Uploads or replaces the current user's profile photo (multipart field `avatar`, validated decoded JPG/PNG/WebP up to 5 MB). Returns `{ user }` with the versioned `avatarUrl` while keeping storage asset IDs server-side."
+					},
+					"response": []
+				},
+				{
+					"name": "1c. Remove My Avatar",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/users/me/avatar",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"users",
+								"me",
+								"avatar"
+							]
+						},
+						"description": "Authenticated (any role, self-only). Removes the current user's profile photo, clears `avatarUrl` in PostgreSQL, and deletes the previously owned storage asset (retrying failed cleanup safely in the background)."
+					},
+					"response": []
+				},
+				{
 					"name": "2. List Users (Admin)",
 					"event": [
 						{

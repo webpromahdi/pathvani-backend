@@ -71,9 +71,11 @@ const pendingRegistrationSchema = z.object({
 export interface SafeAuthUser {
 	id: User["id"];
 	fullName: User["fullName"];
+	avatarUrl: User["avatarUrl"];
 	email: User["email"];
 	phone: User["phone"];
 	authProvider: User["authProvider"];
+	hasPassword?: boolean;
 	role: User["role"];
 	status: User["status"];
 	emailVerifiedAt: User["emailVerifiedAt"];
@@ -375,6 +377,7 @@ export async function verifyRegistrationEmail(
 			.returning({
 				id: users.id,
 				fullName: users.fullName,
+				avatarUrl: users.avatarUrl,
 				email: users.email,
 				phone: users.phone,
 				authProvider: users.authProvider,
@@ -387,7 +390,9 @@ export async function verifyRegistrationEmail(
 				updatedAt: users.updatedAt,
 			});
 
-		createdUser = inserted[0];
+		createdUser = inserted[0]
+			? { ...inserted[0], hasPassword: true }
+			: undefined;
 	} catch (error) {
 		const unique = getUniqueConstraintError(error);
 		if (unique.isUnique) {
@@ -675,9 +680,11 @@ export async function getCurrentUser(userId: string): Promise<SafeUserProfile> {
 		.select({
 			id: users.id,
 			fullName: users.fullName,
+			avatarUrl: users.avatarUrl,
 			email: users.email,
 			phone: users.phone,
 			authProvider: users.authProvider,
+			passwordHash: users.passwordHash,
 			role: users.role,
 			status: users.status,
 			emailVerifiedAt: users.emailVerifiedAt,
@@ -693,12 +700,16 @@ export async function getCurrentUser(userId: string): Promise<SafeUserProfile> {
 		.where(eq(users.id, userId))
 		.limit(1);
 
-	const user = rows[0];
-	if (!user) {
+	const row = rows[0];
+	if (!row) {
 		throw new AppError(404, "USER_NOT_FOUND", "User not found.");
 	}
 
-	return user;
+	const { passwordHash, ...safeUser } = row;
+	return {
+		...safeUser,
+		hasPassword: Boolean(passwordHash),
+	};
 }
 
 export async function logoutCurrentSession(

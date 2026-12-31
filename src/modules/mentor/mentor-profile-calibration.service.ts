@@ -100,6 +100,7 @@ export async function getMentorProfileAndVerification(
 		.select({
 			id: users.id,
 			fullName: users.fullName,
+			avatarUrl: users.avatarUrl,
 			email: users.email,
 			phone: users.phone,
 			role: users.role,
@@ -163,6 +164,7 @@ export async function getMentorProfileAndVerification(
 		account: {
 			id: user.id,
 			fullName: user.fullName,
+			avatarUrl: user.avatarUrl ?? null,
 			email: user.email,
 			phone: user.phone,
 			status: user.status,
@@ -176,7 +178,7 @@ export async function getMentorProfileAndVerification(
 			bio: profileRow?.bio ?? null,
 			title: profileRow?.title ?? null,
 			company: profileRow?.company ?? null,
-			avatarUrl: profileRow?.avatarUrl ?? null,
+			avatarUrl: user.avatarUrl ?? profileRow?.avatarUrl ?? null,
 			credentials:
 				profileRow?.credentials ?? jsonMeta.credentialsSummary ?? null,
 			focusCriteria: profileRow?.focusCriteria ?? [],
@@ -196,9 +198,12 @@ export async function getMentorProfileAndVerification(
 				profileRow?.calibrationExpiresAt?.toISOString() ?? null,
 			recalibrationRequired,
 			canSubmitQualifyingScorecards:
-				screeningStatus === "approved" && calibrationActive,
+				user.status === "active" &&
+				screeningStatus === "approved" &&
+				calibrationActive,
 			// Feature 8 Readiness Passport approval integration-readiness indicator
 			passportApprovalReady:
+				user.status === "active" &&
 				screeningStatus === "approved" &&
 				calibrationActive &&
 				approvedTracks.length > 0,
@@ -259,7 +264,15 @@ export async function updateMentorProfile(
 			.where(eq(mentorProfiles.userId, mentorUserId))
 			.limit(1);
 
-		if (existingProfile) {
+		const hasProfileFieldUpdates =
+			input.headline !== undefined ||
+			input.bio !== undefined ||
+			input.title !== undefined ||
+			input.company !== undefined ||
+			input.avatarUrl !== undefined ||
+			input.focusCriteria !== undefined;
+
+		if (existingProfile && hasProfileFieldUpdates) {
 			await tx
 				.update(mentorProfiles)
 				.set({
@@ -275,6 +288,21 @@ export async function updateMentorProfile(
 						: {}),
 				})
 				.where(eq(mentorProfiles.id, existingProfile.id));
+		} else if (!existingProfile && hasProfileFieldUpdates) {
+			await tx.insert(mentorProfiles).values({
+				userId: mentorUserId,
+				approvedTrackIds: existingJson.expertiseTrackIds,
+				headline: input.headline ?? null,
+				bio: input.bio ?? null,
+				title: input.title ?? null,
+				company: input.company ?? null,
+				avatarUrl: input.avatarUrl ?? null,
+				credentials: existingJson.credentialsSummary ?? null,
+				focusCriteria: input.focusCriteria ?? [],
+				weeklyCapacity: 5,
+				isActive: false,
+				isCalibrated: false,
+			});
 		}
 
 		await recordAuditLog(

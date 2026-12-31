@@ -156,9 +156,11 @@ async function getMe(req: Request, res: Response): Promise<void> {
 			? {
 					id: req.user.id,
 					fullName: req.user.fullName,
+					avatarUrl: req.user.avatarUrl ?? null,
 					email: req.user.email,
 					phone: req.user.phone,
 					authProvider: req.user.authProvider,
+					hasPassword: req.user.hasPassword,
 					role: req.user.role,
 					status: req.user.status,
 					emailVerifiedAt: req.user.emailVerifiedAt,
