@@ -1,5 +1,16 @@
-import { and, count, desc, eq, gte, lte, type SQL } from "drizzle-orm";
+import {
+	and,
+	count,
+	desc,
+	eq,
+	gte,
+	ilike,
+	lte,
+	or,
+	type SQL,
+} from "drizzle-orm";
 import { type Database, getDb } from "../../db/index.js";
+import { users } from "../../db/schema/auth.js";
 import {
 	type AuditLog,
 	auditLogs,
@@ -23,8 +34,16 @@ export interface RecordAuditLogInput {
 	metadata?: Record<string, unknown>;
 }
 
+export interface AuditLogWithActor extends AuditLog {
+	actor: {
+		id: string;
+		fullName: string;
+		email: string | null;
+	} | null;
+}
+
 export interface ListAuditLogsResult {
-	items: AuditLog[];
+	items: AuditLogWithActor[];
 	meta: PaginationMeta;
 }
 
@@ -117,15 +136,36 @@ export async function listAuditLogs(
 	if (query.to) {
 		conditions.push(lte(auditLogs.createdAt, new Date(query.to)));
 	}
+	if (query.search) {
+		const pattern = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
+		const searchCond = or(
+			ilike(auditLogs.action, pattern),
+			ilike(auditLogs.targetType, pattern),
+			ilike(users.fullName, pattern),
+			ilike(users.email, pattern),
+		);
+		if (searchCond) {
+			conditions.push(searchCond);
+		}
+	}
 
 	const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 	const offset = (query.page - 1) * query.limit;
 
-	const [countRows, items] = await Promise.all([
-		db.select({ total: count() }).from(auditLogs).where(whereClause),
+	const [countRows, rows] = await Promise.all([
 		db
-			.select()
+			.select({ total: count() })
 			.from(auditLogs)
+			.leftJoin(users, eq(auditLogs.actorUserId, users.id))
+			.where(whereClause),
+		db
+			.select({
+				log: auditLogs,
+				actorFullName: users.fullName,
+				actorEmail: users.email,
+			})
+			.from(auditLogs)
+			.leftJoin(users, eq(auditLogs.actorUserId, users.id))
 			.where(whereClause)
 			.orderBy(desc(auditLogs.createdAt))
 			.limit(query.limit)
@@ -135,7 +175,16 @@ export async function listAuditLogs(
 	const total = countRows[0]?.total ?? 0;
 
 	return {
-		items,
+		items: rows.map((row) => ({
+			...row.log,
+			actor: row.log.actorUserId
+				? {
+						id: row.log.actorUserId,
+						fullName: row.actorFullName ?? "System",
+						email: row.actorEmail ?? null,
+					}
+				: null,
+		})),
 		meta: {
 			page: query.page,
 			limit: query.limit,

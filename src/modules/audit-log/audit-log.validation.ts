@@ -14,6 +14,7 @@ export const listAuditLogsQuerySchema = z
 		targetType: z.string().trim().min(1).max(64).optional(),
 		targetId: z.uuid("Invalid targetId").optional(),
 		action: z.string().trim().min(1).max(120).optional(),
+		search: z.string().trim().min(1).max(160).optional(),
 		from: isoDateTimeField.optional(),
 		to: isoDateTimeField.optional(),
 	})

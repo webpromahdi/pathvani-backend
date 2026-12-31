@@ -9,9 +9,16 @@ import {
 } from "./schema/career-track.js";
 import { diagnosticReports } from "./schema/diagnose.js";
 import { enrollments } from "./schema/enrollment.js";
-import { auditLogs, reviewRequests } from "./schema/governance.js";
+import {
+	adminNotifications,
+	auditLogs,
+	mentorNotifications,
+	reviewRequests,
+} from "./schema/governance.js";
 import {
 	interviewIssueReports,
+	mentorCalibrationAssessments,
+	mentorScorecardDrafts,
 	mockInterviews,
 	peerInterviewRooms,
 	peerMakeupOffers,
@@ -902,3 +909,81 @@ export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
 		references: [users.id],
 	}),
 }));
+
+export const adminNotificationsRelations = relations(
+	adminNotifications,
+	({ one }) => ({
+		recipient: one(users, {
+			fields: [adminNotifications.recipientUserId],
+			references: [users.id],
+			relationName: "received_admin_notifications",
+		}),
+		readBy: one(users, {
+			fields: [adminNotifications.readByUserId],
+			references: [users.id],
+			relationName: "read_admin_notifications",
+		}),
+	}),
+);
+
+export const mentorNotificationsRelations = relations(
+	mentorNotifications,
+	({ one }) => ({
+		mentor: one(users, {
+			fields: [mentorNotifications.mentorUserId],
+			references: [users.id],
+			relationName: "received_mentor_notifications",
+		}),
+	}),
+);
+
+export const mentorScorecardDraftsRelations = relations(
+	mentorScorecardDrafts,
+	({ one }) => ({
+		interview: one(mockInterviews, {
+			fields: [mentorScorecardDrafts.interviewId],
+			references: [mockInterviews.id],
+		}),
+		mentor: one(users, {
+			fields: [mentorScorecardDrafts.mentorUserId],
+			references: [users.id],
+		}),
+		submittedScorecard: one(scorecards, {
+			fields: [mentorScorecardDrafts.submittedScorecardId],
+			references: [scorecards.id],
+		}),
+	}),
+);
+
+export const mentorCalibrationAssessmentsRelations = relations(
+	mentorCalibrationAssessments,
+	({ one }) => ({
+		mentor: one(users, {
+			fields: [mentorCalibrationAssessments.mentorUserId],
+			references: [users.id],
+			relationName: "mentor_calibration_assessments",
+		}),
+		careerTrack: one(careerTracks, {
+			fields: [mentorCalibrationAssessments.careerTrackId],
+			references: [careerTracks.id],
+		}),
+		pack: one(roleKnowledgePacks, {
+			fields: [mentorCalibrationAssessments.packId],
+			references: [roleKnowledgePacks.id],
+		}),
+		assignedByAdmin: one(users, {
+			fields: [mentorCalibrationAssessments.assignedByAdminId],
+			references: [users.id],
+			relationName: "assigned_calibration_assessments",
+		}),
+		reviewedByAdmin: one(users, {
+			fields: [mentorCalibrationAssessments.reviewedByAdminId],
+			references: [users.id],
+			relationName: "reviewed_calibration_assessments",
+		}),
+		mentorScorecard: one(scorecards, {
+			fields: [mentorCalibrationAssessments.mentorScorecardId],
+			references: [scorecards.id],
+		}),
+	}),
+);

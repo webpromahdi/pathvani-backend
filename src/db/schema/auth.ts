@@ -54,6 +54,20 @@ export const userProfileJsonSchema = z.object({
 
 export type UserProfileJson = z.infer<typeof userProfileJsonSchema>;
 
+export const mentorNotificationPreferencesSchema = z.object({
+	emailReminders: z.boolean().default(true),
+	inAppReminders: z.boolean().default(true),
+	upcomingInterviewLeadMinutes: z.number().int().min(5).max(1440).default(30),
+	pendingScorecardAlerts: z.boolean().default(true),
+	disputeAlerts: z.boolean().default(true),
+	payoutAlerts: z.boolean().default(true),
+	calibrationAlerts: z.boolean().default(true),
+});
+
+export type MentorNotificationPreferences = z.infer<
+	typeof mentorNotificationPreferencesSchema
+>;
+
 export const mentorProfileJsonSchema = z.object({
 	screeningStatus: z
 		.enum(["pending", "in_review", "approved", "rejected", "suspended"])
@@ -71,6 +85,7 @@ export const mentorProfileJsonSchema = z.object({
 			accountMasked: z.string().max(64),
 		})
 		.optional(),
+	notificationPreferences: mentorNotificationPreferencesSchema.optional(),
 });
 
 export type MentorProfileJson = z.infer<typeof mentorProfileJsonSchema>;

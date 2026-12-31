@@ -9,6 +9,7 @@ import {
 	type MustHaveFlagsJson,
 	mentorAvailabilitySlots,
 	mentorProfiles,
+	mentorScorecardDrafts,
 	mockInterviews,
 	type ScorecardCriteriaJson,
 	scorecards,
@@ -535,12 +536,20 @@ export async function joinProfessionalInterview(input: {
 			"Only the booked candidate and assigned mentor can join this interview.",
 		);
 	}
+	if (interview.status !== "scheduled" && interview.status !== "in_progress") {
+		throw new AppError(
+			409,
+			"INTERVIEW_NOT_JOINABLE",
+			`Cannot join a professional interview in status "${interview.status}".`,
+		);
+	}
 
 	const [updated] = await db
 		.update(mockInterviews)
 		.set({
 			status:
 				interview.status === "scheduled" ? "in_progress" : interview.status,
+			...(interview.startedAt ? {} : { startedAt: now }),
 			...(isCandidate && !interview.candidateJoinedAt
 				? { candidateJoinedAt: now }
 				: {}),
@@ -635,6 +644,19 @@ export async function submitMentorScorecard(input: {
 			"You can only score interviews assigned to you.",
 		);
 	}
+	if (
+		interview.status === "cancelled" ||
+		interview.status === "no_show_candidate" ||
+		interview.status === "no_show_interviewer" ||
+		interview.status === "tech_failure_redo" ||
+		interview.status === "slot_open"
+	) {
+		throw new AppError(
+			409,
+			"INTERVIEW_NOT_SCORABLE",
+			`Cannot submit a qualifying scorecard for an interview in status "${interview.status}".`,
+		);
+	}
 
 	const { activePack } = await getActiveTrackWithPack(interview.careerTrackId);
 	const normalizedCriteria: ScorecardCriteriaJson = input.criteriaScores.map(
@@ -701,8 +723,21 @@ export async function submitMentorScorecard(input: {
 
 		await tx
 			.update(mockInterviews)
-			.set({ status: "completed" })
+			.set({
+				status: "completed",
+				...(interview.endedAt ? {} : { endedAt: now }),
+			})
 			.where(eq(mockInterviews.id, interview.id));
+
+		await tx
+			.update(mentorScorecardDrafts)
+			.set({ submittedScorecardId: scorecard.id })
+			.where(
+				and(
+					eq(mentorScorecardDrafts.interviewId, interview.id),
+					eq(mentorScorecardDrafts.mentorUserId, input.mentorUserId),
+				),
+			);
 
 		if (interview.candidateEnrollmentId && interview.candidateUserId) {
 			await appendLedgerEntry(

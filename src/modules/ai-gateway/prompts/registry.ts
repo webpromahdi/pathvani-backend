@@ -26,6 +26,8 @@ import {
 	diagnosticCvOverviewOutputSchema,
 	diagnosticQuestionSetOutputSchema,
 	diagnosticSkillGapV2OutputSchema,
+	type MentorScorecardNoteDraftOutput,
+	mentorScorecardNoteDraftOutputSchema,
 	type MissionEvaluationOutput,
 	missionEvaluationOutputSchema,
 	type PeerFeedbackQualityOutput,
@@ -246,6 +248,19 @@ export interface CareerQuestEvaluateChallengeInput {
 	learnerResponse: string;
 }
 
+export interface MentorScorecardNoteDraftInput {
+	careerTrackTitle: string;
+	criteriaScores: Array<{
+		criterionName: string;
+		level: 1 | 2 | 3 | 4;
+		levelLabel: string;
+	}>;
+	strength?: string;
+	improvementPoint?: string;
+	mustHaveFlags?: string[];
+	mentorKeyObservations?: string;
+}
+
 export interface AiWorkflowInputMap {
 	diagnostic_skill_gap: DiagnosticSkillGapInput;
 	diagnostic_question_set: DiagnosticQuestionSetInput;
@@ -260,6 +275,7 @@ export interface AiWorkflowInputMap {
 	career_quest_challenges: CareerQuestChallengesInput;
 	career_quest_retry_variant: CareerQuestRetryVariantInput;
 	career_quest_evaluate_challenge: CareerQuestEvaluateChallengeInput;
+	mentor_scorecard_note_draft: MentorScorecardNoteDraftInput;
 }
 
 export interface AiWorkflowOutputMap {
@@ -276,6 +292,7 @@ export interface AiWorkflowOutputMap {
 	career_quest_challenges: CareerQuestChallengesOutput;
 	career_quest_retry_variant: CareerQuestRetryVariantOutput;
 	career_quest_evaluate_challenge: CareerQuestChallengeEvaluationOutput;
+	mentor_scorecard_note_draft: MentorScorecardNoteDraftOutput;
 }
 
 export type AiWorkflowName = keyof AiWorkflowInputMap;
@@ -2748,6 +2765,103 @@ export const PROMPT_REGISTRY: {
 					`For ${input.chapterName}, clearly connect ${input.requiredConcepts[0] ?? input.skillName} to concrete trade-offs and edge-case validation.`,
 					320,
 				),
+			};
+		},
+	},
+	mentor_scorecard_note_draft: {
+		workflow: "mentor_scorecard_note_draft",
+		promptVersion: "1.0.0",
+		tier: "fast",
+		maxOutputTokens: 700,
+		maxDynamicInputTokens: 1600,
+		quotaBucket: "general",
+		cacheable: false,
+		outputSchema: mentorScorecardNoteDraftOutputSchema,
+		staticWorkflowInstructions: [
+			"TASK: Assist a calibrated Pathvani Mentor in drafting a concise, professional assessment note for a 10-minute Professional Mock Interview Scorecard (Doc §6.5).",
+			"RULES:",
+			"1. Ground the note strictly in the mentor's selected criteria levels, stated strength, stated improvement point, must-have skill flags, and mentor observations.",
+			"2. NEVER invent facts, scores, or unsupported claims about emotions, facial expressions, or personality traits (Doc §12.4).",
+			"3. Keep tone constructive, objective, specific, and actionable (2–4 concise sentences, 140–600 characters).",
+			"4. The mentor must review and approve this draft before submitting the immutable Scorecard.",
+		].join("\n"),
+		buildDynamicUserContent: (input, { redactPii }) => {
+			const criteriaLines = input.criteriaScores
+				.map((c) => `- ${c.criterionName}: Level ${c.level} (${c.levelLabel})`)
+				.join("\n");
+			const parts = [
+				`Career Track: ${input.careerTrackTitle}`,
+				`Evaluated Criteria:\n${criteriaLines}`,
+			];
+			if (input.strength?.trim()) {
+				parts.push(
+					`Mentor-noted Strength: ${maybeRedact(input.strength, redactPii)}`,
+				);
+			}
+			if (input.improvementPoint?.trim()) {
+				parts.push(
+					`Mentor-noted Improvement Point: ${maybeRedact(input.improvementPoint, redactPii)}`,
+				);
+			}
+			if (input.mustHaveFlags && input.mustHaveFlags.length > 0) {
+				parts.push(`Must-Have Skill Flags: ${input.mustHaveFlags.join(", ")}`);
+			}
+			if (input.mentorKeyObservations?.trim()) {
+				parts.push(
+					`Mentor Key Observations: ${maybeRedact(input.mentorKeyObservations, redactPii)}`,
+				);
+			}
+			return parts.join("\n\n");
+		},
+		sandboxGenerator: (input) => {
+			const strongCriteria = input.criteriaScores
+				.filter((c) => c.level >= 3)
+				.map((c) => `${c.criterionName} (${c.levelLabel})`);
+			const weakCriteria = input.criteriaScores
+				.filter((c) => c.level <= 2)
+				.map((c) => `${c.criterionName} (${c.levelLabel})`);
+
+			const opening =
+				strongCriteria.length > 0
+					? `During this ${input.careerTrackTitle} mock interview, the candidate demonstrated solid capability in ${strongCriteria.join(", ")}.`
+					: `During this ${input.careerTrackTitle} mock interview, the candidate engaged with the core role-specific questions and showed a baseline foundation to build on.`;
+
+			const strengthLine = input.strength?.trim()
+				? ` Key strength observed: ${clampSentence(input.strength, 220)}.`
+				: "";
+
+			const improvementLine = input.improvementPoint?.trim()
+				? ` Priority area for improvement: ${clampSentence(input.improvementPoint, 220)}.`
+				: weakCriteria.length > 0
+					? ` Focus next on strengthening ${weakCriteria.join(", ")} with structured trade-off reasoning and concrete examples.`
+					: " Continue sharpening depth on edge cases and production trade-offs.";
+
+			const flagLine =
+				input.mustHaveFlags && input.mustHaveFlags.length > 0
+					? ` Must-have skill gaps flagged for targeted practice: ${input.mustHaveFlags.join(", ")}.`
+					: "";
+
+			const note = clampSentence(
+				`${opening}${strengthLine}${improvementLine}${flagLine}`,
+				2200,
+			);
+
+			return {
+				draftAssessmentNote: note,
+				suggestedStrength: input.strength?.trim()
+					? undefined
+					: strongCriteria.length > 0
+						? `Demonstrated ${strongCriteria[0]} with clear technical reasoning.`
+						: `Approached ${input.careerTrackTitle} interview questions systematically.`,
+				suggestedImprovementPoint: input.improvementPoint?.trim()
+					? undefined
+					: weakCriteria.length > 0
+						? `Deepen practical explanations and edge-case analysis in ${weakCriteria[0]}.`
+						: `Provide more concrete real-world examples when discussing trade-offs.`,
+				highlightedFocusAreas: [
+					...weakCriteria,
+					...(input.mustHaveFlags ?? []),
+				].slice(0, 6),
 			};
 		},
 	},

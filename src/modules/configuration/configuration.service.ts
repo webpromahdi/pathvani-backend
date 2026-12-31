@@ -200,6 +200,8 @@ export async function getActiveConfigurations(
 					"pause_limits",
 					"practice_credits",
 					"career_quest_rules",
+					"mentor_compensation",
+					"admin_notification_rules",
 				]
 			: [...PUBLIC_SAFE_CONFIG_TYPES];
 

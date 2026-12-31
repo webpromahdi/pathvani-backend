@@ -238,6 +238,28 @@ export const careerQuestRulesPayloadSchema = z
 	})
 	.strict();
 
+export const mentorCompensationPayloadSchema = z
+	.object({
+		baseRatePerInterviewPoisha: z.number().int().positive().max(100_000_00),
+		qualityIncentiveBonusPoisha: z.number().int().min(0).max(50_000_00),
+		disputedPenaltyDeductionPoisha: z.number().int().min(0).max(50_000_00),
+		currency: z.literal("BDT"),
+		minScorecardNoteLengthForBonus: z.number().int().min(20).max(2000),
+		stagedReleaseHoldDays: z.number().int().min(0).max(60),
+	})
+	.strict();
+
+export const adminNotificationRulesPayloadSchema = z
+	.object({
+		batchCapacityWarningPercent: z.number().min(50).max(100),
+		mentorCalibrationExpiryLeadDays: z.number().int().min(1).max(90),
+		reviewQueueSlaHours: z.number().int().min(1).max(720),
+		enableFraudSignalAlerts: z.boolean(),
+		enablePaymentRiskAlerts: z.boolean(),
+		enableTechnicalIssueAlerts: z.boolean(),
+	})
+	.strict();
+
 export interface ConfigurationPayloadMap {
 	scoring_weights: z.infer<typeof scoringWeightsPayloadSchema>;
 	unlock_thresholds: z.infer<typeof unlockThresholdsPayloadSchema>;
@@ -248,6 +270,8 @@ export interface ConfigurationPayloadMap {
 	pause_limits: z.infer<typeof pauseLimitsPayloadSchema>;
 	practice_credits: z.infer<typeof practiceCreditsPayloadSchema>;
 	career_quest_rules: z.infer<typeof careerQuestRulesPayloadSchema>;
+	mentor_compensation: z.infer<typeof mentorCompensationPayloadSchema>;
+	admin_notification_rules: z.infer<typeof adminNotificationRulesPayloadSchema>;
 }
 
 export const DEFAULT_CONFIGURATION_PAYLOADS: ConfigurationPayloadMap = {
@@ -409,6 +433,22 @@ export const DEFAULT_CONFIGURATION_PAYLOADS: ConfigurationPayloadMap = {
 			},
 		],
 	},
+	mentor_compensation: {
+		baseRatePerInterviewPoisha: 25000,
+		qualityIncentiveBonusPoisha: 5000,
+		disputedPenaltyDeductionPoisha: 10000,
+		currency: "BDT",
+		minScorecardNoteLengthForBonus: 120,
+		stagedReleaseHoldDays: 7,
+	},
+	admin_notification_rules: {
+		batchCapacityWarningPercent: 85,
+		mentorCalibrationExpiryLeadDays: 14,
+		reviewQueueSlaHours: 48,
+		enableFraudSignalAlerts: true,
+		enablePaymentRiskAlerts: true,
+		enableTechnicalIssueAlerts: true,
+	},
 };
 
 const isoDateTimeField = z.iso.datetime({ offset: true }).or(z.iso.datetime());
@@ -479,6 +519,20 @@ export const createConfigurationSchema = z.discriminatedUnion("configType", [
 		.object({
 			configType: z.literal("career_quest_rules"),
 			payload: careerQuestRulesPayloadSchema,
+			...baseCreateFields,
+		})
+		.strict(),
+	z
+		.object({
+			configType: z.literal("mentor_compensation"),
+			payload: mentorCompensationPayloadSchema,
+			...baseCreateFields,
+		})
+		.strict(),
+	z
+		.object({
+			configType: z.literal("admin_notification_rules"),
+			payload: adminNotificationRulesPayloadSchema,
 			...baseCreateFields,
 		})
 		.strict(),
