@@ -25,6 +25,10 @@ import {
 	getDhakaDateString,
 	getMondayOfDhakaWeek,
 } from "../../utils/dhaka-date.js";
+import {
+	computeProInterviewTimerState,
+	toSafeCandidateQuestionPrompt,
+} from "../mentor/mentor-room.service.js";
 import type {
 	IssueReportSubmissionResult,
 	LiveKitJoinInfo,
@@ -1186,12 +1190,60 @@ export function registerInterviewSocketHandlers(): void {
 				await handleParticipantReconnect(roomId, user.userId);
 				const snapshot = await getLiveSessionState(roomId, user.userId);
 				return { allowed: true, snapshot };
-			} catch (err) {
-				return {
-					allowed: false,
-					errorMessage:
-						err instanceof Error ? err.message : "Session access denied.",
-				};
+			} catch (peerErr) {
+				// Fall back to Professional 1-on-1 Mock Interview authorization & state snapshot
+				try {
+					const db = getDb();
+					const [interview] = await db
+						.select()
+						.from(mockInterviews)
+						.where(
+							and(
+								eq(mockInterviews.id, roomId),
+								eq(mockInterviews.interviewType, "professional"),
+							),
+						)
+						.limit(1);
+
+					if (!interview) {
+						throw peerErr;
+					}
+
+					const isMentor = interview.interviewerUserId === user.userId;
+					const isCandidate = interview.candidateUserId === user.userId;
+					if (!isMentor && !isCandidate) {
+						return {
+							allowed: false,
+							errorMessage:
+								"Only the assigned mentor and booked candidate can subscribe to this professional interview.",
+						};
+					}
+
+					const timer = computeProInterviewTimerState(interview);
+					const safePrompt = toSafeCandidateQuestionPrompt(
+						interview.interviewGuide ?? null,
+						interview.currentQuestionIndex,
+					);
+
+					return {
+						allowed: true,
+						snapshot: {
+							sessionType: "professional",
+							interviewId: interview.id,
+							status: interview.status,
+							timer,
+							mentorJoined: interview.interviewerJoinedAt !== null,
+							candidateJoined: interview.candidateJoinedAt !== null,
+							currentQuestion: safePrompt,
+						},
+					};
+				} catch (err) {
+					return {
+						allowed: false,
+						errorMessage:
+							err instanceof Error ? err.message : "Session access denied.",
+					};
+				}
 			}
 		},
 		onSessionHeartbeat: async (user, roomId) => {
