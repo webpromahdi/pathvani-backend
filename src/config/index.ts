@@ -71,12 +71,17 @@ const envSchema = z
 		SEED_RECRUITER_PASSWORD: optionalNonEmptyString,
 		SEED_RECRUITER_NAME: optionalNonEmptyString,
 
-		// Temporary CV File Storage (Stage 4: Cloudinary REST or local sandbox stub)
+		// Temporary CV & Profile Avatar File Storage (Cloudinary REST or local sandbox stub)
 		STORAGE_PROVIDER: z.enum(["sandbox", "cloudinary"]).default("sandbox"),
 		CLOUDINARY_CLOUD_NAME: optionalNonEmptyString,
 		CLOUDINARY_API_KEY: optionalNonEmptyString,
 		CLOUDINARY_API_SECRET: optionalNonEmptyString,
 		CLOUDINARY_CV_FOLDER: z.string().trim().min(1).default("pathvani/cvs"),
+		CLOUDINARY_AVATAR_FOLDER: z
+			.string()
+			.trim()
+			.min(1)
+			.default("pathvani/avatars"),
 
 		// AI Gateway — LangChain multi-provider configuration + model tier routing
 		AI_PROVIDER: z

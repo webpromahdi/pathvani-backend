@@ -20,8 +20,15 @@ import {
 	users,
 } from "../../db/schema/auth.js";
 import { careerTracks } from "../../db/schema/career-track.js";
+import { mentorProfiles } from "../../db/schema/interview.js";
 import { recruiterCompanies } from "../../db/schema/recruitment.js";
 import { sendTemplatedEmail } from "../../lib/email.js";
+import {
+	avatarStorageService,
+	type FileStorageAdapter,
+	getFileStorageAdapter,
+	type StorageProviderName,
+} from "../../lib/storage/index.js";
 import { AppError } from "../../utils/app-error.js";
 import { hashToken } from "../../utils/jwt.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
@@ -47,6 +54,7 @@ const ROLE_DISPLAY_LABELS: Record<ProvisionUserInput["role"], string> = {
 const safeUserProfileColumns = {
 	id: users.id,
 	fullName: users.fullName,
+	avatarUrl: users.avatarUrl,
 	email: users.email,
 	phone: users.phone,
 	authProvider: users.authProvider,
@@ -171,7 +179,10 @@ export async function updateMyProfile(
 		if (!updated) {
 			throw new AppError(404, "USER_NOT_FOUND", "User not found.");
 		}
-		return updated;
+		return {
+			...updated,
+			hasPassword: Boolean(existing.passwordHash),
+		};
 	} catch (error) {
 		const unique = getUniqueConstraintError(error);
 		if (unique.isUnique && unique.constraint === "users_phone_unique") {
@@ -526,8 +537,218 @@ export async function updateUserStatus(
 	return updatedUser;
 }
 
+export interface AvatarUploadInput {
+	buffer: Buffer;
+	originalName: string;
+	mimeType: string;
+}
+
+export interface AvatarMutationDeps {
+	adapter?: FileStorageAdapter;
+	enqueueRetry?: (params: {
+		provider: StorageProviderName;
+		publicId: string;
+		ownerUserId: string;
+		error: unknown;
+	}) => Promise<void>;
+	persistAvatar?: (input: {
+		userId: string;
+		role: User["role"];
+		avatarUrl: string | null;
+		avatarPublicId: string | null;
+	}) => Promise<SafeUserProfile>;
+	findExistingUser?: (userId: string) => Promise<{
+		id: string;
+		role: User["role"];
+		deletedAt: Date | null;
+		passwordHash: string | null;
+		avatarUrl: string | null;
+		avatarPublicId: string | null;
+	} | null>;
+}
+
+async function defaultFindExistingUserForAvatar(userId: string) {
+	const db = getDb();
+	const rows = await db
+		.select({
+			id: users.id,
+			role: users.role,
+			deletedAt: users.deletedAt,
+			passwordHash: users.passwordHash,
+			avatarUrl: users.avatarUrl,
+			avatarPublicId: users.avatarPublicId,
+		})
+		.from(users)
+		.where(eq(users.id, userId))
+		.limit(1);
+
+	return rows[0] ?? null;
+}
+
+async function defaultPersistAvatar(input: {
+	userId: string;
+	role: User["role"];
+	avatarUrl: string | null;
+	avatarPublicId: string | null;
+}): Promise<SafeUserProfile> {
+	const db = getDb();
+	return db.transaction(async (tx) => {
+		const updatedRows = await tx
+			.update(users)
+			.set({
+				avatarUrl: input.avatarUrl,
+				avatarPublicId: input.avatarPublicId,
+			})
+			.where(eq(users.id, input.userId))
+			.returning(safeUserProfileColumns);
+
+		const updated = updatedRows[0];
+		if (!updated) {
+			throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+		}
+
+		if (input.role === "mentor") {
+			await tx
+				.update(mentorProfiles)
+				.set({ avatarUrl: input.avatarUrl })
+				.where(eq(mentorProfiles.userId, input.userId));
+		}
+
+		return updated;
+	});
+}
+
+export async function updateMyAvatar(
+	userId: string,
+	file: AvatarUploadInput,
+	deps?: AvatarMutationDeps,
+): Promise<SafeUserProfile> {
+	const findUser = deps?.findExistingUser ?? defaultFindExistingUserForAvatar;
+	const existing = await findUser(userId);
+	if (!existing || existing.deletedAt !== null) {
+		throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+	}
+
+	const adapter = deps?.adapter ?? getFileStorageAdapter();
+	const uploaded = await avatarStorageService.uploadUserAvatarAsset({
+		userId,
+		buffer: file.buffer,
+		originalName: file.originalName,
+		mimeType: file.mimeType,
+		adapter,
+	});
+
+	const persistAvatar = deps?.persistAvatar ?? defaultPersistAvatar;
+	let updated: SafeUserProfile;
+	try {
+		updated = await persistAvatar({
+			userId,
+			role: existing.role,
+			avatarUrl: uploaded.secureUrl,
+			avatarPublicId: uploaded.publicId,
+		});
+	} catch (dbError) {
+		// Clean up newly uploaded asset if database persistence failed
+		await avatarStorageService.deleteOwnedAvatarOrEnqueueRetry({
+			publicId: uploaded.publicId,
+			ownerUserId: userId,
+			adapter,
+			enqueueRetry: deps?.enqueueRetry,
+		});
+		throw dbError;
+	}
+
+	// Delete previous owned avatar only after database update succeeds
+	if (
+		existing.avatarPublicId &&
+		existing.avatarPublicId !== uploaded.publicId
+	) {
+		await avatarStorageService.deleteOwnedAvatarOrEnqueueRetry({
+			publicId: existing.avatarPublicId,
+			ownerUserId: userId,
+			adapter,
+			enqueueRetry: deps?.enqueueRetry,
+		});
+	}
+
+	return {
+		...updated,
+		hasPassword: Boolean(existing.passwordHash),
+	};
+}
+
+export async function deleteMyAvatar(
+	userId: string,
+	deps?: AvatarMutationDeps,
+): Promise<SafeUserProfile> {
+	const findUser = deps?.findExistingUser ?? defaultFindExistingUserForAvatar;
+	const existing = await findUser(userId);
+	if (!existing || existing.deletedAt !== null) {
+		throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+	}
+
+	const previousPublicId = existing.avatarPublicId;
+	const persistAvatar = deps?.persistAvatar ?? defaultPersistAvatar;
+	const updated = await persistAvatar({
+		userId,
+		role: existing.role,
+		avatarUrl: null,
+		avatarPublicId: null,
+	});
+
+	if (previousPublicId) {
+		const adapter = deps?.adapter ?? getFileStorageAdapter();
+		await avatarStorageService.deleteOwnedAvatarOrEnqueueRetry({
+			publicId: previousPublicId,
+			ownerUserId: userId,
+			adapter,
+			enqueueRetry: deps?.enqueueRetry,
+		});
+	}
+
+	return {
+		...updated,
+		hasPassword: Boolean(existing.passwordHash),
+	};
+}
+
+export async function getMySandboxAvatar(userId: string): Promise<{
+	buffer: Buffer;
+	mimeType: string;
+}> {
+	const adapter = getFileStorageAdapter();
+	if (adapter.providerName !== "sandbox") {
+		throw new AppError(
+			404,
+			"SANDBOX_AVATAR_UNAVAILABLE",
+			"Sandbox avatar endpoint is not active.",
+		);
+	}
+
+	const existing = await defaultFindExistingUserForAvatar(userId);
+	if (!existing || existing.deletedAt !== null || !existing.avatarPublicId) {
+		throw new AppError(404, "AVATAR_NOT_FOUND", "Profile photo not found.");
+	}
+
+	const stored = avatarStorageService.getSandboxAvatarForUser(
+		existing.avatarPublicId,
+		userId,
+	);
+	if (!stored) {
+		throw new AppError(404, "AVATAR_NOT_FOUND", "Profile photo not found.");
+	}
+
+	return {
+		buffer: stored.buffer,
+		mimeType: stored.mimeType,
+	};
+}
+
 export const userService = {
 	updateMyProfile,
+	updateMyAvatar,
+	deleteMyAvatar,
+	getMySandboxAvatar,
 	listUsers,
 	provisionUser,
 	updateUserStatus,

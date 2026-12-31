@@ -52,3 +52,45 @@ export const backgroundJobRuns = pgTable(
 
 export type BackgroundJobRun = typeof backgroundJobRuns.$inferSelect;
 export type NewBackgroundJobRun = typeof backgroundJobRuns.$inferInsert;
+
+export const storageCleanupStatusEnum = pgEnum("storage_cleanup_status", [
+	"pending",
+	"completed",
+	"failed",
+]);
+
+export const storageCleanupQueue = pgTable(
+	"storage_cleanup_queue",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		assetKind: varchar("asset_kind", { length: 40 })
+			.default("avatar")
+			.notNull(),
+		provider: varchar("provider", { length: 32 }).notNull(),
+		publicId: varchar("public_id", { length: 255 }).notNull(),
+		ownerUserId: uuid("owner_user_id").notNull(),
+		status: storageCleanupStatusEnum("status").default("pending").notNull(),
+		attemptCount: integer("attempt_count").default(0).notNull(),
+		maxAttempts: integer("max_attempts").default(8).notNull(),
+		nextRetryAt: timestamp("next_retry_at", { withTimezone: true })
+			.defaultNow()
+			.notNull(),
+		lastError: text("last_error"),
+		completedAt: timestamp("completed_at", { withTimezone: true }),
+		...timestamps,
+	},
+	(table) => [
+		uniqueIndex("storage_cleanup_queue_provider_public_id_unique").on(
+			table.provider,
+			table.publicId,
+		),
+		index("storage_cleanup_queue_status_next_retry_idx").on(
+			table.status,
+			table.nextRetryAt,
+		),
+		index("storage_cleanup_queue_owner_idx").on(table.ownerUserId),
+	],
+);
+
+export type StorageCleanupQueueRow = typeof storageCleanupQueue.$inferSelect;
+export type NewStorageCleanupQueueRow = typeof storageCleanupQueue.$inferInsert;

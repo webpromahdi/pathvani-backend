@@ -14,6 +14,7 @@ import {
 	type ScorecardCriteriaJson,
 	scorecards,
 } from "../../db/schema/interview.js";
+import { emitToSession } from "../../lib/realtime/socket-server.js";
 import { getVideoProvider } from "../../lib/video/index.js";
 import { hasActivePaidPass } from "../../middleware/require-enrollment.js";
 import { AppError } from "../../utils/app-error.js";
@@ -577,8 +578,47 @@ export async function joinProfessionalInterview(input: {
 		canPublishVideo: true,
 	});
 
+	const finalInterview = updated ?? interview;
+	const maxDur =
+		finalInterview.durationSeconds > 0
+			? Math.min(finalInterview.durationSeconds, 600)
+			: 600;
+	const startedAt = finalInterview.startedAt;
+	const elapsedSeconds = startedAt
+		? Math.max(
+				0,
+				Math.min(
+					maxDur,
+					Math.floor((now.getTime() - startedAt.getTime()) / 1000),
+				),
+			)
+		: 0;
+	const remainingSeconds = Math.max(0, maxDur - elapsedSeconds);
+
+	emitToSession(finalInterview.id, "pro_session:state", {
+		interviewId: finalInterview.id,
+		status: finalInterview.status,
+		mentorJoined: finalInterview.interviewerJoinedAt !== null,
+		candidateJoined: finalInterview.candidateJoinedAt !== null,
+		timer: {
+			maxDurationSeconds: maxDur,
+			startedAt: startedAt?.toISOString() ?? null,
+			endsAt: startedAt
+				? new Date(startedAt.getTime() + maxDur * 1000).toISOString()
+				: null,
+			elapsedSeconds,
+			remainingSeconds,
+			isTimerRunning:
+				finalInterview.status === "in_progress" &&
+				!finalInterview.endedAt &&
+				remainingSeconds > 0,
+			isExpired: remainingSeconds === 0,
+			serverTime: now.toISOString(),
+		},
+	});
+
 	return {
-		interview: updated ?? interview,
+		interview: finalInterview,
 		livekit: {
 			url: tokenData.url,
 			token: tokenData.token,

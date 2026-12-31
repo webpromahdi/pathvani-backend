@@ -1,6 +1,9 @@
 import type { CvAssetJson } from "../../db/schema/enrollment.js";
 
 export const MAX_CV_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_AVATAR_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_AVATAR_DIMENSION_PX = 8192;
+export const MAX_AVATAR_TOTAL_PIXELS = 40_000_000;
 export const DEFAULT_DIAGNOSTIC_CV_RETENTION_HOURS = 24;
 export const DEFAULT_CV_SIGNED_URL_TTL_SECONDS = 300; // 5 minutes
 export const MIN_CV_SIGNED_URL_TTL_SECONDS = 30;
@@ -17,6 +20,20 @@ export const CV_MIME_TO_EXTENSION: Record<AllowedCvMimeType, string> = {
 	"application/pdf": ".pdf",
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":
 		".docx",
+};
+
+export const ALLOWED_AVATAR_MIME_TYPES = [
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+] as const;
+
+export type AllowedAvatarMimeType = (typeof ALLOWED_AVATAR_MIME_TYPES)[number];
+
+export const AVATAR_MIME_TO_EXTENSION: Record<AllowedAvatarMimeType, string> = {
+	"image/jpeg": ".jpg",
+	"image/png": ".png",
+	"image/webp": ".webp",
 };
 
 /**
@@ -71,6 +88,28 @@ export interface StorageHealthInfo {
 	folder: string;
 }
 
+export interface PreparedAvatarUpload {
+	buffer: Buffer;
+	sanitizedFileName: string;
+	mimeType: AllowedAvatarMimeType;
+	width: number;
+	height: number;
+	publicId: string;
+	folder: string;
+	uploadedAt: Date;
+}
+
+export interface StoredAvatarAsset {
+	provider: StorageProviderName;
+	publicId: string;
+	secureUrl: string;
+	mimeType: AllowedAvatarMimeType;
+	fileSize: number;
+	width: number;
+	height: number;
+	uploadedAt: string;
+}
+
 export interface FileStorageAdapter {
 	readonly providerName: StorageProviderName;
 	uploadCv(input: PreparedCvUpload): Promise<CvAssetJson>;
@@ -80,5 +119,7 @@ export interface FileStorageAdapter {
 		options?: SignedDownloadUrlOptions,
 	): Promise<SignedDownloadUrlResult>;
 	deleteFile(publicId: string): Promise<StorageDeleteResult>;
+	uploadAvatar(input: PreparedAvatarUpload): Promise<StoredAvatarAsset>;
+	deleteAvatar(publicId: string): Promise<StorageDeleteResult>;
 	healthCheck(): StorageHealthInfo;
 }

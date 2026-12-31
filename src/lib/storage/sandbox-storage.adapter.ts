@@ -5,15 +5,18 @@ import {
 	cvAssetJsonSchema,
 } from "../../db/schema/enrollment.js";
 import {
+	type AllowedAvatarMimeType,
 	DEFAULT_CV_SIGNED_URL_TTL_SECONDS,
 	type FileStorageAdapter,
 	MAX_CV_SIGNED_URL_TTL_SECONDS,
 	MIN_CV_SIGNED_URL_TTL_SECONDS,
+	type PreparedAvatarUpload,
 	type PreparedCvUpload,
 	type SignedDownloadUrlOptions,
 	type SignedDownloadUrlResult,
 	type StorageDeleteResult,
 	type StorageHealthInfo,
+	type StoredAvatarAsset,
 } from "./storage.types.js";
 
 interface StoredSandboxFile {
@@ -24,7 +27,16 @@ interface StoredSandboxFile {
 	mimeType: string;
 }
 
+export interface StoredSandboxAvatar {
+	asset: StoredAvatarAsset;
+	buffer: Buffer;
+	mimeType: AllowedAvatarMimeType;
+	sizeBytes: number;
+	version: string;
+}
+
 const sandboxStore = new Map<string, StoredSandboxFile>();
+const sandboxAvatarStore = new Map<string, StoredSandboxAvatar>();
 
 function clampSignedUrlTtl(ttlSeconds?: number): number {
 	const raw =
@@ -111,8 +123,52 @@ export class SandboxStorageAdapter implements FileStorageAdapter {
 		};
 	}
 
+	async uploadAvatar(input: PreparedAvatarUpload): Promise<StoredAvatarAsset> {
+		const config = getEnvConfig();
+		const fullPublicId = `${input.folder}/${input.publicId}`;
+		const version = String(input.uploadedAt.getTime());
+
+		const secureUrl =
+			config.NODE_ENV === "test" && !config.APP_URL
+				? `https://sandbox-storage.pathvani.local/avatars/v${version}/${encodeURI(fullPublicId)}`
+				: `${(config.APP_URL ?? `http://localhost:${config.PORT}`).replace(/\/+$/, "")}/api/v1/users/me/avatar/sandbox?v=${version}`;
+
+		const asset: StoredAvatarAsset = {
+			provider: this.providerName,
+			publicId: fullPublicId,
+			secureUrl,
+			mimeType: input.mimeType,
+			fileSize: input.buffer.byteLength,
+			width: input.width,
+			height: input.height,
+			uploadedAt: input.uploadedAt.toISOString(),
+		};
+
+		sandboxAvatarStore.set(fullPublicId, {
+			asset,
+			buffer: Buffer.from(input.buffer),
+			mimeType: input.mimeType,
+			sizeBytes: input.buffer.byteLength,
+			version,
+		});
+
+		return asset;
+	}
+
+	async deleteAvatar(publicId: string): Promise<StorageDeleteResult> {
+		const existed = sandboxAvatarStore.delete(publicId);
+		return {
+			deleted: existed || true,
+			publicId,
+		};
+	}
+
 	hasFile(publicId: string): boolean {
 		return sandboxStore.has(publicId);
+	}
+
+	hasAvatar(publicId: string): boolean {
+		return sandboxAvatarStore.has(publicId);
 	}
 
 	getStoredBuffer(publicId: string): Buffer | null {
@@ -120,7 +176,19 @@ export class SandboxStorageAdapter implements FileStorageAdapter {
 		return stored ? Buffer.from(stored.buffer) : null;
 	}
 
+	getStoredAvatar(publicId: string): StoredSandboxAvatar | null {
+		const stored = sandboxAvatarStore.get(publicId);
+		if (!stored) {
+			return null;
+		}
+		return {
+			...stored,
+			buffer: Buffer.from(stored.buffer),
+		};
+	}
+
 	clearAll(): void {
 		sandboxStore.clear();
+		sandboxAvatarStore.clear();
 	}
 }

@@ -203,6 +203,7 @@ export interface LearnerJourneyResponse {
 	learner: {
 		id: string;
 		fullName: string;
+		avatarUrl: string | null;
 		email: string | null;
 		emailVerified: boolean;
 		authProvider: "credential" | "google";
@@ -1074,6 +1075,7 @@ export async function getLearnerJourney(
 		.select({
 			id: users.id,
 			fullName: users.fullName,
+			avatarUrl: users.avatarUrl,
 			email: users.email,
 			phone: users.phone,
 			emailVerifiedAt: users.emailVerifiedAt,
@@ -1136,6 +1138,7 @@ export async function getLearnerJourney(
 	const learnerSummary: LearnerJourneyResponse["learner"] = {
 		id: user.id,
 		fullName: user.fullName,
+		avatarUrl: user.avatarUrl ?? null,
 		email: user.email,
 		emailVerified: Boolean(user.emailVerifiedAt),
 		authProvider: user.authProvider,

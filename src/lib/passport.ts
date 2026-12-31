@@ -30,9 +30,11 @@ declare global {
 		interface User {
 			id: string;
 			fullName: string;
+			avatarUrl: string | null;
 			email: string | null;
 			phone: string | null;
 			authProvider: "credential" | "google";
+			hasPassword: boolean;
 			role: "learner" | "mentor" | "platform_admin" | "recruiter";
 			status: "pending_invite" | "active" | "suspended" | "deleted";
 			emailVerifiedAt: Date | null;
@@ -65,9 +67,11 @@ export function toAuthenticatedUser(user: User): AuthenticatedUser {
 	return {
 		id: user.id,
 		fullName: user.fullName,
+		avatarUrl: user.avatarUrl ?? null,
 		email: user.email,
 		phone: user.phone,
 		authProvider: user.authProvider,
+		hasPassword: Boolean(user.passwordHash),
 		role: user.role,
 		status: user.status,
 		emailVerifiedAt: user.emailVerifiedAt,
