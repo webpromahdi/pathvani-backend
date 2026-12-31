@@ -16,6 +16,7 @@ import type {
 	AdminSquadIdParams,
 	AdminTrackIdParams,
 	AdminUserIdParams,
+	AssignCalibrationAssessmentInput,
 	AssignReviewRequestInput,
 	BulkSchedulePeerRoomsInput,
 	CreateContentModerationInput,
@@ -220,6 +221,23 @@ export const adminController = {
 		sendResponse(res, {
 			statusCode: 200,
 			message: "Mentor screening status updated successfully.",
+			data,
+		});
+	},
+
+	assignMentorCalibrationAssessment: async (
+		req: Request,
+		res: Response,
+	): Promise<void> => {
+		const { userId } = req.params as AdminUserIdParams;
+		const data = await adminUsersService.assignMentorCalibrationAssessmentAdmin(
+			requireAdminId(req),
+			userId,
+			req.body as AssignCalibrationAssessmentInput,
+		);
+		sendResponse(res, {
+			statusCode: 201,
+			message: "Calibration assessment assigned to mentor.",
 			data,
 		});
 	},

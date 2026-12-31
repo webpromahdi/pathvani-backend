@@ -170,6 +170,11 @@ export const interviewIssueStatusEnum = pgEnum("interview_issue_status", [
 	"dismissed",
 ]);
 
+export const calibrationAssessmentStatusEnum = pgEnum(
+	"calibration_assessment_status",
+	["assigned", "submitted", "passed", "recalibration_required", "expired"],
+);
+
 export const interviewQuestionRubricItemJsonSchema = z.object({
 	level: z.enum(["developing", "approaching", "proficient", "strong"]),
 	label: z.string(),
@@ -290,6 +295,68 @@ export const aiQualityCheckJsonSchema = z.object({
 
 export type AiQualityCheckJson = z.infer<typeof aiQualityCheckJsonSchema>;
 
+export const mentorScorecardDraftPayloadJsonSchema = z.object({
+	criteriaScores: z
+		.array(
+			z.object({
+				criterionKey: z.string().min(1).max(80),
+				criterionName: z.string().min(1).max(120),
+				level: z.union([
+					z.literal(1),
+					z.literal(2),
+					z.literal(3),
+					z.literal(4),
+				]),
+				weight: z.number().positive(),
+				skillNodeId: z.uuid().optional(),
+			}),
+		)
+		.max(4)
+		.default([]),
+	strength: z.string().max(1500).default(""),
+	improvementPoint: z.string().max(1500).default(""),
+	assessmentNote: z.string().max(2500).default(""),
+	mustHaveFlags: mustHaveFlagsJsonSchema.default([]),
+	recommendedTopicIds: z.array(z.uuid()).max(12).default([]),
+	privateDeliveryFeedback: z.string().max(2000).optional(),
+	aiDraftNote: z.string().max(2500).optional(),
+	aiDraftGeneratedAt: z.string().optional(),
+});
+
+export type MentorScorecardDraftPayloadJson = z.infer<
+	typeof mentorScorecardDraftPayloadJsonSchema
+>;
+
+export const referenceCalibrationEvaluationJsonSchema = z.object({
+	criteriaScores: scorecardCriteriaJsonSchema,
+	overallNormalized: z.number().min(0).max(100),
+	rationale: z.string().max(3000),
+});
+
+export type ReferenceCalibrationEvaluationJson = z.infer<
+	typeof referenceCalibrationEvaluationJsonSchema
+>;
+
+export const calibrationAgreementDetailsJsonSchema = z.object({
+	overallAgreementPercent: z.number().min(0).max(100),
+	overallScoreDelta: z.number().min(0).max(100),
+	passedThreshold: z.boolean(),
+	criteriaComparisons: z.array(
+		z.object({
+			criterionKey: z.string(),
+			criterionName: z.string(),
+			mentorLevel: z.number().int().min(1).max(4),
+			referenceLevel: z.number().int().min(1).max(4),
+			levelDifference: z.number().int().min(0).max(3),
+			agreementPercent: z.number().min(0).max(100),
+		}),
+	),
+});
+
+export type CalibrationAgreementDetailsJson = z.infer<
+	typeof calibrationAgreementDetailsJsonSchema
+>;
+
 // Discord-style Admin-created Squad Rooms (max 6 learners per room).
 export const squads = pgTable(
 	"squads",
@@ -380,6 +447,17 @@ export const mockInterviews = pgTable(
 			.$type<string[]>()
 			.default(sql`'[]'::jsonb`)
 			.notNull(),
+		// Server-authoritative live session timing & progression for Professional Mock Interviews.
+		startedAt: timestamp("started_at", { withTimezone: true }),
+		endedAt: timestamp("ended_at", { withTimezone: true }),
+		durationSeconds: integer("duration_seconds").default(600).notNull(),
+		currentQuestionIndex: integer("current_question_index")
+			.default(0)
+			.notNull(),
+		cancellationReason: text("cancellation_reason"),
+		cancelledByUserId: uuid("cancelled_by_user_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
 		...timestamps,
 	},
 	(table) => [
@@ -986,6 +1064,93 @@ export const interviewIssueReports = pgTable(
 	],
 );
 
+export const mentorScorecardDrafts = pgTable(
+	"mentor_scorecard_drafts",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		interviewId: uuid("interview_id")
+			.notNull()
+			.references(() => mockInterviews.id, { onDelete: "cascade" }),
+		mentorUserId: uuid("mentor_user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		payload: jsonb("payload")
+			.$type<MentorScorecardDraftPayloadJson>()
+			.notNull(),
+		submittedScorecardId: uuid("submitted_scorecard_id").references(
+			() => scorecards.id,
+			{ onDelete: "set null" },
+		),
+		...timestamps,
+	},
+	(table) => [
+		uniqueIndex("mentor_scorecard_drafts_interview_mentor_unique").on(
+			table.interviewId,
+			table.mentorUserId,
+		),
+		index("mentor_scorecard_drafts_mentor_idx").on(table.mentorUserId),
+	],
+);
+
+export const mentorCalibrationAssessments = pgTable(
+	"mentor_calibration_assessments",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		mentorUserId: uuid("mentor_user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		careerTrackId: uuid("career_track_id")
+			.notNull()
+			.references(() => careerTracks.id, { onDelete: "restrict" }),
+		packId: uuid("pack_id")
+			.notNull()
+			.references(() => roleKnowledgePacks.id, { onDelete: "restrict" }),
+		assignedByAdminId: uuid("assigned_by_admin_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
+		title: varchar("title", { length: 200 }).notNull(),
+		sampleTranscript: text("sample_transcript").notNull(),
+		// Reference evaluation is strictly hidden from the mentor until after submission.
+		referenceEvaluation: jsonb("reference_evaluation")
+			.$type<ReferenceCalibrationEvaluationJson>()
+			.notNull(),
+		agreementThresholdPercent: numeric("agreement_threshold_percent", {
+			precision: 5,
+			scale: 2,
+		})
+			.default("80.00")
+			.notNull(),
+		status: calibrationAssessmentStatusEnum("status")
+			.default("assigned")
+			.notNull(),
+		mentorScorecardId: uuid("mentor_scorecard_id").references(
+			() => scorecards.id,
+			{ onDelete: "set null" },
+		),
+		agreementScorePercent: numeric("agreement_score_percent", {
+			precision: 5,
+			scale: 2,
+		}),
+		agreementDetails: jsonb(
+			"agreement_details",
+		).$type<CalibrationAgreementDetailsJson | null>(),
+		dueAt: timestamp("due_at", { withTimezone: true }),
+		submittedAt: timestamp("submitted_at", { withTimezone: true }),
+		reviewedByAdminId: uuid("reviewed_by_admin_id").references(() => users.id, {
+			onDelete: "set null",
+		}),
+		reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+		...timestamps,
+	},
+	(table) => [
+		index("mentor_calibration_assessments_mentor_status_idx").on(
+			table.mentorUserId,
+			table.status,
+		),
+		index("mentor_calibration_assessments_track_idx").on(table.careerTrackId),
+	],
+);
+
 export type Squad = typeof squads.$inferSelect;
 export type NewSquad = typeof squads.$inferInsert;
 export type MockInterview = typeof mockInterviews.$inferSelect;
@@ -1018,3 +1183,9 @@ export type NewPrivatePracticeRequest =
 	typeof privatePracticeRequests.$inferInsert;
 export type InterviewIssueReport = typeof interviewIssueReports.$inferSelect;
 export type NewInterviewIssueReport = typeof interviewIssueReports.$inferInsert;
+export type MentorScorecardDraft = typeof mentorScorecardDrafts.$inferSelect;
+export type NewMentorScorecardDraft = typeof mentorScorecardDrafts.$inferInsert;
+export type MentorCalibrationAssessment =
+	typeof mentorCalibrationAssessments.$inferSelect;
+export type NewMentorCalibrationAssessment =
+	typeof mentorCalibrationAssessments.$inferInsert;

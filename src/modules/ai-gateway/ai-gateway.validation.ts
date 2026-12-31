@@ -431,6 +431,17 @@ export type CareerQuestChallengeEvaluationOutput = z.infer<
 	typeof careerQuestChallengeEvaluationOutputSchema
 >;
 
+export const mentorScorecardNoteDraftOutputSchema = z.object({
+	draftAssessmentNote: z.string().min(40).max(2400),
+	suggestedStrength: z.string().min(10).max(800).optional(),
+	suggestedImprovementPoint: z.string().min(10).max(800).optional(),
+	highlightedFocusAreas: z.array(z.string().min(1).max(160)).max(6).default([]),
+});
+
+export type MentorScorecardNoteDraftOutput = z.infer<
+	typeof mentorScorecardNoteDraftOutputSchema
+>;
+
 export type DiagnosticSkillGapOutput = z.infer<
 	typeof diagnosticSkillGapOutputSchema
 >;

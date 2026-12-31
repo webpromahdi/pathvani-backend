@@ -20,6 +20,7 @@ import { diagnoseRoutes } from "./modules/diagnose/diagnose.routes.js";
 import { enrollmentRoutes } from "./modules/enrollment/enrollment.routes.js";
 import { learnerRoutes } from "./modules/enrollment/learner.routes.js";
 import { interviewRoutes } from "./modules/interview/interview.routes.js";
+import { mentorRoutes } from "./modules/mentor/mentor.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { scoringRoutes } from "./modules/scoring/scoring.routes.js";
 import { sprintRoutes } from "./modules/sprint/sprint.routes.js";
@@ -116,6 +117,7 @@ app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/sprints", sprintRoutes);
 app.use("/api/v1/career-quest", careerQuestRoutes);
 app.use("/api/v1/interviews", interviewRoutes);
+app.use("/api/v1/mentor", mentorRoutes);
 app.use("/api/v1/admin", adminRoutes);
 
 app.use(notFoundHandler);

@@ -228,6 +228,40 @@ export const updateSquadAdminSchema = z
 
 const isoDateTimeField = z.iso.datetime({ offset: true }).or(z.iso.datetime());
 
+export const assignCalibrationAssessmentSchema = z
+	.object({
+		careerTrackId: z.uuid("Invalid careerTrackId"),
+		title: z.string().trim().min(5).max(200),
+		sampleTranscript: z.string().trim().min(20).max(12000),
+		referenceCriteriaScores: z
+			.array(
+				z
+					.object({
+						criterionKey: z.string().trim().min(1).max(80),
+						criterionName: z.string().trim().min(1).max(120),
+						level: z.union([
+							z.literal(1),
+							z.literal(2),
+							z.literal(3),
+							z.literal(4),
+						]),
+						weight: z.number().positive().max(10),
+						skillNodeId: z.uuid().optional(),
+					})
+					.strict(),
+			)
+			.min(3)
+			.max(4),
+		referenceRationale: z.string().trim().min(10).max(3000),
+		agreementThresholdPercent: z.number().min(50).max(100).default(80),
+		dueAt: isoDateTimeField.optional(),
+	})
+	.strict();
+
+export type AssignCalibrationAssessmentInput = z.infer<
+	typeof assignCalibrationAssessmentSchema
+>;
+
 export const listAdminPeerRoomsQuerySchema = z
 	.object({
 		page: z.coerce.number().int().min(1).default(1),

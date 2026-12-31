@@ -27,6 +27,7 @@ export const reviewRequestTypeEnum = pgEnum("review_request_type", [
 	"technical_issue",
 	"content_moderation",
 	"fraud_investigation",
+	"scorecard_correction",
 ]);
 
 export const adminNotificationSeverityEnum = pgEnum(
@@ -165,9 +166,51 @@ export const adminNotifications = pgTable(
 	],
 );
 
+export const mentorNotifications = pgTable(
+	"mentor_notifications",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		mentorUserId: uuid("mentor_user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		severity: adminNotificationSeverityEnum("severity")
+			.default("info")
+			.notNull(),
+		category: varchar("category", { length: 64 }).notNull(),
+		title: varchar("title", { length: 200 }).notNull(),
+		message: text("message").notNull(),
+		targetType: varchar("target_type", { length: 64 }),
+		targetId: uuid("target_id"),
+		dedupeKey: varchar("dedupe_key", { length: 160 }),
+		metadata: jsonb("metadata")
+			.$type<Record<string, unknown>>()
+			.default(sql`'{}'::jsonb`)
+			.notNull(),
+		isRead: boolean("is_read").default(false).notNull(),
+		readAt: timestamp("read_at", { withTimezone: true }),
+		...timestamps,
+	},
+	(table) => [
+		uniqueIndex("mentor_notifications_mentor_dedupe_unique")
+			.on(table.mentorUserId, table.dedupeKey)
+			.where(sql`${table.dedupeKey} IS NOT NULL`),
+		index("mentor_notifications_mentor_read_created_idx").on(
+			table.mentorUserId,
+			table.isRead,
+			table.createdAt,
+		),
+		index("mentor_notifications_target_idx").on(
+			table.targetType,
+			table.targetId,
+		),
+	],
+);
+
 export type ReviewRequest = typeof reviewRequests.$inferSelect;
 export type NewReviewRequest = typeof reviewRequests.$inferInsert;
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type NewAuditLog = typeof auditLogs.$inferInsert;
 export type AdminNotification = typeof adminNotifications.$inferSelect;
 export type NewAdminNotification = typeof adminNotifications.$inferInsert;
+export type MentorNotification = typeof mentorNotifications.$inferSelect;
+export type NewMentorNotification = typeof mentorNotifications.$inferInsert;

@@ -26,8 +26,10 @@ import { auditLogs, reviewRequests } from "../../db/schema/governance.js";
 import {
 	type MentorProfile,
 	mentorAvailabilitySlots,
+	mentorCalibrationAssessments,
 	mentorProfiles,
 	mockInterviews,
+	type ScorecardCriteriaJson,
 	scorecards,
 } from "../../db/schema/interview.js";
 import { readinessPassports } from "../../db/schema/passport.js";
@@ -43,7 +45,13 @@ import { hashToken } from "../../utils/jwt.js";
 import type { PaginationMeta } from "../../utils/send-response.js";
 import { recordAuditLog } from "../audit-log/audit-log.service.js";
 import { revokeAllUserSessions } from "../auth/auth.session.js";
+import { getActiveTrackWithPack } from "../career-track/career-track.service.js";
+import {
+	calculateScorecardOverallNormalized,
+	SCORING_LEVEL_NORMALIZED_MAP,
+} from "../scoring/mentor-score.service.js";
 import type {
+	AssignCalibrationAssessmentInput,
 	ListAdminMentorsQuery,
 	ListAdminsQuery,
 	RevokeSessionsBody,
@@ -1038,6 +1046,80 @@ export async function revokeUserSessionsAdmin(
 	};
 }
 
+export async function assignMentorCalibrationAssessmentAdmin(
+	actorAdminUserId: string,
+	mentorUserId: string,
+	input: AssignCalibrationAssessmentInput,
+) {
+	const db = getDb();
+	const [mentor] = await db
+		.select({ id: users.id, role: users.role })
+		.from(users)
+		.where(and(eq(users.id, mentorUserId), eq(users.role, "mentor")))
+		.limit(1);
+
+	if (!mentor) {
+		throw new AppError(404, "MENTOR_NOT_FOUND", "Mentor account not found.");
+	}
+
+	const { activePack } = await getActiveTrackWithPack(input.careerTrackId);
+	const normalizedRefCriteria: ScorecardCriteriaJson =
+		input.referenceCriteriaScores.map((c) => ({
+			criterionKey: c.criterionKey,
+			criterionName: c.criterionName,
+			level: c.level,
+			normalizedScore: SCORING_LEVEL_NORMALIZED_MAP[c.level],
+			weight: c.weight,
+			...(c.skillNodeId ? { skillNodeId: c.skillNodeId } : {}),
+		}));
+	const overallNormalized = calculateScorecardOverallNormalized(
+		normalizedRefCriteria,
+	);
+
+	const [created] = await db
+		.insert(mentorCalibrationAssessments)
+		.values({
+			mentorUserId,
+			careerTrackId: input.careerTrackId,
+			packId: activePack.id,
+			assignedByAdminId: actorAdminUserId,
+			title: input.title,
+			sampleTranscript: input.sampleTranscript,
+			referenceEvaluation: {
+				criteriaScores: normalizedRefCriteria,
+				overallNormalized,
+				rationale: input.referenceRationale,
+			},
+			agreementThresholdPercent: input.agreementThresholdPercent.toFixed(2),
+			status: "assigned",
+			dueAt: input.dueAt ? new Date(input.dueAt) : null,
+		})
+		.returning();
+
+	if (!created) {
+		throw new AppError(
+			500,
+			"CALIBRATION_ASSIGN_FAILED",
+			"Failed to assign calibration assessment.",
+		);
+	}
+
+	await recordAuditLog({
+		category: "admin_action",
+		actorUserId: actorAdminUserId,
+		targetType: "mentor_calibration_assessment",
+		targetId: created.id,
+		action: "mentor_calibration_assessment.assigned",
+		metadata: {
+			mentorUserId,
+			careerTrackId: input.careerTrackId,
+			packId: activePack.id,
+		},
+	});
+
+	return created;
+}
+
 export const adminUsersService = {
 	getUserDetailAdmin,
 	getLearnerDetailsAndProgressAdmin,
@@ -1045,6 +1127,7 @@ export const adminUsersService = {
 	getMentorDetailAdmin,
 	listMentorCalibrationsAdmin,
 	updateMentorScreeningAdmin,
+	assignMentorCalibrationAssessmentAdmin,
 	resendUserInviteAdmin,
 	listPlatformAdmins,
 	revokeUserSessionsAdmin,

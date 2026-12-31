@@ -7213,6 +7213,1795 @@
 					]
 				}
 			]
+		},
+		{
+			"name": "Mentor Dashboard (Screens 1-3 & Workflows)",
+			"item": [
+				{
+					"name": "1. My Interviews & Notifications",
+					"item": [
+						{
+							"name": "Get Dashboard Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/dashboard/summary",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"dashboard",
+										"summary"
+									]
+								}
+							},
+							"response": [
+								{
+									"name": "200/201 Example",
+									"status": "OK",
+									"code": 200,
+									"header": [
+										{
+											"key": "Content-Type",
+											"value": "application/json"
+										}
+									],
+									"body": "{\n  \"success\": true,\n  \"message\": \"Mentor dashboard summary fetched\",\n  \"data\": {\n    \"kpis\": {\n      \"upcomingInterviewsCount\": 2,\n      \"pendingScorecardsCount\": 1,\n      \"completedInterviewsTotal\": 14,\n      \"pendingEarningsBdt\": \"550.00\"\n    }\n  }\n}"
+								}
+							]
+						},
+						{
+							"name": "Get Next Scheduled Interview",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/next",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"next"
+									]
+								}
+							},
+							"response": [
+								{
+									"name": "200/201 Example",
+									"status": "OK",
+									"code": 200,
+									"header": [
+										{
+											"key": "Content-Type",
+											"value": "application/json"
+										}
+									],
+									"body": "{\n  \"success\": true,\n  \"message\": \"Next scheduled interview fetched\",\n  \"data\": {\n    \"interviewId\": \"{{interviewId}}\",\n    \"status\": \"scheduled\",\n    \"canJoinNow\": true\n  }\n}"
+								}
+							]
+						},
+						{
+							"name": "List Mentor Interviews",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews?scope=upcoming&sortBy=scheduledStartAt&sortOrder=asc&page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews"
+									],
+									"query": [
+										{
+											"key": "scope",
+											"value": "upcoming"
+										},
+										{
+											"key": "sortBy",
+											"value": "scheduledStartAt"
+										},
+										{
+											"key": "sortOrder",
+											"value": "asc"
+										},
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "20"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Action Required Items",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/action-required",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"action-required"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Interview Detail",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Assigned Candidate Preparation Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/candidate",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"candidate"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Approved Scoring Guide",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/scoring-guide",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"scoring-guide"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Cancel Scheduled Interview",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/cancel",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"cancel"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"reason\": \"Unexpected medical conflict with more than 2 hours notice.\",\n  \"releaseSlot\": false\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Record Candidate No-Show",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/no-show",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"no-show"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"note\": \"Candidate did not join after 5 minutes past scheduled start.\"\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Mentor Disputes & Correction Requests",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/disputes?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"disputes"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "20"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Respond to Open Dispute",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/disputes/{{reviewRequestId}}/respond",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"disputes",
+										"{{reviewRequestId}}",
+										"respond"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"responseText\": \"Candidate omitted key index trade-offs during Q2 follow-up.\",\n  \"supportsCorrection\": false\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Mentor Notifications",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/notifications?isRead=false&page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"notifications"
+									],
+									"query": [
+										{
+											"key": "isRead",
+											"value": "false"
+										},
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "20"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Sync Mentor Notifications",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/notifications/sync",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"notifications",
+										"sync"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Mark Notification Read",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/notifications/{{notificationId}}/read",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"notifications",
+										"{{notificationId}}",
+										"read"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Mark All Notifications Read",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/notifications/read-all",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"notifications",
+										"read-all"
+									]
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "2. My Availability",
+					"item": [
+						{
+							"name": "Get Weekly Availability Calendar (Asia/Dhaka)",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/calendar?weekStartDate=2027-01-04",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"calendar"
+									],
+									"query": [
+										{
+											"key": "weekStartDate",
+											"value": "2027-01-04"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Daily Schedule",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/daily?date=2027-01-05",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"daily"
+									],
+									"query": [
+										{
+											"key": "date",
+											"value": "2027-01-05"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Weekly Capacity & Approved Tracks",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/capacity?weekStartDate=2027-01-04",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"capacity"
+									],
+									"query": [
+										{
+											"key": "weekStartDate",
+											"value": "2027-01-04"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Availability Slots",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots?status=open&page=1&limit=50",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots"
+									],
+									"query": [
+										{
+											"key": "status",
+											"value": "open"
+										},
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "50"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Preview Bulk Slot Generation & Conflict Check",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots/preview",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots",
+										"preview"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"weekStartDate\": \"2027-01-04\",\n  \"daysOfWeek\": [\n    1,\n    3,\n    5\n  ],\n  \"startTimeDhaka\": \"19:00\",\n  \"endTimeDhaka\": \"20:00\",\n  \"slotDurationMinutes\": 10,\n  \"intervalMinutes\": 15\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Create Single 10-Minute Slot",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"slotStartAt\": \"2027-01-05T19:00:00+06:00\",\n  \"durationMinutes\": 10\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Bulk Create Availability Slots",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots/bulk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots",
+										"bulk"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"careerTrackId\": \"{{careerTrackId}}\",\n  \"weekStartDate\": \"2027-01-04\",\n  \"daysOfWeek\": [\n    1,\n    3\n  ],\n  \"startTimeDhaka\": \"19:00\",\n  \"endTimeDhaka\": \"19:40\",\n  \"slotDurationMinutes\": 10,\n  \"intervalMinutes\": 15,\n  \"skipConflicts\": true\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Slot / Booked Slot Details",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots/{{slotId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots",
+										"{{slotId}}"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Update Open Slot",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots/{{slotId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots",
+										"{{slotId}}"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"slotStartAt\": \"2027-01-05T19:30:00+06:00\"\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Remove Open Slot",
+							"request": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/availability/slots/{{slotId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"availability",
+										"slots",
+										"{{slotId}}"
+									]
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "3. My Earnings",
+					"item": [
+						{
+							"name": "Get Earnings Summary",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/earnings/summary",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"earnings",
+										"summary"
+									]
+								}
+							},
+							"response": [
+								{
+									"name": "200/201 Example",
+									"status": "OK",
+									"code": 200,
+									"header": [
+										{
+											"key": "Content-Type",
+											"value": "application/json"
+										}
+									],
+									"body": "{\n  \"success\": true,\n  \"message\": \"Mentor earnings summary fetched\",\n  \"data\": {\n    \"currency\": \"BDT\",\n    \"totalEarnedBdt\": \"1250.00\",\n    \"totalReceivedBdt\": \"700.00\"\n  }\n}"
+								}
+							]
+						},
+						{
+							"name": "Get Monthly Earnings",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/earnings/monthly?months=6",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"earnings",
+										"monthly"
+									],
+									"query": [
+										{
+											"key": "months",
+											"value": "6"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Interview Earnings History",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/earnings/interviews?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"earnings",
+										"interviews"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "20"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Compensation Adjustments (Incentives & Deductions)",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/earnings/adjustments",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"earnings",
+										"adjustments"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Mentor Payment History",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/earnings/payments?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"earnings",
+										"payments"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "20"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Mentor Payment Details",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/earnings/payments/{{paymentId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"earnings",
+										"payments",
+										"{{paymentId}}"
+									]
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "4. Professional Interview Room",
+					"item": [
+						{
+							"name": "Get Room State & 10-Min Server Timer",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/state",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"state"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Join / Reconnect Room & Issue LiveKit Token",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/join",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"join"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Mentor-Only Interview Guide & Reference Answers",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/guide",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"guide"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Generate Role-Specific Questions (AI Gateway + RAG)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/questions/generate",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"questions",
+										"generate"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"difficulty\": \"intermediate\",\n  \"regenerate\": true\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Advance to Next Interview Question",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/questions/next",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"questions",
+										"next"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Complete Live Interview Session",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/complete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"complete"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"completionNote\": \"Completed 10-minute structured technical interview.\"\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Report Technical / Conduct Issue",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/room/report-issue",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"room",
+										"report-issue"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"category\": \"technical\",\n  \"description\": \"Candidate audio disconnected permanently at minute 3.\",\n  \"requestRedo\": true\n}"
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "5. Mentor Scorecard",
+					"item": [
+						{
+							"name": "Initialize / Recover Scorecard Workspace",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/scorecard/init",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"scorecard",
+										"init"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Save Scorecard Draft",
+							"request": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/scorecard/draft",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"scorecard",
+										"draft"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"criteriaScores\": [\n    {\n      \"criterionKey\": \"technical_accuracy\",\n      \"criterionName\": \"Technical Accuracy\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"problem_solving\",\n      \"criterionName\": \"Problem Solving\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"communication\",\n      \"criterionName\": \"Communication Clarity\",\n      \"level\": 4,\n      \"weight\": 1\n    }\n  ],\n  \"strength\": \"Explained database indexing trade-offs clearly.\",\n  \"improvementPoint\": \"Deepen error-handling and idempotency reasoning.\",\n  \"assessmentNote\": \"Draft note in progress.\",\n  \"mustHaveFlags\": [],\n  \"recommendedTopicIds\": []\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Generate AI-Assisted Assessment Note Draft",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/scorecard/ai-draft-note",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"scorecard",
+										"ai-draft-note"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"criteriaScores\": [\n    {\n      \"criterionKey\": \"technical_accuracy\",\n      \"criterionName\": \"Technical Accuracy\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"problem_solving\",\n      \"criterionName\": \"Problem Solving\",\n      \"level\": 2,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"communication\",\n      \"criterionName\": \"Communication Clarity\",\n      \"level\": 3,\n      \"weight\": 1\n    }\n  ],\n  \"strength\": \"Clear explanation of REST API design.\",\n  \"improvementPoint\": \"Clarify SQL isolation levels.\",\n  \"mustHaveFlags\": []\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Validate Scorecard (Dry-Run)",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/scorecard/validate",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"scorecard",
+										"validate"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"criteriaScores\": [\n    {\n      \"criterionKey\": \"technical_accuracy\",\n      \"criterionName\": \"Technical Accuracy\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"problem_solving\",\n      \"criterionName\": \"Problem Solving\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"communication\",\n      \"criterionName\": \"Communication Clarity\",\n      \"level\": 4,\n      \"weight\": 1\n    }\n  ],\n  \"strength\": \"Explained database indexing trade-offs clearly.\",\n  \"improvementPoint\": \"Deepen error-handling and idempotency reasoning.\",\n  \"assessmentNote\": \"Solid backend fundamentals with strong communication clarity. Recommend practicing distributed retry patterns and composite index tuning.\",\n  \"mustHaveFlags\": [],\n  \"recommendedTopicIds\": []\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Submit Final Immutable Scorecard",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/interviews/{{interviewId}}/scorecard",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"interviews",
+										"{{interviewId}}",
+										"scorecard"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"criteriaScores\": [\n    {\n      \"criterionKey\": \"technical_accuracy\",\n      \"criterionName\": \"Technical Accuracy\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"problem_solving\",\n      \"criterionName\": \"Problem Solving\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"communication\",\n      \"criterionName\": \"Communication Clarity\",\n      \"level\": 4,\n      \"weight\": 1\n    }\n  ],\n  \"strength\": \"Explained database indexing trade-offs clearly.\",\n  \"improvementPoint\": \"Deepen error-handling and idempotency reasoning.\",\n  \"assessmentNote\": \"Solid backend fundamentals with strong communication clarity. Recommend practicing distributed retry patterns and composite index tuning.\",\n  \"mustHaveFlags\": [],\n  \"recommendedTopicIds\": []\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Submitted Scorecard Details & Correction History",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/scorecards/{{scorecardId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"scorecards",
+										"{{scorecardId}}"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Submit Scorecard Correction Request",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/scorecards/{{scorecardId}}/correction-requests",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"scorecards",
+										"{{scorecardId}}",
+										"correction-requests"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"reason\": \"Accidentally selected Level 2 instead of Level 3 for Problem Solving criterion.\"\n}"
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "6. Profile, Verification & Calibration",
+					"item": [
+						{
+							"name": "Get Mentor Profile, Verification & Calibration Status",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/profile",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"profile"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Update Editable Mentor Profile",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/profile",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"profile"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"headline\": \"Staff Backend Engineer\",\n  \"company\": \"Tech Corp\",\n  \"payoutMethod\": {\n    \"provider\": \"bkash\",\n    \"accountMasked\": \"017****8901\"\n  }\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Update Notification Preferences",
+							"request": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/preferences",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"preferences"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"notificationPreferences\": {\n    \"emailReminders\": true,\n    \"upcomingInterviewLeadMinutes\": 30,\n    \"pendingScorecardAlerts\": true\n  }\n}"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Calibration Status & History",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/calibration/status",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"calibration",
+										"status"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "List Assigned Calibration Assessments",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/calibration/assessments?page=1&limit=20",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"calibration",
+										"assessments"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "20"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Get Calibration Assessment Details",
+							"request": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/calibration/assessments/{{assessmentId}}",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"calibration",
+										"assessments",
+										"{{assessmentId}}"
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Submit Calibration Scorecard",
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{mentorAccessToken}}",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/mentor/calibration/assessments/{{assessmentId}}/submit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"mentor",
+										"calibration",
+										"assessments",
+										"{{assessmentId}}",
+										"submit"
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"criteriaScores\": [\n    {\n      \"criterionKey\": \"technical_accuracy\",\n      \"criterionName\": \"Technical Accuracy\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"problem_solving\",\n      \"criterionName\": \"Problem Solving\",\n      \"level\": 3,\n      \"weight\": 1\n    },\n    {\n      \"criterionKey\": \"communication\",\n      \"criterionName\": \"Communication Clarity\",\n      \"level\": 2,\n      \"weight\": 1\n    }\n  ],\n  \"strength\": \"Accurate SQL query analysis.\",\n  \"improvementPoint\": \"Needs more structured explanation of concurrency locks.\",\n  \"assessmentNote\": \"Calibration assessment completed against approved Scoring Guide.\"\n}"
+								}
+							},
+							"response": []
+						}
+					]
+				}
+			]
 		}
 	]
 }

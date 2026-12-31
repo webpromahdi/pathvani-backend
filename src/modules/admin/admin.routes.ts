@@ -18,6 +18,7 @@ import {
 	adminSquadIdParamsSchema,
 	adminTrackIdParamsSchema,
 	adminUserIdParamsSchema,
+	assignCalibrationAssessmentSchema,
 	assignReviewRequestSchema,
 	bulkSchedulePeerRoomsSchema,
 	createContentModerationSchema,
@@ -168,6 +169,15 @@ router.patch(
 		body: updateMentorScreeningSchema,
 	}),
 	adminController.updateMentorScreening,
+);
+
+router.post(
+	"/mentors/:userId/calibration-assessments",
+	validateRequest({
+		params: adminUserIdParamsSchema,
+		body: assignCalibrationAssessmentSchema,
+	}),
+	adminController.assignMentorCalibrationAssessment,
 );
 
 router.get(
